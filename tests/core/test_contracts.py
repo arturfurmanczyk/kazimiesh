@@ -36,10 +36,11 @@ SIGNATURES = {
         "list": "(self, status: 'CardStatus | None' = None) -> 'Sequence[Card]'",
         "decide": (
             "(self, card_id: 'int', decision: 'Decision', now: 'datetime', "
-            "reason: 'RejectReason | None' = None) -> 'Card'"
+            "reason: 'RejectReason | None' = None, note: 'str | None' = None) -> 'Card'"
         ),
         "rate_cause": (
-            "(self, card_id: 'int', rating: 'CauseRating', now: 'datetime') -> 'None'"
+            "(self, card_id: 'int', rating: 'CauseRating', now: 'datetime', "
+            "note: 'str | None' = None) -> 'None'"
         ),
         "set_release": (
             "(self, card_id: 'int', *, version: 'str | None' = None, "
