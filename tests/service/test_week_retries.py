@@ -99,3 +99,19 @@ def test_a_run_that_was_killed_is_tried_again(week):
     service._start(week.conn, "week", week.now)  # a row without an end is what a kill leaves
     assert not week.due(timedelta(minutes=59))
     assert week.due(timedelta(hours=1))
+
+
+def test_a_week_stopped_by_the_budget_waits_for_a_run_by_hand(week, tmp_path, caplog):
+    settings = tmp_path / "settings.yaml"
+    plain = settings.read_text(encoding="utf-8")
+    settings.write_text(plain + "monthly_limit_usd: 0\n", encoding="utf-8")
+    week.collect()
+    with caplog.at_level(logging.WARNING, "platnerz"):
+        assert week.run() == service.FAILED
+    assert "budget_reached" in caplog.text and "python -m platnerz week" in caplog.text
+    assert week.cards() == 0
+    assert not week.due(timedelta(hours=1)) and not week.due(timedelta(days=5))  # no retry on its own
+    assert week.due(timedelta(days=7))
+    settings.write_text(plain, encoding="utf-8")  # the limit is raised
+    week.now += timedelta(minutes=10)
+    assert week.run() == service.OK and week.cards() == 1

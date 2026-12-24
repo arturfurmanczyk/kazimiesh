@@ -38,7 +38,7 @@ from platnerz.core.db import (
 from platnerz.core.settings import Settings, SettingsError, load_settings
 from platnerz.core.words import LANGUAGES
 from platnerz.diagnosis.model import ClaudeModel, UnknownModel
-from platnerz.nightly import latest_slot, night, week
+from platnerz.nightly import BUDGET_STOPS, latest_slot, night, week
 from platnerz.notify.telegram import Telegram
 from platnerz.signals.collect import fetch, ssh_command
 from platnerz.signals.queue import SqliteQueue
@@ -258,7 +258,10 @@ def _finish(conn: sqlite3.Connection, run_id: int, now: datetime, failure: str |
 
 
 def _report(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime, failure: str) -> None:
-    if len(_tries(conn, job, settings, now)) < MOST_TRIES:
+    if failure in BUDGET_STOPS:
+        _log.error("%s stopped by the budget: %s; after raising the limit run: python -m platnerz week",
+                   job, failure)
+    elif len(_tries(conn, job, settings, now)) < MOST_TRIES:
         _log.warning("%s not done: %s; tried again in an hour", job, failure)
     else:
         _log.error("%s not done: %s; given up until the next time after %d tries", job, failure, MOST_TRIES)
@@ -284,6 +287,8 @@ def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime
     tries = _tries(conn, job, settings, now)
     if not tries:
         return True
+    if tries[0]["failure"] in BUDGET_STOPS:
+        return False
     if any(run["finished_at"] and not run["failure"] for run in tries) or len(tries) >= MOST_TRIES:
         return False
     return now - read_utc(tries[0]["started_at"]) >= _AFTER_FAILURE

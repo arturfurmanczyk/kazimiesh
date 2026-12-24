@@ -126,6 +126,7 @@ def run(
     *,
     unavailable: Callable[[], None] = lambda: None,
     slot: datetime | None = None,
+    stopped: Callable[[str], None] = lambda reason: None,
 ) -> int:
     """Diagnose the first problems of one application and return the number of new cards.
 
@@ -181,6 +182,7 @@ def run(
             queue.set_state(problem.id, ProblemState.HAS_CARD)
         except BudgetReached as error:
             _log.warning("diagnosis stopped: %s", error)
+            stopped(str(error))
             break
         except (DiagnosisError, ModelError) as error:
             if isinstance(error, ModelError) and error.service_down:

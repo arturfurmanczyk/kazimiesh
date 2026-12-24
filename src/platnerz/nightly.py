@@ -27,6 +27,9 @@ from platnerz.signals.store import SqliteSignals
 
 _log = logging.getLogger(__name__)
 
+# Reasons of BudgetReached. Such a week is not tried again on its own, only by hand.
+BUDGET_STOPS = ("budget_reached", "cost_not_written")
+
 
 @dataclass(frozen=True)
 class NightReport:
@@ -140,18 +143,20 @@ def week(
     for app in settings.apps:
         if app.id in done:
             continue
-        down = []
+        down, spent = [], []
         try:
             made += diagnose_application(
                 app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now,
-                unavailable=lambda: down.append(True), slot=slot,
+                unavailable=lambda: down.append(True), slot=slot, stopped=spent.append,
             )
             failure = None
         except Exception as error:
             _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
             failed.append(app.id)
             failure = "diagnosis_failed"
-        if down:
+        if spent:
+            failure = spent[0]
+        elif down:
             failure = "model_unavailable"
         elif not _has_data(conn, app.id):
             failure = failure or "no_data"  # before the first collection that brought something
@@ -159,7 +164,7 @@ def week(
         failures.append(failure)
     _tell(notifier, cards, panel_url)
     _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
-    worst = next((f for f in ("model_unavailable", "no_data", "diagnosis_failed") if f in failures), None)
+    worst = next((f for f in (*BUDGET_STOPS, "model_unavailable", "no_data", "diagnosis_failed") if f in failures), None)
     return WeekReport(tuple(failed), woken, made, worst)
 
 
