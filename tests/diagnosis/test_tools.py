@@ -20,6 +20,12 @@ def test_read_numbers_the_lines_and_remembers_them(tools):
     assert [tools.has_read("a.py", line) for line in range(5)] == [False, True, False, True, False]
 
 
+def test_the_model_is_told_when_a_result_is_incomplete(tools, monkeypatch):
+    ticks = iter(range(0, 1000, 11))
+    monkeypatch.setattr("platnerz.diagnosis.code.time.monotonic", lambda: next(ticks))
+    assert "incomplete" in tools.run("search_code", {"text": "one", "pattern": "*"})
+
+
 def test_only_read_file_counts_as_reading(tools):
     assert tools.run("search_code", {"text": "one", "pattern": "*"}) == "a.py:1: one"
     assert tools.run("list_files", {"pattern": "*"}) == "a.py"

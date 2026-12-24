@@ -7,6 +7,7 @@ Nothing here runs a program, follows a link or leaves the root folder. Errors ca
 import os
 import re
 import stat
+import time
 from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
@@ -21,11 +22,12 @@ MAX_LISTED = 500
 MAX_ENTRIES = 50_000
 MAX_SEARCH_BYTES = 50_000_000
 MAX_QUERY_CHARS = 200
+MAX_SECONDS = 10  # for one list or search; what was found until then is given as incomplete
 
 # Compared in lower case with every part of a path, so a hidden folder hides all that is in it.
 _HIDDEN = (
     ".git", ".hg", ".svn", ".ssh", ".gnupg", ".aws", ".docker", ".kube",
-    ".env*", "*.env",
+    ".env*", "*.env", "*.env.*",
     "*.pem", "*.key", "*.crt", "*.cer", "*.der", "*.csr", "*.p7b", "*.p8", "*.p12", "*.pfx",
     "*.jks", "*.keystore", "*.kdbx", "*.ppk", "*.gpg", "*.asc",
     "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*",
@@ -34,8 +36,15 @@ _HIDDEN = (
 )
 # Not secret, only other people's libraries: left out of lists and searches, but readable.
 _SKIPPED_FOLDERS = {"node_modules", "__pycache__", ".venv", "venv"}
-# A real key, not just code that mentions the header; "\\n" is a line end inside a string.
-_PRIVATE_KEY = re.compile(rb"-----BEGIN [A-Z ]{0,30}PRIVATE KEY-----(?:\s|\\n|\\r){0,8}[A-Za-z0-9+/=]{40}")
+_KEY_HEADER = re.compile(rb"-----BEGIN [A-Z0-9 ]{0,30}PRIVATE KEY(?: BLOCK)?-----")
+_KEY_WINDOW = 1000
+_KEY_FIELDS = re.compile(rb"(?:Proc-Type|DEK-Info|Version|Comment|Hash|Charset):[^\n\"']*")
+_KEY_FILLER = re.compile(rb"[^A-Za-z0-9.,:;=_\[\]{}<>!?&%@-]+")
+_KEY_BODY = re.compile(rb"[A-Za-z0-9]{40,}")
+
+# The name of a new file must be plain: no other alphabets that look like Latin, no patterns.
+_PLAIN_NAME = re.compile(r"[A-Za-z0-9_.@+-]*[A-Za-z0-9_]")
+_LINE_NUMBER = re.compile(r"(?::[0-9]+){1,2}\Z")
 
 
 class CodeError(ValueError):
@@ -81,6 +90,82 @@ def canonical(path: str) -> str:
     return "/".join(_split(path))
 
 
+def without_line(path: str) -> str:
+    """Take the line number from the end of a place such as shop/cart.py:7."""
+    return _LINE_NUMBER.sub("", path)
+
+
+class FileIndex:
+    """The files of an application, found by names that people and models write loosely."""
+
+    def __init__(self, files: list[str], more: bool):
+        self._files = files
+        self._more = more
+        self._by_path: dict[str, list[str]] = {}
+        self._by_name: dict[str, list[str]] = {}
+        self._by_stem: dict[str, list[str]] = {}
+        self._folders: dict[str, list[str]] = {}
+        self._folders_by_name: dict[str, set[str]] = {}
+        for file in files:
+            path = file.casefold()
+            folder, _, name = path.rpartition("/")
+            self._by_path.setdefault(path, []).append(file)
+            self._by_name.setdefault(name, []).append(file)
+            self._by_stem.setdefault(name.rpartition(".")[0] or name, []).append(file)
+            while folder:
+                self._folders.setdefault(folder, []).append(file)
+                self._folders_by_name.setdefault(folder.rpartition("/")[2], set()).add(folder)
+                folder = folder.rpartition("/")[0]
+
+    def meant(self, path: str) -> list[str] | None:
+        """Give the files that a path, a folder or a pattern may mean.
+
+        The full name of a file or folder means just that; otherwise everything fits that has the same
+        end. None: this cannot be told, because the path is hidden or there are too many files."""
+        parts = [p.casefold() for p in _split(without_line(path.strip(" \t`'\""))) if p != ".."]
+        wanted = "/".join(parts)
+        if not wanted:
+            return []
+        if _is_hidden(parts):
+            return None
+        exact = self._by_path.get(wanted) or self._folders.get(wanted)
+        if exact:
+            return exact
+        if self._more:
+            return None
+        if any(char in wanted for char in "*?["):
+            found = [f for f in self._files if fnmatchcase("/" + f.casefold(), "*/" + wanted)]
+            if found:
+                return found
+        found = [f for f in self._by_name.get(parts[-1], ()) if _same_end(f.casefold(), wanted)]
+        return [*found, *self._without_ending(wanted), *self._in_folder(wanted)]
+
+    def module(self, name: str) -> list[str] | None:
+        """Give the files that a name in code such as shop.auth.check or self.auth may come from.
+
+        None: this cannot be told, because there are too many files."""
+        if self._more:
+            return None
+        parts = name.casefold().split(".")
+        found: list[str] = []
+        for start in range(len(parts)):
+            for end in range(len(parts), start, -1):
+                wanted = "/".join(parts[start:end])
+                here = self._without_ending(wanted) or self._in_folder(wanted)
+                if here:
+                    found.extend(here)
+                    break
+        return found
+
+    def _without_ending(self, wanted: str) -> list[str]:
+        files = self._by_stem.get(wanted.rpartition("/")[2], ())
+        return [f for f in files if _same_end(f.casefold().rpartition(".")[0], wanted)]
+
+    def _in_folder(self, wanted: str) -> list[str]:
+        folders = self._folders_by_name.get(wanted.rpartition("/")[2], ())
+        return [f for folder in folders if _same_end(folder, wanted) for f in self._folders[folder]]
+
+
 class CodeReader:
     """Reads the files under one root folder and shows everything except links, secrets and large files.
 
@@ -98,12 +183,14 @@ class CodeReader:
             raise CodeError("root_not_a_folder")
 
     def list_files(self, pattern: str) -> FileList:
-        paths, more = self._matching(pattern)
+        paths, more = self._matching(pattern, time.monotonic() + MAX_SECONDS)
         return FileList(tuple(paths[:MAX_LISTED]), more or len(paths) > MAX_LISTED)
 
     def read(self, path: str, first_line: int, last_line: int) -> Excerpt:
-        name, full = self._find(path)
-        lines = self._lines(full)
+        name, _ = self._find(path)
+        if not name:
+            raise CodeError("not_a_file")
+        lines, _ = self._lines(name.split("/"))
         if not 1 <= first_line <= last_line or first_line > len(lines):
             raise CodeError("bad_range")
         shown: list[str] = []
@@ -120,46 +207,58 @@ class CodeReader:
         """Find a literal text; there are no regular expressions, which could be made to run for ever."""
         if not text.strip() or len(text) > MAX_QUERY_CHARS or "\n" in text or "\r" in text:
             raise CodeError("bad_text")
-        paths, more = self._matching(pattern)
+        deadline = time.monotonic() + MAX_SECONDS
+        paths, more = self._matching(pattern, deadline)
         hits: list[Hit] = []
         room = MAX_SEARCH_BYTES
         for path in paths:
+            if time.monotonic() > deadline:
+                return SearchResult(tuple(hits), True)
             try:
-                name, full = self._find(path)
-                room -= os.lstat(full).st_size
-                if room < 0:
-                    return SearchResult(tuple(hits), True)
-                lines = self._lines(full)
-            except (CodeError, OSError):
+                # The list has just been made and has no links; opening checks this once more.
+                lines, size = self._lines(path.split("/"))
+            except CodeError:
                 continue
+            room -= size
             for number, line in enumerate(lines, 1):
                 if text in line:
                     if len(hits) == MAX_HITS:
                         return SearchResult(tuple(hits), True)
-                    hits.append(Hit(name, number, _clip(line)))
+                    hits.append(Hit(path, number, _clip(line)))
+            if room < 0:
+                return SearchResult(tuple(hits), True)
         return SearchResult(tuple(hits), more)
 
-    def files_meant(self, paths: Iterable[str]) -> dict[str, list[str] | None]:
-        """Give for each loosely written path the files it may mean.
+    def index(self) -> FileIndex:
+        return FileIndex(*self._files(time.monotonic() + MAX_SECONDS))
 
-        A path with the full name of a file means that file; otherwise every file fits that has the
-        same end. None: this cannot be told, because the path is hidden or there are too many files."""
-        files, more = self._files()
-        by_path: dict[str, list[str]] = {}
-        by_name: dict[str, list[str]] = {}
-        for file in files:
-            by_path.setdefault(file.casefold(), []).append(file)
-            by_name.setdefault(file.casefold().rpartition("/")[2], []).append(file)
-        meant: dict[str, list[str] | None] = {}
-        for path in paths:
-            parts = [part.casefold() for part in _split(path) if part != ".."]
-            wanted = "/".join(parts)
-            found = by_path.get(wanted) or [
-                file for file in by_name.get(parts[-1] if parts else "", [])
-                if _same_end(file.casefold(), wanted)
-            ]
-            meant[path] = None if _is_hidden(parts) or (more and not found) else found
-        return meant
+    def files_meant(self, paths: Iterable[str]) -> dict[str, list[str] | None]:
+        """Give for each loosely written path the files it may mean, as FileIndex.meant does."""
+        index = self.index()
+        return {path: index.meant(path) for path in paths}
+
+    def place(self, path: str) -> str:
+        """Say what a path of a planned change is: an existing "file", a "new" one in an existing
+        folder, or a "hidden" one, which may exist or not. Raises CodeError for anything else."""
+        try:
+            _, full = self._find(path)
+        except CodeError as error:
+            parts = _split(path)
+            if str(error) == "hidden" and all(map(_PLAIN_NAME.fullmatch, parts)):
+                return "hidden"
+            if str(error) != "not_found" or not _PLAIN_NAME.fullmatch(parts[-1]):
+                raise
+            _, folder = self._find("/".join(parts[:-1]))
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                raise CodeError("not_found") from None
+            if parts[-1].casefold() in map(str.casefold, names):
+                raise CodeError("other_name") from None
+            return "new"
+        if not os.path.isfile(full):
+            raise CodeError("not_a_file")
+        return "file"
 
     def _find(self, path: str) -> tuple[str, str]:
         if path.startswith(("/", "\\")) or PureWindowsPath(path).drive:
@@ -184,60 +283,54 @@ class CodeReader:
                 raise CodeError("link")
         return "/".join(parts), full
 
-    def _lines(self, full: str) -> list[str]:
+    def _lines(self, parts: list[str]) -> tuple[list[str], int]:
+        """Give the lines of a file and its size."""
         try:
-            data = _read_bytes(full)
+            data = _read_bytes(str(self._root), parts)
         except OSError:
             raise CodeError("unreadable") from None
         if b"\0" in data:
             raise CodeError("not_text")
-        if _PRIVATE_KEY.search(data):
+        if _has_private_key(data):
             raise CodeError("hidden")
         # Only "\n" ends a line, as in the traces that give line numbers.
         lines = data.decode("utf-8-sig", errors="replace").split("\n")
         if lines[-1] == "":
             lines.pop()
-        return [line.removesuffix("\r") for line in lines]
+        return [line.removesuffix("\r") for line in lines], len(data)
 
-    def _matching(self, pattern: str) -> tuple[list[str], bool]:
+    def _matching(self, pattern: str, deadline: float) -> tuple[list[str], bool]:
         if not pattern or len(pattern) > MAX_QUERY_CHARS:
             raise CodeError("bad_pattern")
         pattern = pattern.replace("\\", "/").removeprefix("./")
         short = pattern.replace("**/", "")  # "**/" may also stand for no folder
-        paths, more = self._files()
+        paths, more = self._files(deadline)
         return [p for p in paths if fnmatchcase(p, pattern) or fnmatchcase(p, short)], more
 
-    def _files(self) -> tuple[list[str], bool]:
-        """Give the visible files in order, and whether the limit cut the list."""
+    def _files(self, deadline: float) -> tuple[list[str], bool]:
+        """Give the visible files in order, and whether a limit cut the list."""
         found: list[str] = []
-        folders = [""]
+        folders: list[list[str]] = [[]]
         entries = 0
         while folders:
             folder = folders.pop()
+            if time.monotonic() > deadline:
+                return sorted(found), True
             try:
-                names = sorted(os.listdir(os.path.join(self._root, folder)))
+                names = _list_folder(str(self._root), folder)
             except OSError:
                 continue
-            for name in names:
+            for name, is_folder in names:
                 entries += 1
                 if entries > MAX_ENTRIES:
                     return sorted(found), True
                 # A name is untrusted text too, and must mean the same file when it comes back.
                 if not name.isprintable() or "\\" in name or _is_hidden([name]):
                     continue
-                path = f"{folder}/{name}" if folder else name
-                full = os.path.join(self._root, path)
-                try:
-                    mode = os.lstat(full).st_mode
-                except OSError:
-                    continue
-                if _is_link(full):
-                    continue
-                if stat.S_ISDIR(mode):
-                    if name not in _SKIPPED_FOLDERS:
-                        folders.append(path)
-                elif stat.S_ISREG(mode):
-                    found.append(path)
+                if not is_folder:
+                    found.append("/".join([*folder, name]))
+                elif name not in _SKIPPED_FOLDERS:
+                    folders.append([*folder, name])
         return sorted(found), False
 
 
@@ -257,23 +350,108 @@ def _is_link(full: str) -> bool:
     return os.path.islink(full) or os.path.isjunction(full)
 
 
-def _read_bytes(full: str) -> bytes:
-    before = os.lstat(full)
-    if not stat.S_ISREG(before.st_mode):
-        raise CodeError("not_a_file")
-    if before.st_size > MAX_FILE_BYTES:
-        raise CodeError("too_large")
-    flags = os.O_RDONLY
-    for name in ("O_NOFOLLOW", "O_NONBLOCK", "O_BINARY"):
-        flags |= getattr(os, name, 0)
-    with os.fdopen(os.open(full, flags), "rb") as file:
-        # The file that was checked must be the file that was opened.
-        if not os.path.samestat(before, os.fstat(file.fileno())):
+def _has_private_key(data: bytes) -> bool:
+    """Find a real key, also indented, inside a string or split over quoted lines. Code that only
+    mentions the header is not a key."""
+    for header in _KEY_HEADER.finditer(data):
+        body = data[header.end() : header.end() + _KEY_WINDOW]
+        body = body.replace(b"\\n", b"\n").replace(b"\\r", b"\n")
+        body = _KEY_FILLER.sub(b"", _KEY_FIELDS.sub(b"", body))
+        for run in _KEY_BODY.findall(body):
+            if re.search(rb"[0-9]", run) and re.search(rb"[A-Z]", run) and re.search(rb"[a-z]", run):
+                return True
+    return False
+
+
+# Between a check and the opening another process could put a link in place of a folder. Where the
+# system can open a file relative to an open folder, every part is opened by itself without following
+# links. Elsewhere, on Windows, the real path of what was opened is compared with the expected one.
+_BY_PARTS = os.open in os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+
+
+def _open_by_parts(root: str, parts: list[str], *, folder: bool) -> int:
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    current = os.open(root, flags | os.O_DIRECTORY)
+    for number, part in enumerate(parts, 1):
+        is_folder = folder or number < len(parts)
+        try:
+            following = os.open(part, flags | (os.O_DIRECTORY if is_folder else 0), dir_fd=current)
+        finally:
+            os.close(current)
+        current = following
+    return current
+
+
+def _list_folder(root: str, parts: list[str]) -> list[tuple[str, bool]]:
+    """Give the names in a folder in order, each with whether it is a folder. Links are left out."""
+    full = os.path.join(root, *parts)
+    if _BY_PARTS:
+        opened = _open_by_parts(root, parts, folder=True)
+        try:
+            with os.scandir(opened) as entries:
+                return _kinds(entries)
+        finally:
+            os.close(opened)
+    if os.path.normcase(os.path.realpath(full, strict=True)) != os.path.normcase(full):
+        raise OSError("not the expected folder")
+    with os.scandir(full) as entries:
+        return _kinds(entries)
+
+
+def _kinds(entries: Iterable[os.DirEntry]) -> list[tuple[str, bool]]:
+    found = []
+    for entry in entries:
+        try:
+            if entry.is_symlink() or entry.is_junction():
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                found.append((entry.name, True))
+            elif entry.is_file(follow_symlinks=False):
+                found.append((entry.name, False))
+        except OSError:
+            continue
+    return sorted(found)
+
+
+def _read_bytes(root: str, parts: list[str]) -> bytes:
+    if _BY_PARTS:
+        opened = _open_by_parts(root, parts, folder=False)
+    else:
+        full = os.path.join(root, *parts)
+        if not stat.S_ISREG(os.lstat(full).st_mode):
+            raise CodeError("not_a_file")
+        opened = os.open(full, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        if not _BY_PARTS and os.path.normcase(_real_path(opened)) != os.path.normcase(full):
             raise CodeError("link")
-        data = file.read(MAX_FILE_BYTES + 1)
-    if len(data) > MAX_FILE_BYTES:
+        status = os.fstat(opened)
+        if not stat.S_ISREG(status.st_mode):
+            raise CodeError("not_a_file")
+    except BaseException:
+        os.close(opened)
+        raise
+    with os.fdopen(opened, "rb") as file:
+        data = b"" if status.st_size > MAX_FILE_BYTES else file.read(MAX_FILE_BYTES + 1)
+    if max(status.st_size, len(data)) > MAX_FILE_BYTES:
         raise CodeError("too_large")
     return data
+
+
+def _real_path(opened: int) -> str:
+    """Return the path that Windows gives for an open file."""
+    import ctypes
+    import msvcrt
+
+    ask = ctypes.WinDLL("kernel32", use_last_error=True).GetFinalPathNameByHandleW
+    ask.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32)
+    ask.restype = ctypes.c_uint32
+    buffer = ctypes.create_unicode_buffer(32_768)
+    if not 0 < ask(msvcrt.get_osfhandle(opened), buffer, len(buffer), 0) < len(buffer):
+        raise OSError("the real path is unknown")
+    path = buffer.value
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path.removeprefix("\\\\?\\")
 
 
 def _clip(line: str) -> str:

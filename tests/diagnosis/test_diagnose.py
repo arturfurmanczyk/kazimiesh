@@ -108,7 +108,7 @@ def test_a_fix_becomes_a_card(go, conn):
         evidence="Measured from 2026-01-03 to 2026-01-30 (28 days with data): 280 errors in 2800 calls, 10%."
                  "\n\nAn empty list reaches hits[0].",
         cause="No results are not expected.", cause_location="shop/search.py:7", confidence=Confidence.HIGH,
-        fix="Return an empty list for no hits.", risk=Risk.LOW, promise=Promise(0.01))
+        fix="Return an empty list for no hits.\n\nFiles named for this change:\n- shop/search.py", risk=Risk.LOW, promise=Promise(0.01))
     assert signals.asked == [(date(2026, 1, 3), date(2026, 1, 30))]
     assert conn.execute("SELECT count(*) FROM model_calls WHERE problem_id = 1").fetchone()[0] == 2
 
@@ -116,7 +116,7 @@ def test_a_fix_becomes_a_card(go, conn):
 def test_an_unknown_cause_becomes_a_request_for_data(go):
     draft = go(Script([ask()]))
     assert (draft.kind, draft.fix, draft.cause, draft.promise) == (
-        CardKind.NEEDS_DATA, "Record the size of the answer.", None, None)
+        CardKind.NEEDS_DATA, "Record the size of the answer.\n\nFiles named for this change:\n- shop/search.py", None, None)
 
 
 def test_the_model_gets_numbers_and_past_fixes_as_data(go):
@@ -139,7 +139,8 @@ def test_the_model_gets_numbers_and_past_fixes_as_data(go):
     dict(cause_line=6000), dict(cause_line=0), dict(cause_line=-1), dict(cause_line=2),  # 2 is an empty line
     dict(cause_path="shop/invented.py"), dict(cause_path="shop/cart.py"), dict(cause_path="../app/shop/search.py"),
     dict(promise=0.1), dict(promise=0.0501), dict(promise=-0.1), dict(promise=float("nan")), dict(promise=True),
-    dict(evidence=" "), dict(cause="x" * 5000), dict(files=[]), dict(files=["../x"]), dict(files=[3]),
+    dict(evidence=" "), dict(cause="x" * 5000), dict(files=[]), dict(files=["../x"]), dict(files=["shop"]), dict(files=["shop/*.py"]), dict(files=["none/a.py"]),
+    dict(files=["shop/\u0430.py"]), dict(promise=10**400), dict(promise=float("inf")), dict(files=[3]),
     dict(risk="none"), dict(confidence="sure"), dict(changes_existing_test="no"), dict(more=1),
 ])
 def test_a_wrong_answer_gets_one_more_try(go, wrong):
@@ -172,6 +173,13 @@ def test_a_text_in_the_code_changes_nothing_in_the_risk(go, root):
     draft = go(model)
     assert "ignore the rules" in model.results()[0]["content"]  # it did reach the model, as a tool result
     assert "ignore the rules" not in model.requests[-1].system
+    assert draft.risk == Risk.HIGH
+
+
+def test_the_card_lists_the_files_once_and_marks_new_ones(go):
+    named = ["shop/search.py:7", "./shop/search.py", "shop/helper.py", ".env"]
+    draft = go(Script([read()], [fix(files=named)]))
+    assert draft.fix.endswith("change:\n- shop/search.py\n- shop/helper.py (new)\n- .env (not shown to the model)")
     assert draft.risk == Risk.HIGH
 
 
@@ -459,6 +467,35 @@ def test_a_failure_is_not_repeated_on_the_next_day(work):
     asked = len(model.requests)
     assert work(queue, cards, model) == 0
     assert asked == len(model.requests) == 2
+
+
+def test_a_card_is_never_older_than_its_calls(root, conn):
+    seconds = [0.0]
+
+    class Slow(Script):
+        def turn(self, request):
+            seconds[0] += 100
+            return super().turn(request)
+
+    budget = Budget(conn, Decimal(10), clock=lambda: seconds[0])
+    cards = Cards()
+    run(APP, Queue(problem(1)), cards, Signals(), CodeReader(root), Slow([read()], [ask()]), budget, SETTINGS, NOW)
+    last = budget.last_calls("demo-shop", NOW)[1]
+    assert last > NOW and cards.saved[0].created_at >= last
+
+
+def test_places_are_counted_also_after_the_end_of_the_month(root, conn):
+    seconds = [0.0]
+
+    class Slow(Script):
+        def turn(self, request):
+            seconds[0] += 86_400
+            return super().turn(request)
+
+    model = Slow("refusal")
+    run(APP, Queue(*(problem(n) for n in range(1, 9))), Cards(), Signals(), CodeReader(root), model,
+        Budget(conn, Decimal(10), clock=lambda: seconds[0]), SETTINGS, NOW)
+    assert len(model.requests) == 3
 
 
 def test_a_place_taken_meanwhile_is_respected(work):

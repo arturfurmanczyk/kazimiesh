@@ -147,14 +147,15 @@ def run(
             break
         if problem.id in resting and problem.id not in with_card:
             continue
-        spent = budget.spent(now)
+        booked = budget.booked
         try:
             if problem.id not in with_card:
                 looked_at += 1
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now
                 )
-                cards.create(app.id, draft, now)
+                # Not `now`: a card older than its own calls would look like a failure later.
+                cards.create(app.id, draft, budget.moment(now))
                 made += 1
             # Also for a card whose problem was left in the queue by an interrupted run.
             queue.set_state(problem.id, ProblemState.HAS_CARD)
@@ -169,7 +170,7 @@ def run(
         except Exception as error:
             # Only the type: the message of an unknown error may contain anything.
             _log.error("diagnosis failed: problem %d, %s", problem.id, type(error).__name__)
-        paid += budget.spent(now) > spent
+        paid += budget.booked > booked
     return made
 
 

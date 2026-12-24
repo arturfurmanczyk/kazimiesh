@@ -1,6 +1,7 @@
 """The present size of a problem, in the same units as a promise."""
 
 from collections.abc import Sequence
+from decimal import Decimal
 from statistics import median
 
 from platnerz.core.contracts import DayTotal
@@ -43,11 +44,21 @@ def describe(kind: ProblemKind, totals: Sequence[DayTotal]) -> str:
         raise ValueError("nothing was measured")
     period = f"Measured from {totals[0].day} to {totals[-1].day} ({len(totals)} days with data): "
     if kind == ProblemKind.ERROR_VOLUME:
-        return f"{period}{sum(day.errors for day in totals)} errors, usually {value:.3g} a day."
+        return f"{period}{sum(day.errors for day in totals)} errors, usually {_plain(value)} a day."
     above, below = _sums(kind, totals)
     if kind == ProblemKind.ERROR_RATE:
-        return f"{period}{above} errors in {below} calls, {value * 100:.3g}%."
-    return f"{period}{above} calls for {below} distinct items, {value:.3g} calls for each."
+        return f"{period}{above} errors in {below} calls, {_percent(above, below)}."
+    return f"{period}{above} calls for {below} distinct items, {_plain(value)} calls for each."
+
+
+def _plain(value: float) -> str:
+    """Write three digits that matter, never as 1.23e+04."""
+    return f"{value:.0f}" if value >= 100 else f"{Decimal(f'{value:.3g}'):f}"
+
+
+def _percent(part: int, whole: int) -> str:
+    text = _plain(part / whole * 100)
+    return "over 99.9%" if text == "100" and part < whole else f"{text}%"
 
 
 def _sums(kind: ProblemKind, totals: Sequence[DayTotal]) -> tuple[int, int]:

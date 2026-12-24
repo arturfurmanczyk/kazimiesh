@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from platnerz.core.db import connect
+from platnerz.core.db import connect, transaction
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.model import ModelError, Reply, Request, Usage
 
@@ -91,7 +91,7 @@ def test_a_lost_answer_counts_at_its_highest_cost(conn):
     assert budget.spent(NOW) == 3500
 
 
-@pytest.mark.parametrize("error", [KeyboardInterrupt(), AttributeError("x")])
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), SystemExit(1), AttributeError("x")])
 def test_an_unexpected_end_counts_at_the_highest_cost(conn, error):
     class Broken(Fake):
         def turn(self, request):
@@ -103,10 +103,71 @@ def test_an_unexpected_end_counts_at_the_highest_cost(conn, error):
     assert budget.spent(NOW) == 3500
 
 
-def test_a_cost_that_cannot_be_written_stops_the_work(conn):
+def refuse_rows(conn):
     conn.execute("CREATE TRIGGER full BEFORE INSERT ON model_calls BEGIN SELECT RAISE (ABORT, 'x'); END")
+
+
+def test_nothing_is_paid_when_its_cost_could_not_be_written(conn, tmp_path):
+    model = Fake(reply())
+    conn.execute("PRAGMA busy_timeout = 10")
+    other = connect(tmp_path / "platnerz.db")
+    with transaction(other), pytest.raises(BudgetReached, match="cost_not_written"):
+        call(Budget(conn, Decimal(1)), model)
+    other.close()
+    refuse_rows(conn)
     with pytest.raises(BudgetReached, match="cost_not_written"):
-        call(Budget(conn, Decimal(1)), Fake(reply()))
+        call(Budget(conn, Decimal(1)), model)
+    assert model.calls == 0
+
+
+def test_the_trial_before_a_call_leaves_nothing(conn):
+    with pytest.raises(ModelError):
+        call(Budget(conn, Decimal(1)), Fake(ModelError("status_400")))
+    assert rows(conn) == [] and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+
+
+def test_the_trial_keeps_the_version_of_a_newer_database(conn):
+    conn.execute("PRAGMA user_version = 99")
+    call(Budget(conn, Decimal(1)), Fake(reply()))
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 99
+
+
+def test_a_signal_while_the_cost_is_written_does_not_lose_it(conn, monkeypatch):
+    budget = Budget(conn, Decimal(1))
+    real = budget._insert
+    calls = []
+
+    def interrupted(*booking):
+        calls.append(1)
+        real(*booking)
+        if len(calls) == 2:  # the first is the trial
+            raise SystemExit(143)
+
+    monkeypatch.setattr(budget, "_insert", interrupted)
+    with pytest.raises(SystemExit):
+        call(budget, Fake(reply()))
+    assert len(rows(conn)) == 1
+
+
+def test_a_database_that_breaks_during_the_call_stops_the_work(conn):
+    class Breaking(Fake):
+        def turn(self, request):
+            refuse_rows(conn)
+            return super().turn(request)
+
+    with pytest.raises(BudgetReached, match="cost_not_written"):
+        call(Budget(conn, Decimal(1)), Breaking(reply()))
+
+
+def test_a_call_belongs_to_the_month_in_which_it_is_made(conn):
+    seconds = [1000.0]
+    budget = Budget(conn, Decimal("0.004"), clock=lambda: seconds[0])
+    late = datetime(2026, 1, 31, 23, 59, tzinfo=UTC)
+    call(budget, Fake(reply()), late)
+    seconds[0] += 120
+    call(budget, Fake(reply()), late)  # the limit of January does not count any more
+    assert [row[-1] for row in rows(conn)] == ["2026-01-31T23:59:00Z", "2026-02-01T00:01:00Z"]
+    assert budget.booked == 2
 
 
 def test_the_limit_must_be_a_real_amount(conn):

@@ -5,7 +5,9 @@ finished calls, so together they could pass the limit by the cost of one call.
 """
 
 import sqlite3
-from datetime import UTC, datetime
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from platnerz.core.db import read_utc, transaction, utc_text
@@ -18,11 +20,25 @@ class BudgetReached(RuntimeError):
 
 
 class Budget:
-    def __init__(self, conn: sqlite3.Connection, monthly_limit_usd: Decimal):
+    def __init__(
+        self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic
+    ):
+        """`clock` gives running seconds, not the time of day."""
         if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
             raise ValueError("the monthly limit must be a number of at least 0")
         self._conn = conn
         self._limit = monthly_limit_usd * 1_000_000
+        self._clock = clock
+        self._start: tuple[datetime, float] | None = None
+        self.booked = 0  # calls written by this object
+
+    def moment(self, now: datetime) -> datetime:
+        """Return the present time: `now` plus the time since `now` was first given here.
+
+        A run gets one `now` but may last for hours, also over the end of a month."""
+        if self._start is None or self._start[0] != now:
+            self._start = (now, self._clock())
+        return now + timedelta(seconds=self._clock() - self._start[1])
 
     def spent(self, now: datetime) -> int:
         """Return the cost of the calls in the UTC month of `now`, in millionths of a dollar."""
@@ -47,29 +63,60 @@ class Budget:
     ) -> Reply:
         """Make one call, or raise BudgetReached. `prompt_tokens` is an upper bound for the request."""
         highest = highest_cost(model.name, prompt_tokens, request.max_tokens)
-        if self.spent(now) + highest > self._limit:
+        moment = self.moment(now)
+        if self.spent(moment) + highest > self._limit:
             raise BudgetReached("budget_reached")
+        lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
+        self._try_to_write(*lost)
+        booking: tuple | None = lost  # until a cheaper result is certain
         try:
             reply = model.turn(request)
-        except BaseException as error:
-            # Only an error that is known to be free is not counted.
-            if not isinstance(error, ModelError) or error.maybe_billed:
-                lost = Usage(prompt_tokens, request.max_tokens)
-                self._write(app_id, problem_id, model.name, lost, highest, now)
+            booking = (app_id, problem_id, model.name, reply.usage, cost(model.name, reply.usage), moment)
+            return reply
+        except ModelError as error:
+            if not error.maybe_billed:
+                booking = None
             raise
-        self._write(app_id, problem_id, model.name, reply.usage, cost(model.name, reply.usage), now)
-        return reply
+        finally:
+            # Also when the process is told to end during the call.
+            if booking is not None:
+                self._write(*booking)
+                self.booked += 1
 
-    def _write(
-        self, app_id: str, problem_id: int, model: str, usage: Usage, cost_microusd: int, now: datetime
-    ) -> None:
+    def _try_to_write(self, *booking) -> None:
+        """Prove before anything is paid that the cost can be written down."""
         try:
             with transaction(self._conn):
-                self._conn.execute(
-                    "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
-                    " cost_microusd, called_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
-                     utc_text(now)),
-                )
+                self._conn.execute("SAVEPOINT trial")
+                self._insert(*booking)
+                self._conn.execute("ROLLBACK TO trial")
+                # Writing the same version again changes nothing, but it does reach the file.
+                version = self._conn.execute("PRAGMA user_version").fetchone()[0]
+                self._conn.execute(f"PRAGMA user_version = {version}")
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None
+
+    def _write(self, *booking) -> None:
+        try:
+            try:
+                with transaction(self._conn):
+                    self._insert(*booking)
+            except sqlite3.Error:
+                raise
+            except BaseException:
+                # The process is told to end just now. Counting a call twice is safer than losing it.
+                with transaction(self._conn):
+                    self._insert(*booking)
+                raise
+        except sqlite3.Error:
+            raise BudgetReached("cost_not_written") from None
+
+    def _insert(
+        self, app_id: str, problem_id: int, model: str, usage: Usage, cost_microusd: int, moment: datetime
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
+            " cost_microusd, called_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
+             utc_text(moment)),
+        )
