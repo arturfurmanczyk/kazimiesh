@@ -132,10 +132,11 @@ def _volume(before: Sequence[DayTotal], after: Sequence[DayTotal], target: Fract
     old = [day.errors for day in before]
     new = [day.errors for day in after]
     enough = sum(old) >= MIN_ERRORS and len(old) >= MIN_VOLUME_DAYS and len(new) >= MIN_VOLUME_DAYS
+    old_median = Fraction(median(old)) if old else Fraction(0)
     if not old or not new:
-        return _Comparison(False, _ratio(sum(old), len(old)), _ratio(sum(new), len(new)), None)
+        before_value = old_median or _ratio(sum(old), len(old))
+        return _Comparison(False, before_value, _ratio(sum(new), len(new)), None)
 
-    old_median = Fraction(median(old))
     if old_median == 0:
         # Rare errors: totals over equally long periods, written per day. The period after
         # must be long enough that silence by chance is unlikely.

@@ -82,7 +82,8 @@ def render(card: Card, problem: Problem) -> str:
             f" judged {draft.promise.days} days or more after the release.",
             "## How it will be measured",
             f"{_MEASURE[key.kind]} The 28 days before the release are compared with the days"
-            " after it; the day of the release counts in neither.",
+            " after it; the day of the release counts in neither. The fix counts as helping only"
+            " when the promise is met by a real fall that one unusual day does not explain.",
         ]
     parts += ["## Prohibitions", "\n".join(f"- {line}" for line in PROHIBITIONS)]
     return "\n\n".join(parts) + "\n"

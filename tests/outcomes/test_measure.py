@@ -210,3 +210,23 @@ def test_work_limits(calls, expected):
 def test_one_runaway_day_before_does_not_make_the_same_work_helped():
     before = work((10, 10), (10, 10), (10, 10), (10000, 1))
     assert verdict(WORK, before, work(*[(10, 10)] * 3), 2) == Verdict.NO_CHANGE
+
+
+@pytest.mark.parametrize(
+    "before, after, values",
+    [
+        # Median per covered day.
+        (volume(*[3] * 27 + [1000]), volume(*[1] * 14), (3.0, 1.0)),
+        # Median 0 before: mean per covered day, whatever the lengths of the periods.
+        (volume(*[1] * 7 + [0] * 21), volume(*[1] * 14 + [0] * 26), (0.25, 0.35)),
+    ],
+)
+def test_volume_values_are_always_per_day(before, after, values):
+    result = judge(VOLUME, before, after, Promise(0.1), last_chance=True)
+    assert (result.before_value, result.after_value) == values
+
+
+def test_volume_keeps_the_median_before_when_nothing_was_exported_after():
+    result = judge(VOLUME, volume(*[3] * 27 + [1000]), [], Promise(1), last_chance=True)
+    assert (result.verdict, result.before_value, result.after_value) == (
+        Verdict.NOT_ENOUGH_DATA, 3.0, None)

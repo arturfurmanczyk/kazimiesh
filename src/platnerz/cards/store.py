@@ -152,9 +152,9 @@ class SqliteCards:
                 "INSERT INTO decisions (card_id, decision, reason, decided_at) VALUES (?, ?, ?, ?)",
                 (card_id, decision, reason, decided_at),
             )
-        if decision == Decision.NO:
-            # After the commit: the queue opens a transaction of its own.
-            self._queue.set_state(card.draft.problem_id, ProblemState.REJECTED)
+            if decision == Decision.NO:
+                # In the same transaction: the card and its problem change together or not at all.
+                self._queue.set_state(card.draft.problem_id, ProblemState.REJECTED)
         return self._card(card_id)
 
     def rate_cause(self, card_id: int, rating: CauseRating, now: datetime) -> None:
