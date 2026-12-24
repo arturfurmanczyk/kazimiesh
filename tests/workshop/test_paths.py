@@ -1,6 +1,7 @@
 import pytest
 
-from platnerz.workshop.paths import MAX_FILE_BYTES, MAX_FILES, RepoRules, Refused, check, is_migration
+from platnerz.core.changes import is_migration
+from platnerz.workshop.paths import MAX_FILE_BYTES, MAX_FILES, RepoRules, Refused, check
 
 TREE = {"shop/cart.py": "100644", "tests/test_cart.py": "100644", "linked": "120000", "lib": "160000"}
 FIX = {"shop/cart.py": "x = 1\n"}
@@ -119,3 +120,20 @@ def test_the_default_command_ignores_the_folder_of_the_code_until_pytest_runs():
     command = RepoRules().command
     assert command[:4] == ("python", "-I", "-m", "pytest")
     assert "pythonpath=." in command
+
+
+@pytest.mark.parametrize("path", [".env", "conf/credentials.json", "certs/server.key", ".npmrc", ".htpasswd"])
+def test_a_secret_file_is_never_written(path):
+    with pytest.raises(Refused, match="hidden_path"):
+        check({path: "x"}, {"tests/test_new.py": "x"}, {path: "100644"}, RepoRules())
+
+
+@pytest.mark.parametrize("sign", ["\u3164", "\u115f", "\u2800", "\U000e0101", "\u034f"])
+def test_a_sign_that_shows_nothing_is_refused(sign):
+    with pytest.raises(Refused, match="bad_content"):
+        check({"shop/a.py": f"a{sign} = 1"}, {"tests/test_new.py": "x"}, {}, RepoRules())
+
+
+@pytest.mark.parametrize("path", ["Setup/Patch/Data/Add.php", "InstallSchema.php", "alembic/env.py", "etc/db_schema.xml"])
+def test_the_workshop_and_the_gate_mean_the_same_migrations(path):
+    assert is_migration(path)

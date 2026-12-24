@@ -137,6 +137,8 @@ class Releases:
             return self._undo(change, Code.INTERRUPTED)
         if last not in (None, Step.MERGING, Step.MERGED):
             return Result(last)
+        if last and self._store.rejected(app_id, commit):
+            return self._stop(change)
         if reason:
             return Result(None, reason)
         if any(other != commit for other in self._store.unfinished(app_id)):
@@ -177,6 +179,8 @@ class Releases:
         if last != Step.MERGED:
             self._record(change, Step.MERGED)
 
+        if self._store.rejected(app_id, commit):  # the owner said no in the meantime
+            return self._stop(change)
         self._record(change, Step.DEPLOYED)
         try:
             self._connector.deploy(commit)
@@ -187,6 +191,20 @@ class Releases:
         told = self._app.autonomy == 3 and self._tell(change, Event.RELEASED, None)
         self._record(change, Step.HEALTHY)
         return Result(Step.HEALTHY, None, told)
+
+    def _stop(self, change: ReadyChange) -> Result:
+        """The owner stopped it before the deploy: at most main has to go back."""
+        try:
+            self._repository.take(change.commit)  # to know the new main
+            main = self._repository.read_main()
+            if main != change.base_commit and self._repository.contains(main, change.commit):
+                if not any(self._repository.same_tree(main, one) for one in (change.commit, change.base_commit)):
+                    return self._end(change, Step.FAILED, Code.MAIN_MOVED)
+                self._repository.revert(change.base_commit, change.commit, self._clock())
+        except GitError as error:
+            log.warning("release_git_failed app=%s command=%s", change.app_id, error)
+            return Result(None, Code.REPOSITORY)
+        return self._end(change, Step.ROLLED_BACK, Code.ASKED)
 
     def _merge(self, change: ReadyChange) -> bool:
         """Say whether main is at the commit; False: main moved. Raises when it may be tried again."""

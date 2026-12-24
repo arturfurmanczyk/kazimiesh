@@ -31,7 +31,7 @@ class World:
         self.now = datetime(2026, 1, 31, 7, tzinfo=UTC)
         self.window = None
         # What survives a crash.
-        self.approvals = {COMMIT}
+        self.approvals, self.rejections = {COMMIT}, set()
         self.recorded = []
         self.others = []  # other releases that never ended
         self.main = BASE
@@ -79,6 +79,9 @@ class World:
 
     def approved(self, app_id, commit):
         return commit in self.approvals
+
+    def rejected(self, app_id, commit):
+        return commit in self.rejections
 
     def record_step(self, app_id, commit, step, now):
         self.effect(f"record {step}", RuntimeError("database"), lambda: self.recorded.append(step))

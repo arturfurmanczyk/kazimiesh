@@ -10,6 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
+from platnerz.diagnosis.code import is_secret_name, is_unseen
+
 MAX_FILES = 10  # of the fix and the tests together
 MAX_FILE_BYTES = 200_000
 MAX_TOTAL_BYTES = 400_000
@@ -29,7 +31,6 @@ _RUNNER_PACKAGES = {"pytest", "_pytest", "pluggy", "sitecustomize", "usercustomi
 _METADATA = ("*.egg-info", "*.dist-info")  # can name a plugin that pytest loads by itself
 # A first or second line that makes Python read the file in another way than it is shown.
 _CODING = re.compile(r"[ \t\f]*#.*?coding[:=][ \t]*([-_.A-Za-z0-9]+)")
-_MIGRATION = ("*migration*", "*migrate*", "*alembic/versions/*", "*.sql")
 
 
 class Refused(ValueError):
@@ -58,10 +59,6 @@ class RepoRules:
     def named_as_test(self, path: str) -> bool:
         name = path.rpartition("/")[2]
         return any(fnmatchcase(name, pattern) for pattern in self.test_names)
-
-
-def is_migration(path: str) -> bool:
-    return any(fnmatchcase(path.lower(), pattern) for pattern in _MIGRATION)
 
 
 def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str, str], rules: RepoRules) -> None:
@@ -118,7 +115,8 @@ def _misleading(content: str) -> bool:
     """Say whether the interpreter could read something else than a reviewer sees."""
     text = content.removeprefix("\ufeff").replace("\r\n", "\n")
     # A lone carriage return ends a line for Python; invisible and direction characters hide text.
-    if any(char not in "\n\t" and unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") for char in text):
+    if any(char not in "\n\t" and (unicodedata.category(char) in ("Cc", "Cf", "Zl", "Zp") or is_unseen(char))
+           for char in text):
         return True
     for line in text.split("\n")[:2]:
         coding = _CODING.match(line)
@@ -142,4 +140,6 @@ def _parts(path: str) -> list[str]:
         part.removesuffix(".py") in _RUNNER_PACKAGES for part in lowered
     ) or any(fnmatchcase(part, pattern) for part in lowered for pattern in _METADATA):
         raise Refused("protected_path")
+    if is_secret_name(path):
+        raise Refused("hidden_path")  # the old text would stand in the diff
     return parts

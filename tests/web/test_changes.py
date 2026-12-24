@@ -161,12 +161,21 @@ def test_the_release_and_the_way_back(real):
     for step in (Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.HEALTHY):
         assert "was not saved" in real.decide("roll_back").text
         real.store.record_step("demo-shop", B, step, NOW)
-        assert "was not saved" in real.decide("reject").text
+        assert ('value="reject"' in real.client.get(URL).text) == (step in (Step.MERGING, Step.MERGED))
+    assert "was not saved" in real.decide("reject").text
     page = real.client.get(URL).text
     assert page.count('<li class="step-') == 4 and "12:00 UTC" in page and "Take back" in page
     assert "will be taken back" in real.decide("roll_back").text
     assert real.store.view("demo-shop", B).rollback_asked
     assert 'value="roll_back"' not in real.client.get(URL).text
+
+
+def test_a_release_on_its_way_can_be_stopped(real):
+    real.decide("approve")
+    real.store.record_step("demo-shop", B, Step.MERGING, NOW)
+    real.decide("reject")
+    page = real.client.get(URL).text
+    assert "You asked to take this change back" in page and 'name="decision"' not in page
 
 
 def test_a_no_offers_another_fix(real):
@@ -215,3 +224,9 @@ def test_the_owner_is_not_asked_for_a_version_of_what_the_workshop_releases(real
     real.clock.now = NOW + timedelta(days=90)
     real.sign_in()
     assert "You approved" not in real.client.get("/").text
+
+
+def test_signs_that_show_nothing_are_written_out(tmp_path):
+    diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n+a\u3164\ufe0f = 1\n"
+    page = RealPanel(tmp_path).save(diff=diff, review="Good\u202e\nand \u2800fine").open().client.get(URL).text
+    assert "a\\u3164\\ufe0f = 1" in page and "Good\\u202e\nand \\u2800fine" in page

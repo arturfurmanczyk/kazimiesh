@@ -8,7 +8,7 @@
   {% if can_decide and not change.answer %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}</p>
 
 {% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
-{% if change.rollback_asked and change.last_step != "rolled_back" %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
+{% if (change.rollback_asked and change.last_step != "rolled_back") or (change.answer == "reject" and change.under_way) %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
 
 {% if c.has_migration %}<p class="warning">{{ t("change.migration") }}</p>{% endif %}
 {% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
@@ -20,7 +20,7 @@
   <dd>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</dd>
   <dt>{{ t("change.review") }}</dt>
   <dd>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}
-    {% if change.material.review %}<span class="text">{{ t("change.quote", text=change.material.review) }}</span>{% endif %}
+    {% if review %}<span class="text">{{ t("change.quote", text=review) }}</span>{% endif %}
     <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small></dd>
   <dt>{{ t("card.risk") }}</dt>
   <dd class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</dd>
@@ -66,7 +66,7 @@
 </section>
 {% endif %}
 
-{% if change.can_roll_back and releases_on %}
+{% if can_take_back %}
 <section class="panel" id="rollback">
   <h2>{{ t("change.rollback_question") }}</h2>
   <details>

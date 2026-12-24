@@ -75,6 +75,11 @@ class Settings:
 DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
     "*auth*", "*login*", "*permission*", "*access*", "*secret*", "*credential*", "*.env*",
     "*migration*", "*payment*", "*checkout*", "*price*", "*privacy*",
+    # What builds, installs or starts the application steers production.
+    "*dockerfile*", "*containerfile*", "*compose*.y*ml", "*deploy*", "*jenkinsfile*", ".circleci/*", ".gitlab-ci*",
+    "*.sh", "*.tf", "*makefile", "*requirements*.txt", "*.lock", "*-lock.*", "*package.json", "*pyproject.toml",
+    "*go.mod", "*go.sum", "*cargo.toml", "*gemfile", "*composer.json", "*pom.xml", "*.gradle*", "*procfile",
+    "*nginx*", "*.htaccess",
     "claude.md", "*/claude.md", "agents.md", "*/agents.md", ".github/*",
 )
 

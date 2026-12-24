@@ -1,5 +1,5 @@
 # The full loop, on top of compose.yaml: the workshop's folder for the tester, and the release part.
-# docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build
+# docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build service releases
 # Read "The full loop" in README.md first. The tester runs apart from this, under another user.
 
 services:

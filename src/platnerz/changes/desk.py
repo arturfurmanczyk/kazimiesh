@@ -91,7 +91,7 @@ class ChangeDesk:
     def waiting(self, card: Card) -> ChangeView | None:
         """Give the finished change that the owner has not answered yet."""
         newest = next(iter(self._store.of_card(card.id)), None) if card.status == CardStatus.IN_REPAIR else None
-        if newest is None or newest.answer is not None or not self.can_decide(card, newest):
+        if newest is None or newest.answer is not None or (newest.steps and newest.code != "not_approved") or not self.can_decide(card, newest):
             return None
         return newest
 
@@ -103,8 +103,13 @@ class ChangeDesk:
     def reject(self, card: Card, view: ChangeView, now: datetime) -> None:
         self._store.reject(card.app_id, view.change.commit, now)
 
+    def can_take_back(self, app_id: str) -> bool:
+        """Also when releases are switched off: that stops only new ones."""
+        app = self._app(app_id)
+        return bool(app and app.release.remote)
+
     def roll_back(self, card: Card, view: ChangeView, now: datetime) -> None:
-        if not self.releases_on(card.app_id):
+        if not self.can_take_back(card.app_id):
             raise NotAllowed("releases are switched off")
         self._store.ask_rollback(card.app_id, view.change.commit, now)
 

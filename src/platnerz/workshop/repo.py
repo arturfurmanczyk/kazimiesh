@@ -6,9 +6,12 @@ Git runs without the user's and the system's configuration and without hooks. Th
 
 import os
 import re
+import shutil
 import subprocess
 from collections.abc import Mapping
 from pathlib import Path
+
+from platnerz.diagnosis.code import holds_private_key, is_secret_name
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _AUTHOR = ("Platnerz workshop", "workshop@platnerz.invalid")
@@ -123,9 +126,18 @@ class WorkCopy:
         return tuple(sorted(name.decode("utf-8", "surrogateescape") for name in out.split(b"\0") if name))
 
     def export(self, stage: Path) -> None:
-        """Write the staged files, and nothing of git, to the new folder `stage`."""
+        """Write the staged files, without secrets and nothing of git, to the new folder `stage`."""
         stage.mkdir(parents=True)
         _git("checkout-index", "-a", "-f", f"--prefix={stage.resolve().as_posix()}/", cwd=self.path)
+        # What a test prints goes to the author, so the code under test does not get the secrets.
+        for folder, folders, names in os.walk(stage):
+            for name in [n for n in folders if is_secret_name(n)]:
+                folders.remove(name)
+                shutil.rmtree(os.path.join(folder, name))
+            for name in names:
+                file = Path(folder, name)
+                if is_secret_name(name) or (not file.is_symlink() and holds_private_key(file.read_bytes())):
+                    file.unlink()
         # The tests run as another user, whatever the umask of the service is.
         for folder, _, names in os.walk(stage):
             os.chmod(folder, 0o755)

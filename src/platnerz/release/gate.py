@@ -5,16 +5,12 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from fnmatch import fnmatchcase
 
-from platnerz.core.changes import ReadyChange
+from platnerz.core.changes import ReadyChange, is_migration
 from platnerz.core.settings import AppSettings, is_sensitive
 from platnerz.core.types import Risk
+from platnerz.diagnosis.code import is_secret_name
 from platnerz.diagnosis.risk import is_test
-
-# In doubt a file is a migration: then the owner decides, and nothing is rolled back over it.
-_MIGRATIONS = ("*migration*", "*migrate*", "alembic/*", "*/alembic/*", "*.sql", "*db_schema*", "*setup/patch/*",
-               "*installschema*", "*upgradeschema*", "*installdata*", "*upgradedata*")
 
 
 class Code(StrEnum):
@@ -78,12 +74,11 @@ def refused_record(app: AppSettings, change: ReadyChange | None, commit: str) ->
 
 def has_migration(change: ReadyChange, files: Sequence[ChangedFile]) -> bool:
     """The record of the workshop can only add a migration, never hide one."""
-    return change.has_migration or any(
-        fnmatchcase(file.path.lower(), pattern) for file in files for pattern in _MIGRATIONS)
+    return change.has_migration or any(is_migration(file.path) for file in files)
 
 
 def _needs_owner(app: AppSettings, file: ChangedFile) -> bool:
     return (file.special or file.path == ".gitmodules"
             or not file.path.isascii()  # such a letter may look like one of a sensitive name
-            or is_sensitive(file.path, app)
+            or is_sensitive(file.path, app) or is_secret_name(file.path)
             or (is_test(file.path) and not file.added))

@@ -100,7 +100,7 @@ def load_config(env: Mapping[str, str]) -> Config:
 
 def work_root(env: Mapping[str, str]) -> Path:
     """Where the clones of the workshop are; the release part reads them at the same path."""
-    return Path(env.get("PLATNERZ_WORK_DIR") or database_path(env).parent / "work").absolute()
+    return Path(env.get("PLATNERZ_WORK_DIR") or database_path(env).parent / "work").resolve()
 
 
 def spool_root(env: Mapping[str, str]) -> Path:
@@ -313,8 +313,8 @@ def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping
 
     A pass is never cut short by a request to stop: `stopping` is asked between two changes."""
     config = load_config(env)
-    if not any(app.release.enabled for app in config.settings.apps):
-        raise ConfigError("release: it is not enabled for any application")
+    if not any(app.release.remote for app in config.settings.apps):
+        raise ConfigError("release: no application has a remote")
     values = [secret(env, name) for name in _RELEASE_KEYS]
     if len(set(values)) != len(values):
         raise ConfigError("the keys for deploy, health, rollback and push must be four different ones")

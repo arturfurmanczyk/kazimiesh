@@ -108,14 +108,25 @@ def test_a_no_holds_and_stops_a_release_that_has_not_begun(store):
         go(store, Step.MERGING)
 
 
-def test_after_the_release_has_begun_there_is_no_decision(store):
+def test_after_the_deploy_was_ordered_there_is_no_decision(store):
     save(store)
     store.approve("demo-shop", B, NOW)
-    go(store, Step.MERGING)
+    go(store, Step.MERGING, Step.MERGED, Step.DEPLOYED)
     for decide in (store.approve, store.reject):
         with pytest.raises(NotAllowed):
             decide("demo-shop", B, NOW)
     assert store.approved("demo-shop", B)
+
+
+def test_until_the_deploy_the_owner_can_stop_it(store):
+    save(store)
+    store.approve("demo-shop", B, NOW)
+    go(store, Step.MERGING)
+    store.reject("demo-shop", B, NOW)
+    assert store.rejected("demo-shop", B) and not store.approved("demo-shop", B)
+    with pytest.raises(NotAllowed):
+        go(store, Step.DEPLOYED)
+    go(store, Step.ROLLED_BACK)
 
 
 def test_a_card_released_by_hand_takes_no_decision(store, conn):

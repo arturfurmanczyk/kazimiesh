@@ -78,10 +78,29 @@ class SearchResult:
     more: bool
 
 
-def visible(text: str) -> str:
-    """Write control, invisible and direction characters as escapes, so that nothing can hide."""
+# Letters and signs that count as printable but show nothing, some of them allowed inside a name.
+_UNSEEN = re.compile(
+    "[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0e\uffa0\U0001d173-\U0001d17a"
+    "\U000e0000-\U000e0fff]"
+)
+_EMOJI_SIGN = "\ufe0f"  # stands after many an emoji in honest text
+
+
+def is_unseen(char: str) -> bool:
+    return _UNSEEN.match(char) is not None
+
+
+def is_secret_name(path: str) -> bool:
+    """Say whether a file is a secret by its name, so that no model may see it."""
+    return _is_hidden(_split(path))
+
+
+def visible(text: str, *, emoji: bool = True) -> str:
+    """Write control, invisible and direction characters as escapes, so that nothing can hide.
+
+    `emoji` leaves the unseen sign that follows many of them."""
     return "".join(
-        char if char == "\t" or char.isprintable() else f"\\u{ord(char):04x}" for char in text
+        char if char == "\t" or (char.isprintable() and not is_unseen(char) and (emoji or char != _EMOJI_SIGN)) else f"\\u{ord(char):04x}" for char in text
     )
 
 
@@ -291,7 +310,7 @@ class CodeReader:
             raise CodeError("unreadable") from None
         if b"\0" in data:
             raise CodeError("not_text")
-        if _has_private_key(data):
+        if holds_private_key(data):
             raise CodeError("hidden")
         # Only "\n" ends a line, as in the traces that give line numbers.
         lines = data.decode("utf-8-sig", errors="replace").split("\n")
@@ -350,7 +369,7 @@ def _is_link(full: str) -> bool:
     return os.path.islink(full) or os.path.isjunction(full)
 
 
-def _has_private_key(data: bytes) -> bool:
+def holds_private_key(data: bytes) -> bool:
     """Find a real key, also indented, inside a string or split over quoted lines. Code that only
     mentions the header is not a key."""
     for header in _KEY_HEADER.finditer(data):

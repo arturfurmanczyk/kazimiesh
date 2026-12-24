@@ -7,12 +7,20 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from platnerz.core.types import Risk
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+# In doubt a file is a migration: then the owner decides, and nothing is rolled back over it.
+_MIGRATIONS = ("*migration*", "*migrate*", "alembic/*", "*/alembic/*", "*.sql", "*db_schema*", "*setup/patch/*",
+               "*installschema*", "*upgradeschema*", "*installdata*", "*upgradedata*")
+
+
+def is_migration(path: str) -> bool:
+    return any(fnmatchcase(path.lower(), pattern) for pattern in _MIGRATIONS)
 
 
 class ReleaseStep(StrEnum):
@@ -91,6 +99,10 @@ class ChangeStore(Protocol):
 
     def approved(self, app_id: str, commit: str) -> bool:
         """Called by the release part: say whether the owner's yes to exactly this commit still holds."""
+        ...
+
+    def rejected(self, app_id: str, commit: str) -> bool:
+        """Called by the release part: say whether the owner said no, also to one that is on its way."""
         ...
 
     def record_step(self, app_id: str, commit: str, step: ReleaseStep, now: datetime) -> None:

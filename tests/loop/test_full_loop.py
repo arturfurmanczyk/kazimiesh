@@ -259,3 +259,98 @@ def test_a_sick_application_gets_no_release_and_the_owner_hears_once(world, monk
     for _ in range(3):
         assert world.release(minutes=1) == []
     assert world.told() == [("change_ready", None), ("waiting", "production_unhealthy")]
+
+
+def test_a_lock_that_git_left_behind_stops_no_rollback(world, monkeypatch):
+    world.repair()
+    world.approve()
+    world.server.sick = True
+    monkeypatch.setattr(world.server, "health", lambda: (_ for _ in ()).throw(Crash()) if world.server.running != world.base
+                        else Health(True, world.base))
+    with pytest.raises(Crash):
+        world.release()
+    monkeypatch.undo()
+    world.server.sick = False
+    for place in world.shop.folder.rglob("platnerz.config"):
+        for name in ("platnerz.config.lock", "config.lock", "packed-refs.lock"):
+            place.with_name(name).write_text("")
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
+    assert world.server.running == world.base
+
+
+def test_a_repository_that_cannot_be_used_stops_no_rollback(world, monkeypatch):
+    from platnerz.release.repository import GitError, GitRepository
+
+    world.repair()
+    world.approve()
+    monkeypatch.setattr(world.server, "health", lambda: (_ for _ in ()).throw(Crash()) if world.server.running != world.base
+                        else Health(True, world.base))
+    with pytest.raises(Crash):
+        world.release()
+    monkeypatch.undo()
+
+    def full(self):
+        raise GitError("init")
+
+    monkeypatch.setattr(GitRepository, "_prepare", full)
+    assert world.release(minutes=5)[-1] == Step.FAILED  # main still has it: the owner is needed
+    assert world.server.running == world.base and world.told()[-1] == ("failed", "not_reverted")
+
+
+def stuck(world, monkeypatch):
+    """A push that is always refused."""
+    from platnerz.release.repository import GitError, GitRepository
+
+    def refused(self, *_):
+        raise GitError("push")
+
+    world.repair()
+    world.approve()
+    with monkeypatch.context() as patch:
+        patch.setattr(GitRepository, "merge", refused)
+        assert world.release() == [Step.MERGING]
+
+
+def test_the_owner_stops_a_release_that_cannot_go_on(world, monkeypatch):
+    stuck(world, monkeypatch)
+    world.store.reject("demo-shop", world.view.change.commit, world.now)
+    assert world.release(minutes=5) == [Step.MERGING, Step.ROLLED_BACK]
+    assert world.view.over and world.shop.main() == world.server.running == world.base
+
+
+def test_a_no_after_the_merge_brings_main_back(world, monkeypatch):
+    world.repair()
+    world.approve()
+    commit = world.view.change.commit
+    record = SqliteChanges.record_step
+
+    def then_no(self, app_id, commit, step, now):
+        record(self, app_id, commit, step, now)
+        if step == Step.MERGED:
+            self.reject(app_id, commit, now)
+
+    monkeypatch.setattr(SqliteChanges, "record_step", then_no)
+    assert world.release() == [Step.MERGING, Step.MERGED, Step.ROLLED_BACK]
+    assert world.server.running == world.base and world.shop.main() not in (world.base, commit)
+
+
+def test_a_level_that_was_lowered_on_the_way_asks_again(tmp_path, monkeypatch):
+    from platnerz.release.repository import GitError, GitRepository
+
+    world = World(tmp_path, level=3)
+    world.repair()
+    with monkeypatch.context() as patch:
+        patch.setattr(GitRepository, "merge", lambda *_: (_ for _ in ()).throw(GitError("push")))
+        assert world.release() == [Step.MERGING]
+    world.set_app(autonomy=1)
+    assert world.release(minutes=5) == [Step.MERGING] and world.view.code == "not_approved"
+    world.approve()
+    assert world.release(minutes=5)[-1] == Step.HEALTHY
+
+
+def test_switched_off_it_still_ends_what_began(world, monkeypatch):
+    stuck(world, monkeypatch)
+    world.set_app(release=replace(world.settings.apps[0].release, enabled=False))
+    assert world.release(minutes=5)[-1] == Step.HEALTHY
+    world.store.ask_rollback("demo-shop", world.view.change.commit, world.now)
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK

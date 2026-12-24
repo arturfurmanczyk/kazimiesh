@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from platnerz.diagnosis.code import visible
+from platnerz.diagnosis import code
 
 
 @dataclass
@@ -13,6 +13,15 @@ class File:
     lines: list[tuple[str, str]] = field(default_factory=list)  # kind (add, del, hunk, same), text
     added: int = 0
     removed: int = 0
+
+
+def visible(text: str) -> str:
+    return code.visible(text, emoji=False)
+
+
+def visible_text(text: str) -> str:
+    """The same for a text of several lines."""
+    return "\n".join(map(visible, text.split("\n")))
 
 
 def parse(diff: str) -> list[File]:

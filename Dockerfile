@@ -22,6 +22,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends docker-cli \
     && rm -rf /var/lib/apt/lists/*
 COPY src/platnerz/__init__.py /app/src/platnerz/__init__.py
+COPY src/platnerz/diagnosis/__init__.py src/platnerz/diagnosis/code.py /app/src/platnerz/diagnosis/
 COPY src/platnerz/workshop /app/src/platnerz/workshop
 ENV PYTHONPATH=/app/src
 USER app

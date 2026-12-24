@@ -86,7 +86,7 @@ def _restore() -> int:
     try:
         kept = service.restore(service.database_path(os.environ), sys.stdin.buffer, _clock())
     except service.Busy:
-        print("error: the database is in use; stop the service first", file=sys.stderr)
+        print("error: the database is in use; stop the service and the releases first", file=sys.stderr)
         return service.BUSY
     print("restored" if kept is None else f"restored; the database that was there is now {kept.name}")
     return service.OK

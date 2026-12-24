@@ -17,7 +17,7 @@ from platnerz.changes.store import ChangeView, Order, SqliteChanges
 from platnerz.core.changes import UNFINISHED, ReleaseStep
 from platnerz.core.db import transaction
 from platnerz.core.settings import AppSettings, Settings
-from platnerz.core.types import Card, CardStatus, ProblemState, Risk, Verdict, move
+from platnerz.core.types import Card, CardStatus, NotAllowed, ProblemState, Risk, Verdict, move
 from platnerz.release.flow import Connector, Event, Releases, Repository, Result
 from platnerz.release.gate import Code
 from platnerz.release.window import Window
@@ -53,9 +53,11 @@ class ReleasePart:
 
     def run(self, stopping: Callable[[], bool] = lambda: False) -> None:
         for app in self._settings.apps:
-            if not app.release.enabled:
+            if not app.release.remote:
                 continue
-            for step in (self._finish, self._take_back, self._judge, self._release_new, self._tell_cards):
+            # Switched off, nothing new begins; what is on its way is still brought to its end.
+            new = (self._judge, self._release_new) if app.release.enabled else ()
+            for step in (self._finish, self._take_back, *new, self._tell_cards):
                 if stopping():
                     return
                 try:
@@ -63,6 +65,17 @@ class ReleasePart:
                 except Exception as error:
                     # Only the type: the message of an unknown error may contain anything.
                     _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
+                    if not isinstance(error, NotAllowed):  # the owner said no; the next pass acts on it
+                        self._tell_stuck(app)
+
+    def _tell_stuck(self, app: AppSettings) -> None:
+        """An unfinished release holds up all others and may be a sick version, so it is not silent."""
+        try:
+            for commit in self._store.unfinished(app.id):
+                view = self._store.view(app.id, commit)
+                self._messages.write(f"change {view.id}", view.change.card_id, str(Event.WAITING))
+        except Exception as error:
+            _log.error("owner not told: app %s, %s", app.id, type(error).__name__)
 
     def _finish(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for commit in self._store.unfinished(app.id):
@@ -96,7 +109,7 @@ class ReleasePart:
             view = self._store.view(app.id, view.change.commit)  # an earlier release took its time
             card = self._cards.get(view.change.card_id)
             unasked = app.autonomy == 3 and view.answer is None and view.code != Code.NOT_APPROVED
-            if (not view.decidable or not (view.answer == Order.APPROVE or unasked)
+            if (not view.decidable or view.steps or not (view.answer == Order.APPROVE or unasked)
                     or card.status != CardStatus.IN_REPAIR or card.release_day or card.release_version):
                 continue
             if unasked and view.change.risk != Risk.LOW:  # the gate says the same; this saves the way there

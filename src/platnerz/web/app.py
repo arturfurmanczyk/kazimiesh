@@ -39,7 +39,7 @@ from platnerz.core.types import (
     RejectReason,
 )
 from platnerz.core.words import day as written_day
-from platnerz.web.diff import parse
+from platnerz.web.diff import parse, visible_text
 from platnerz.web.security import (
     SESSION_LIFE,
     Attempts,
@@ -516,7 +516,9 @@ def create_app(
         language = language_of(request)
         return page(
             request, "change.html", notice=take_notice(request), change=shown, files=parse(shown.material.diff),
+            review=visible_text(shown.material.review),
             sensitive=desk.sensitive_files(shown), releases_on=desk.releases_on(card.app_id),
+            can_take_back=shown.can_roll_back and desk.can_take_back(card.app_id),
             can_decide=desk.can_decide(card, shown), saved=moment_of(language, shown.saved_at),
             steps=[(step, moment_of(language, moment)) for step, moment in shown.steps], **view(language, card),
         )

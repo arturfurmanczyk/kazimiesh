@@ -21,15 +21,16 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from platnerz.core.changes import ChangeStore, Material, ReadyChange
+from platnerz.core.changes import ChangeStore, Material, ReadyChange, is_migration
 from platnerz.core.settings import AppSettings, is_sensitive
 from platnerz.core.types import Card, CardKind, CardStatus, Risk
 from platnerz.diagnosis.budget import Budget, BudgetReached
-from platnerz.diagnosis.code import CodeReader
+from platnerz.diagnosis.code import CodeReader, holds_private_key, without_line
 from platnerz.diagnosis.model import Model, ModelError, Reply
+from platnerz.diagnosis.risk import decide_risk
 from platnerz.diagnosis.tools import ReadingTools, ToolError
 from platnerz.workshop import talk
-from platnerz.workshop.paths import RepoRules, Refused, check, is_migration
+from platnerz.workshop.paths import RepoRules, Refused, check
 from platnerz.workshop.repo import RepoError, WorkCopy
 from platnerz.workshop.runner import Runner, RunnerError, RunResult
 
@@ -135,7 +136,7 @@ class Workshop:
             files=files, tests_passed=run.tests_passed, review_passed=run.review_passed,
             author_model=self._author.name, reviewer_model=self._reviewer.name,
             has_migration=migration,
-            risk=Risk.HIGH if sensitive or migration else run.card.draft.risk,
+            risk=Risk.HIGH if sensitive or migration else _risk(run, files),
         )
         material = Material(run.copy.path, run.copy.diff(run.commit), run.review)
         self._store.save(change, self._budget.moment(run.now), material)
@@ -196,6 +197,8 @@ class Workshop:
         except Refused as error:
             return _refused(str(error), "Nothing was written.")
         run.copy.reset()
+        if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, files) if place.is_file()):
+            return _refused("hidden_path", "Nothing was written.")
         run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
         new_tests = tuple(tests)
 
@@ -239,6 +242,16 @@ class Workshop:
             return _refused("review_rejected", why)
         run.review_passed = True
         return "ready", ""
+
+
+def _risk(run: _Run, files: Sequence[str]) -> Risk:
+    """The card was judged by the files it names; the fix may have changed others."""
+    draft = run.card.draft
+    changed = [path for path in files if not run.rules.is_test(path)]
+    named = {line[2:].split(" (")[0] for line in draft.fix.splitlines() if line.startswith("- ")}
+    named.add(without_line(draft.cause_location or ""))
+    opinion = max(draft.risk, Risk.LOW if named.issuperset(changed) else Risk.MEDIUM, key=list(Risk).index)
+    return decide_risk(run.app, CodeReader(run.copy.path), changed, (), changes_existing_test=False, opinion=opinion)
 
 
 def _refused(reason: str, detail: str) -> tuple[str, str]:

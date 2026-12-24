@@ -123,6 +123,8 @@ docker compose --profile live run --rm --no-deps -T service restore < backup-202
 docker compose --profile live start service
 ```
 
+With the full loop, stop and start `releases` together with `service`.
+
 Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `platnerz.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
 
 ## Known limits
@@ -149,9 +151,9 @@ You choose the level for every application (`autonomy`):
 
 - **1**: you approve the card and then the finished change (the default).
 - **2**: the same today. Later, only the finished change.
-- **3**: a small change of low risk is released without the second question, and you get a message. The card still needs your yes.
+- **3**: a small change of low risk, only in files that the card names, is released without the second question, and you get a message. The card still needs your yes.
 
-Payments, prices, permissions, secrets and database migrations always wait for you, at every level. The model never holds the keys to production.
+Payments, prices, permissions, secrets, database migrations and files that build or install the application always wait for you, at every level. The model never holds the keys to production.
 
 ### Switch it on
 
@@ -161,7 +163,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
     autonomy: 1
     workshop:
       enabled: true
-      command: [python, -m, pytest, -q]   # the same as in tester.json
+      # command: only when the default (pytest) does not fit; then the same as in tester.json
       # test_folders, test_names: where the tests of your application are
     release:
       enabled: true
@@ -179,10 +181,10 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 - The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/platnerz/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 
 ```
-docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build
+docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build service releases
 ```
 
-A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart; a release that already began is still brought to its end.
+A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart, but leave `remote` in place: a release that already began is still brought to its end, and you can still take a change back.
 
 ## Isolation
 
@@ -198,10 +200,12 @@ The tests run code that a model wrote. So no part holds everything:
 The service and the tester share only a folder. The service writes to `requests`, the tester to `results`. A request names an application and the code; the image and the command stand in the tester's own `tester.json`:
 
 ```json
-{"my-app": {"image": "my-app-test:1", "command": ["python", "-m", "pytest", "-q"], "timeout_s": 600}}
+{"my-app": {"image": "my-app-test:1", "timeout_s": 600}}
 ```
 
-You build that image with everything the tests need, because they have no network.
+You build that image with everything the tests need, because they have no network. `timeout_s` is at most 600. Without `command`, pytest starts in a way that lets no file of the application take the place of a part of pytest. When you set a command of your own, as `-m pytest` without `-I`, you lose that.
+
+What a test prints is shown to the model. So files that are secret by their name (`.env*`, `*.pem`, `credentials.*` and others) or hold a private key are left out of the tests, and no fix may touch them. Tests that need such a file have to do without it.
 
 **Whoever may talk to an ordinary Docker engine is root on that server.** Therefore run the tester under a user of its own with [rootless Docker](https://docs.docker.com/engine/security/rootless/), or better on another machine that mounts the same folder:
 

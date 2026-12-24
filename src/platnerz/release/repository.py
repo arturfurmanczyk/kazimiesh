@@ -34,18 +34,36 @@ class GitRepository:
         self._main = f"refs/heads/{branch}"
         self._timeout_s = timeout_s
         self._ssh = ssh
+        self._ready = True
 
     @classmethod
     def create(cls, path: Path, **options) -> GitRepository:
+        """Nothing is touched yet: a folder that cannot be used must not stand in the way of a rollback,
+        which can do without git. It is made ready before the first command, as a part of it."""
         repository = cls(path, **options)
-        path.mkdir(parents=True, exist_ok=True)
-        repository._git("init", "-q", "--bare", "--template=")
-        # Another user owns the workshop. The process that reads it gets no "-c", only this file.
-        workshop = repository._workshop.resolve()
-        repository._git("config", "--file", str(repository._settings), "--unset-all", "safe.directory", fails=True)
-        for folder in (workshop, workshop / ".git"):
-            repository._git("config", "--file", str(repository._settings), "--add", "safe.directory", folder.as_posix())
+        repository._ready = False
         return repository
+
+    def _prepare(self) -> None:
+        self._ready = True
+        try:
+            self._path.mkdir(parents=True, exist_ok=True)
+            # Only one release part works here, so a lock can only be left by a process that was killed.
+            for left in self._path.rglob("*.lock"):
+                left.unlink(missing_ok=True)
+            # Another user owns the workshop. The process that reads it gets no "-c", only this file.
+            workshop = self._workshop.resolve()
+            lines = ["[safe]"]
+            for folder in (workshop, workshop / ".git"):
+                name = folder.as_posix().replace("\\", "\\\\").replace('"', '\\"')
+                lines.append(f'\tdirectory = "{name}"')
+            draft = self._settings.with_suffix(".part")
+            draft.write_text("\n".join([*lines, ""]), encoding="utf-8")
+            os.replace(draft, self._settings)
+            self._git("init", "-q", "--bare", "--template=")
+        except (OSError, GitError):
+            self._ready = False
+            raise GitError("init") from None
 
     def take(self, commit: str) -> None:
         """Bring the commit from the workshop, and main from where it is shared."""
@@ -116,13 +134,15 @@ class GitRepository:
             raise GitError(words[0])
         return result.returncode == 0
 
-    def _git(self, *words: str, now: datetime | None = None, fails: bool = False) -> str:
+    def _git(self, *words: str, now: datetime | None = None) -> str:
         result = self._run(words, now)
-        if result.returncode and not fails:
+        if result.returncode:
             raise GitError(words[0])
         return result.stdout.decode("utf-8", "surrogateescape")
 
     def _run(self, words: tuple[str, ...], now: datetime | None = None) -> subprocess.CompletedProcess:
+        if not self._ready:
+            self._prepare()
         environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         environment |= {
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self._settings), "GIT_TERMINAL_PROMPT": "0",

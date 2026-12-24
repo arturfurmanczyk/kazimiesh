@@ -53,9 +53,14 @@ class ChangeView:
         return not self.steps and self.code in BACK_TO_WORKSHOP
 
     @property
+    def under_way(self) -> bool:
+        """Whether it may have reached main, but no deploy was ordered: it can still be stopped."""
+        return self.last_step in (ReleaseStep.MERGING, ReleaseStep.MERGED)
+
+    @property
     def decidable(self) -> bool:
         """Whether the owner may still say yes or no."""
-        return self.newest and self.change.releasable and not self.steps and not self.outdated
+        return self.newest and self.change.releasable and not self.outdated and (not self.steps or self.under_way)
 
     @property
     def can_roll_back(self) -> bool:
@@ -125,6 +130,10 @@ class SqliteChanges:
         # Once it is on its way, a newer change no longer takes the yes away.
         return view is not None and view.answer == Order.APPROVE and (view.newest or bool(view.steps))
 
+    def rejected(self, app_id: str, commit: str) -> bool:
+        view = self.view(app_id, commit)
+        return view is not None and view.answer == Order.REJECT
+
     def ask_rollback(self, app_id: str, commit: str, now: datetime) -> None:
         with transaction(self._conn):
             view = self.view(app_id, commit)
@@ -162,7 +171,8 @@ class SqliteChanges:
             if view is None:
                 raise ValueError("this change is not known")
             # Asked again under the lock: the owner may have said no since the release was judged.
-            if not view.steps and (view.answer == Order.REJECT or not view.newest):
+            if ((not view.steps or step == ReleaseStep.DEPLOYED)
+                    and (view.answer == Order.REJECT or not view.newest)):
                 raise NotAllowed("this change is no longer wanted")
             self._conn.execute("INSERT INTO release_steps (change_id, step, recorded_at) VALUES (?, ?, ?)",
                                (view.id, step, utc_text(now)))

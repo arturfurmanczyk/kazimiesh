@@ -294,3 +294,19 @@ def test_tests_that_cannot_run_cost_nothing(shop):
 
     shop.runner = Away()
     assert shop.repair([]).reason == "tester_unavailable" and shop.calls() == 0
+
+
+def test_no_secret_reaches_a_model_through_the_tests_or_the_diff(shop, git, tmp_path):
+    from platnerz.workshop.repo import WorkCopy, head
+
+    code = tmp_path / "secret"
+    git(tmp_path, "init", "-q", "-b", "main", str(code))
+    key = "-----BEGIN PRIVATE KEY-----\n" + "Ab1" * 30 + "\n-----END PRIVATE KEY-----\n"
+    for name, text in {".env": "WORD=1", "conf/credentials.json": "{}", ".aws/config": "x", "notes.txt": key, "a.py": "1"}.items():
+        (code / name).parent.mkdir(exist_ok=True)
+        (code / name).write_text(text)
+    git(code, "add", "-A", "-f")
+    git(code, "commit", "-q", "-m", "All")
+    copy = WorkCopy.create(code, head(code), tmp_path / "work" / "code", "fix") if (tmp_path / "work").mkdir(exist_ok=True) is None else None
+    copy.export(tmp_path / "stage")
+    assert [p.name for p in (tmp_path / "stage").rglob("*") if p.is_file()] == ["a.py"]

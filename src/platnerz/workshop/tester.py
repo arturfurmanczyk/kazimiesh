@@ -30,6 +30,7 @@ from platnerz.workshop.spool import read_small
 
 MAX_FILES = 50_000
 MAX_CODE_BYTES = 500_000_000
+MAX_TIMEOUT_S = 600  # the workshop waits a little longer than this
 _MAX_REQUEST_BYTES = 20_000
 _REQUEST = re.compile(r"[0-9a-f]{32}")
 _TEST = re.compile(r"[A-Za-z0-9_.@+()\[\]][A-Za-z0-9_.@+()\[\]/-]{0,199}")
@@ -181,8 +182,8 @@ def load(text: str) -> dict[str, Tested]:
         timeout = given.get("timeout_s", 600)
         if not isinstance(command, list) or not command or not all(isinstance(w, str) and w for w in command):
             raise ValueError("command: expected a list of words")
-        if type(timeout) is not int or not 1 <= timeout <= 3600:
-            raise ValueError("timeout_s: expected 1 to 3600")
+        if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT_S:
+            raise ValueError(f"timeout_s: expected 1 to {MAX_TIMEOUT_S}")
         if not isinstance(given["image"], str):
             raise ValueError("image: expected text")
         apps[app_id] = Tested(ContainerRunner(given["image"], timeout_s=timeout), tuple(command))
