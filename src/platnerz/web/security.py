@@ -18,6 +18,7 @@ from starlette.requests import Request
 SESSION_LIFE = timedelta(hours=12)
 WRONG_ATTEMPTS = 5  # from one address
 WRONG_ATTEMPTS_IN_TOTAL = 100
+_OUT_OF_ORDER = timedelta(minutes=1)  # between attempts made at the same time
 ATTEMPT_WINDOW = timedelta(minutes=15)
 MAX_FORM_BYTES = 16_384
 
@@ -94,7 +95,8 @@ class Attempts:
         """
         address = _visitor(address)
         with self._lock:
-            self._times = [(t, a) for t, a in self._times if now - t < ATTEMPT_WINDOW]
+            # A time later than now was stored under a wrong clock and would lock out for good.
+            self._times = [(t, a) for t, a in self._times if -_OUT_OF_ORDER <= now - t < ATTEMPT_WINDOW]
             own = [t for t, a in self._times if a == address]
             if len(own) >= WRONG_ATTEMPTS:
                 oldest = own[0]

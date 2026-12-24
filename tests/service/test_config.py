@@ -170,3 +170,13 @@ def test_serve_warns_when_all_visitors_would_share_one_limit(tmp_path, monkeypat
     env = environment(tmp_path) | ({"TRUSTED_PROXY": proxy} if proxy else {})
     assert service.serve(env, clock) == service.OK
     assert ("TRUSTED_PROXY is not set" in caplog.text) is warned
+
+
+def test_a_start_with_a_wrong_clock_does_not_stop_the_schedule(tmp_path):
+    config = settings(tmp_path)
+    conn = connect(tmp_path / "platnerz.db")
+    real = at("2026-03-02T06:00")
+    for job in service.JOBS:
+        wrong = real + timedelta(days=365)
+        service._finish(conn, service._start(conn, job, wrong), wrong)
+        assert service.is_due(conn, job, config, real + timedelta(days=1))

@@ -1,6 +1,7 @@
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.routing import APIRoute
@@ -9,6 +10,7 @@ from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
 from platnerz.web.app import WebConfig
+from platnerz.web.security import Attempts
 
 HASH = PasswordHasher(time_cost=1, memory_cost=64, parallelism=1).hash("x")
 
@@ -298,3 +300,15 @@ def test_a_wrong_password_while_signed_in_leaves_a_usable_form(panel):
 
 def test_a_very_long_password_is_simply_wrong(anonymous):
     assert anonymous.sign_in("a" * 2000).status_code == 401
+
+
+def test_attempts_from_a_wrong_clock_do_not_lock_an_address_out():
+    attempts = Attempts()
+    real = datetime(2026, 3, 2, 6, tzinfo=UTC)
+    for _ in range(5):
+        attempts.reserve(real + timedelta(days=365), "192.0.2.1")
+    assert attempts.reserve(real, "192.0.2.1") == 0
+    # Attempts made a moment apart, but counted out of order, still add up.
+    for second in (4, 3, 2, 1):
+        assert attempts.reserve(real - timedelta(seconds=second), "192.0.2.1") == 0
+    assert attempts.reserve(real - timedelta(seconds=5), "192.0.2.1") > 0
