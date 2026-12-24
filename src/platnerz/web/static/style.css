@@ -53,7 +53,7 @@ h2 { font-size: 1.15rem; margin: 1.75rem 0 .75rem; }
 a { color: var(--accent); }
 .brand { font-weight: 700; text-decoration: none; color: var(--text); }
 .tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
-.link { display: inline-block; min-height: 2.75rem; padding: .5rem .25rem; }
+.link { order: 1; flex-basis: 100%; padding: .5rem 0; }
 .numbers { width: 100%; border-collapse: collapse; background: var(--surface); border: 1px solid var(--line); }
 .numbers th, .numbers td { text-align: left; vertical-align: top; padding: .4rem .6rem; border-bottom: 1px solid var(--line); }
 .numbers th { font-weight: 400; }

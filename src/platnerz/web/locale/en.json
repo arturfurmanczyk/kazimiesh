@@ -290,5 +290,8 @@
   "stats.reason.wrong_application": "Problem of another application",
   "stats.reason.failed": "An error of Płatnerz",
   "stats.reason.unknown": "Reason not recorded",
-  "stats.reason.other": "Model service error"
+  "stats.reason.other": "Model service error",
+  "stats.progress_hint_demo": "Cards that only ask for data are not counted. The cards of this demo are counted, to show the screen. The filters do not change this.",
+  "stats.not_judged_demo": "The last rating counts. Cards that ask for data are left out.",
+  "stats.ready": "A finished change"
 }

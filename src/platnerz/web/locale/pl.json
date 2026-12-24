@@ -290,5 +290,8 @@
   "stats.reason.wrong_application": "Problem innej aplikacji",
   "stats.reason.failed": "Błąd Płatnerza",
   "stats.reason.unknown": "Powód niezapisany",
-  "stats.reason.other": "Błąd usługi modelu"
+  "stats.reason.other": "Błąd usługi modelu",
+  "stats.progress_hint_demo": "Karty, które tylko proszą o dane, się nie liczą. Karty tego demo są liczone, żeby pokazać ekran. Filtry tego nie zmieniają.",
+  "stats.not_judged_demo": "Liczy się ostatnia ocena. Karty z prośbą o dane są pominięte.",
+  "stats.ready": "Gotowa zmiana"
 }

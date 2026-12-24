@@ -11,7 +11,7 @@
   <progress max="{{ progress.needed }}" value="{{ progress.right }}"></progress>
   <p><span class="line">{{ t("stats.progress_now", right=progress.right, rated=progress.rated, cards=progress.cards, of=progress.of) }}</span>
   <strong>{{ t("stats.state." ~ progress.state) }}</strong></p>
-  <p><small>{{ t("stats.progress_hint") }}</small></p>
+  <p><small>{{ t("stats.progress_hint_demo" if demo else "stats.progress_hint") }}</small></p>
 </section>
 
 <form method="get" action="/analytics">
@@ -77,7 +77,7 @@
   {% for app, value in accuracy.by_app.items() %}<tr><th scope="row">{{ app }}</th><td>{{ score(value) }}</td></tr>{% endfor %}
   {% endif %}
 </tbody></table>
-<p><small>{{ t("stats.few", enough=enough) }} {{ t("stats.not_judged") }}</small></p>
+<p><small>{{ t("stats.few", enough=enough) }} {{ t("stats.not_judged_demo" if demo else "stats.not_judged") }}</small></p>
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 
 <h2>{{ t("stats.q_worth") }}</h2>
@@ -140,7 +140,7 @@
   <tr><th scope="row">{{ t("stats.rollbacks") }}</th><td>{{ count(workshop.rollbacks) }}</td></tr>
   <tr><th scope="row">{{ t("stats.interrupted") }}</th><td>{{ count(workshop.interrupted) }}</td></tr>
   <tr class="group"><th colspan="2">{{ t("stats.outcomes") }}</th></tr>
-  {% for reason, value in workshop.outcomes.items() %}<tr><th scope="row">{{ t("repair." ~ reason) if reason in repair_reasons else reason }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
+  {% for reason, value in workshop.outcomes.items() %}<tr><th scope="row">{{ t("stats.ready") if reason == "ready" else t("repair." ~ reason) if reason in repair_reasons else reason }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
 </tbody></table>
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 
