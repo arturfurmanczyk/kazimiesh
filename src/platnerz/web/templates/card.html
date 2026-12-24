@@ -99,13 +99,13 @@
 {% if has_work_order %}
 <section class="panel">
   <h2>{{ t("order.title") }}</h2>
-  <p><a class="button{% if card.status == 'in_repair' and (not work or work.state == "off") %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
+  <p><a class="button{% if card.status == 'in_repair' and (not work or (work.state == "off" and not work.changes)) %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
   {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
   {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
   {% if card.status == "in_repair" %}
   <form method="post" action="/cards/{{ card.id }}/release">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p>{{ t("release.help_workshop" if work and work.state != "off" else "release.help") }}</p>
+    <p>{{ t("release.help_workshop" if work and (work.state != "off" or work.changes) else "release.help") }}</p>
     <label for="version">{{ t("release.version") }}</label>
     <input id="version" name="version" maxlength="100" autocomplete="off">
     <label for="day">{{ t("release.day") }}</label>

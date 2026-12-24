@@ -2,7 +2,7 @@
 
 A self-hosted service that watches your applications, finds out why things fail, proposes fixes for you to approve, and checks after the release whether they helped.
 
-**Status: early development.** The service runs: it collects, diagnoses, asks you and measures. It has not yet watched a real application for long. It never changes, merges or releases anything in your application.
+**Status: early development.** The service runs: it collects, diagnoses, asks you and measures. It has not yet watched a real application for long. It changes, merges and releases nothing in your application unless you switch that on for it; see [The full loop](#the-full-loop), which has so far run only with an invented application.
 
 ## How it works
 
@@ -10,8 +10,8 @@ A self-hosted service that watches your applications, finds out why things fail,
 2. Every night the service fetches them over SSH, groups the errors into problems and ranks them.
 3. Once a week a model with read-only access to a copy of the source code looks for the cause and writes a card: evidence, cause, proposed fix, risk, expected result.
 4. You approve or reject the card in a web panel.
-5. An approved card becomes a work order for the coding tool of your choice.
-6. You tell the panel which version or day released the change, and the service compares the numbers before and after.
+5. An approved card becomes a work order for the coding tool of your choice. Or, where you switched the workshop on, the service writes the fix itself, tests it and has a second model review it, and you decide about the finished change.
+6. You tell the panel which version or day released the change (the service knows it for its own releases), and it compares the numbers before and after.
 
 ## Try the demo
 
@@ -21,7 +21,7 @@ You need Docker. No key, no account and no file of yours:
 docker compose up --build
 ```
 
-Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model in place of a real one. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `PLATNERZ_DEMO_PORT`.
+Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `PLATNERZ_DEMO_PORT`.
 
 ## Install
 
@@ -132,17 +132,92 @@ Your own shell reads the file, so it does not have to be readable by the user in
 - **A password or token written in an ordinary source file is sent to the model provider.** Files that are secret by their name, such as `.env` and keys, are never read.
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.
 - A card that is approved and never released stays in repair; the panel says so after 60 days.
+- A database of an earlier development version is not converted: the service says so and stops. Begin with a new one.
+- After a restore, the panel knows only the releases that the copy holds. Take no change back before you have checked what runs.
 - The service works on a copy of your code that you keep up to date. A stale copy gives stale diagnoses.
 
-## Later: the full loop
+## The full loop
 
-Planned, not available yet. The service will also write the fix on its own branch, test it, let a second model review it, release it and undo it when the application stops working. You choose the level for every application:
+Off by default, for every application on its own. When it is on, an approved card goes on by itself:
 
-1. you approve the card and then the finished change;
-2. you approve only the finished change;
-3. small, low-risk changes go in by themselves, and you can undo them.
+1. **Workshop.** The service copies the code, a model writes the fix and a test, and the tester runs the tests: the new test must fail on the old code, and all must pass on the new. A second model, never the one that wrote it, reviews the change. The model has no shell and no network.
+2. **You.** The panel shows the diff, the tests, the review, the risk, and a warning for database migrations and sensitive files. Your yes holds for that one commit. When a newer change exists, it holds no more.
+3. **Release.** Only in the hours you allow. The change is joined with the main version, deployed and checked. When the check fails, the version from before returns by itself. In the panel you can take a released change back.
+4. **Measurement**, as for any other card.
 
-Payments, prices, permissions, secrets and database migrations always wait for you. The model never holds the keys to production.
+You choose the level for every application (`autonomy`):
+
+- **1**: you approve the card and then the finished change (the default).
+- **2**: the same today. Later, only the finished change.
+- **3**: a small change of low risk is released without the second question, and you get a message. The card still needs your yes.
+
+Payments, prices, permissions, secrets and database migrations always wait for you, at every level. The model never holds the keys to production.
+
+### Switch it on
+
+Do it in this order, and begin with the workshop alone. Add to the application in `config/settings.yaml`:
+
+```yaml
+    autonomy: 1
+    workshop:
+      enabled: true
+      command: [python, -m, pytest, -q]   # the same as in tester.json
+      # test_folders, test_names: where the tests of your application are
+    release:
+      enabled: true
+      remote: git@git.example.invalid:me/my-app.git
+      branch: main
+      server: {host: my-app.example.invalid, user: deploy}  # default: the same as source
+      window: "09:00-16:00"
+      zone: Europe/Warsaw
+```
+
+`reviewer_model` (default `claude-opus-5-6`) stands beside `model` and must be another one. Both count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
+
+- `code_path` must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date: a change made on an old commit is refused when it no longer joins cleanly.
+- The **tester** must run first; see [Isolation](#isolation).
+- The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/platnerz/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
+
+```
+docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build
+```
+
+A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart; a release that already began is still brought to its end.
+
+## Isolation
+
+The tests run code that a model wrote. So no part holds everything:
+
+| Part | Has | Does not have |
+|---|---|---|
+| `service` (panel, diagnosis, workshop) | model key, export key, database | Docker, keys to production |
+| `releases` | keys to production and git, database | Docker, model key, password, open port |
+| tester (`compose.tester.yaml`) | Docker | keys, database, network |
+| one test run | the code, read-only | everything else: no network, no rights, limited memory, processes and time |
+
+The service and the tester share only a folder. The service writes to `requests`, the tester to `results`. A request names an application and the code; the image and the command stand in the tester's own `tester.json`:
+
+```json
+{"my-app": {"image": "my-app-test:1", "command": ["python", "-m", "pytest", "-q"], "timeout_s": 600}}
+```
+
+You build that image with everything the tests need, because they have no network.
+
+**Whoever may talk to an ordinary Docker engine is root on that server.** Therefore run the tester under a user of its own with [rootless Docker](https://docs.docker.com/engine/security/rootless/), or better on another machine that mounts the same folder:
+
+1. Create a user, for example `platnerz-tester`, without sudo and not in the group `docker`, and install rootless Docker for it.
+2. Create the shared folder with `requests` (owner 10001) and `results` (owner `platnerz-tester`), both mode 755, in a parent that no other user can enter: the requests hold your code.
+3. As that user, set `PLATNERZ_SPOOL_DIR`, `PLATNERZ_TESTER_DIR` and `PLATNERZ_TESTER_SOCKET` (usually `/run/user/<uid>/docker.sock`), and start `docker compose -f compose.tester.yaml up -d --build`.
+4. Set the same `PLATNERZ_SPOOL_DIR` for the service.
+
+What remains:
+
+- A hole in the kernel can let code out of a container. With rootless Docker it then has the rights of `platnerz-tester`, not of root. On a separate machine it does not reach the service at all.
+- Rootless Docker limits memory and processors only with cgroup v2 and delegation. Check `docker info`: a warning about missing limits means that a test can use up the server.
+- Whoever takes over the tester can report tests as passed. A green result is a hint for you, not a proof.
+- The panel and the releases share the database. Whoever takes over the service can record an approval; the forced commands and the protected branch of your git server are the last line.
+
+This arrangement has been tried with ordinary Docker on one computer, not yet with rootless Docker on a server.
 
 ## Tests
 

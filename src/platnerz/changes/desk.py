@@ -44,6 +44,9 @@ class ChangeDesk:
         return bool(app and app.workshop.enabled and card.draft.kind == CardKind.FIX
                     and not card.release_version and not card.release_day)
 
+    def has_changes(self, card: Card) -> bool:
+        return bool(self._store.of_card(card.id))
+
     def releases_on(self, app_id: str) -> bool:
         app = self._app(app_id)
         return bool(app and app.release.enabled)

@@ -1,6 +1,7 @@
 """The finished change in the panel, over the real store."""
 
 import re
+from datetime import timedelta
 
 import pytest
 from change_helpers import APP, NOW, add_card, cards_of, change, commit
@@ -208,3 +209,9 @@ def test_a_finished_change_stands_first_in_the_list_until_it_is_answered(real):
     real.decide("approve")
     listed = real.client.get("/").text
     assert "Finished changes" not in listed and "Nothing waits" in listed and 'href="/cards/1"' in listed
+
+
+def test_the_owner_is_not_asked_for_a_version_of_what_the_workshop_releases(real):
+    real.clock.now = NOW + timedelta(days=90)
+    real.sign_in()
+    assert "You approved" not in real.client.get("/").text

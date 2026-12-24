@@ -20,7 +20,7 @@
   <dd>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</dd>
   <dt>{{ t("change.review") }}</dt>
   <dd>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}
-    {% if change.material.review %}<span class="text">„{{ change.material.review }}”</span>{% endif %}
+    {% if change.material.review %}<span class="text">{{ t("change.quote", text=change.material.review) }}</span>{% endif %}
     <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small></dd>
   <dt>{{ t("card.risk") }}</dt>
   <dd class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</dd>

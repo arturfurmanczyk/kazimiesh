@@ -282,7 +282,9 @@ def create_app(
         problem = problem_of(card.draft.problem_id) if problem_of else None
         record = cards.record(card.id)
         waited = None
-        if card.status == CardStatus.IN_REPAIR and record.approved_on is not None:
+        # The workshop releases its own changes: it does not wait for a version from the owner.
+        by_hand = desk is None or not (desk.workshop_takes(card) or desk.has_changes(card))
+        if by_hand and card.status == CardStatus.IN_REPAIR and record.approved_on is not None:
             days = (clock().date() - record.approved_on).days
             waited = days if days >= REMIND_DAYS else None
         result = record.result

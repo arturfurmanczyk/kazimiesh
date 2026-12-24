@@ -221,5 +221,6 @@
   "repair.rules": "Zaproponowane pliki łamały zasady warsztatu.",
   "repair.own_fault": "Zawiódł sam warsztat.",
   "status.change": "Gotowe zmiany czekające na Twoją decyzję",
-  "change.waits": "Gotowa zmiana czeka na Twoją decyzję"
+  "change.waits": "Gotowa zmiana czeka na Twoją decyzję",
+  "change.quote": "„{text}”"
 }

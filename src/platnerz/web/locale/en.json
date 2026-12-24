@@ -221,5 +221,6 @@
   "repair.rules": "The proposed files broke the workshop's rules.",
   "repair.own_fault": "The workshop itself failed.",
   "status.change": "Finished changes waiting for you",
-  "change.waits": "A finished change waits for you"
+  "change.waits": "A finished change waits for you",
+  "change.quote": "“{text}”"
 }
