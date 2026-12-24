@@ -4,7 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from conftest import HASH
+from web_helpers import HASH
 from fake_cards import START, fix_draft
 from fastapi.testclient import TestClient
 

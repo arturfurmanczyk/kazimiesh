@@ -5,7 +5,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
-from conftest import BASE, HASH, PASSWORD, Panel
+from web_helpers import BASE, HASH, PASSWORD, Panel
 from fastapi.testclient import TestClient
 
 from platnerz.core.contracts import CardRecord, CardResult

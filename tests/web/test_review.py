@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
-from conftest import BASE, PASSWORD
+from web_helpers import BASE, PASSWORD
 
 import platnerz.web.app as web_app
 

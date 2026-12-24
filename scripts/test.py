@@ -12,10 +12,15 @@ MOST_PROCESSES = 8
 # A mounted folder is slow to read, above all on Windows, and every test that starts the
 # service reads it again. So the tests run on a copy in memory, compiled once.
 _RUN = (
-    "mkdir /tmp/repo && tar -C /app --exclude=.git -cf - . | tar -C /tmp/repo -xf -"
-    " && cd /tmp/repo && python -m compileall -q src && export PYTHONPATH=/tmp/repo/src"
+    "cd /tmp/repo && python -m compileall -q src && export PYTHONPATH=/tmp/repo/src"
     ' && exec python -m pytest -p no:cacheprovider "$@"'
 )
+
+
+def copy_command(source: str, target: str) -> str:
+    """Copy through a file, not a pipe: a pipe would hide that the reading failed."""
+    return (f"mkdir {target} && tar -C {source} --exclude=.git -cf {target}.tar ."
+            f" && tar -C {target} -xf {target}.tar")
 
 
 def main() -> int:
@@ -29,7 +34,7 @@ def main() -> int:
     command = ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
                "--tmpfs", "/tmp",
                "--mount", f"type=bind,source={ROOT},target=/app,readonly", image,
-               "sh", "-c", _RUN, "sh", *parallel(sys.argv[1:]), *sys.argv[1:]]
+               "sh", "-c", f"{copy_command('/app', '/tmp/repo')} && {_RUN}", "sh", *parallel(sys.argv[1:]), *sys.argv[1:]]
     return subprocess.run(command).returncode
 
 

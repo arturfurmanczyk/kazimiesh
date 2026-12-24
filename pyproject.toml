@@ -30,3 +30,5 @@ platnerz = ["**/*.sql", "**/*.yaml", "**/*.html", "**/*.css", "**/*.json"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
+# Test folders are not packages; their helpers, each with its own name, are imported from here.
+pythonpath = ["tests/cards", "tests/nightly", "tests/service", "tests/web"]
