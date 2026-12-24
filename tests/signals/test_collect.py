@@ -1,0 +1,161 @@
+import sys
+import time
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+import pytest
+
+from platnerz.core.db import connect
+from platnerz.core.settings import AppSettings, Source
+from platnerz.demo.data import demo_export
+from platnerz.signals.collect import CollectResult, FetchError, collect, fetch, ssh_command
+from platnerz.signals.store import SqliteSignals
+
+NOW = datetime(2026, 1, 31, 3, tzinfo=UTC)
+APP = AppSettings("demo-shop", "Demo shop", Source("shop.invalid", "reader", 2222), "app")
+
+
+def python(code):
+    return [sys.executable, "-c", code]
+
+
+def test_ssh_command():
+    command = ssh_command(APP.source, Path("/keys/id"), Path("/keys/known_hosts"))
+    assert command == [
+        "ssh", "-T",
+        "-o", "BatchMode=yes",
+        "-o", "StrictHostKeyChecking=yes",
+        "-o", "IdentitiesOnly=yes",
+        "-o", 'UserKnownHostsFile="/keys/known_hosts"',
+        "-o", "ConnectTimeout=20",
+        "-i", "/keys/id",
+        "-p", "2222",
+        "--", "reader@shop.invalid",
+    ]
+
+
+def test_ssh_paths_are_not_expanded():
+    command = ssh_command(APP.source, Path("/a b/100%/id"), Path("/a b/100%/hosts"))
+    assert 'UserKnownHostsFile="/a b/100%%/hosts"' in command
+    assert "/a b/100%%/id" in command
+
+
+@pytest.mark.parametrize("path", ['/a"b', "/a/${HOME}"])
+def test_ssh_refuses_a_path_it_would_change(path):
+    with pytest.raises(ValueError):
+        ssh_command(APP.source, Path("/key"), Path(path))
+
+
+@pytest.mark.parametrize("source", [Source("-oProxyCommand=x", "reader"), Source("host", "-x")])
+def test_ssh_refuses_a_name_that_is_an_option(source):
+    with pytest.raises(ValueError):
+        ssh_command(source, Path("/key"), Path("/hosts"))
+
+
+def test_fetch_returns_the_output():
+    code = "import sys; sys.stdout.buffer.write(b'za\\xc5\\xbc')"
+    assert fetch(python(code)) == "za\u017c"
+
+
+def code_of(command, **limits):
+    with pytest.raises(FetchError) as error:
+        fetch(command, **limits)
+    assert str(error.value) == error.value.code
+    return error.value.code
+
+
+def test_fetch_reports_the_exit_code_and_not_standard_error():
+    assert code_of(python("import sys; sys.stderr.write('secret'); sys.exit(3)")) == "exit_3"
+
+
+def test_fetch_stops_a_slow_program():
+    started = time.monotonic()
+    assert code_of(python("import time; print('x', flush=True); time.sleep(60)"), timeout_s=1) == "timeout"
+    assert time.monotonic() - started < 10
+
+
+def test_fetch_stops_a_program_that_closed_its_output():
+    assert code_of(python("import os, time; os.close(1); time.sleep(60)"), timeout_s=1) == "timeout"
+
+
+def test_fetch_stops_a_program_and_its_children():
+    child = "import subprocess, sys, time; subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); time.sleep(60)"
+    started = time.monotonic()
+    assert code_of(python(child), timeout_s=1) == "timeout"
+    assert time.monotonic() - started < 10
+
+
+def test_fetch_stops_a_program_with_too_much_output():
+    endless = "import sys\nwhile True: sys.stdout.write('x' * 1000)"
+    started = time.monotonic()
+    assert code_of(python(endless), max_bytes=10_000, timeout_s=60) == "too_large"
+    assert time.monotonic() - started < 10
+
+
+def test_fetch_allows_exactly_the_limit():
+    assert fetch(python("import sys; sys.stdout.write('x' * 100)"), max_bytes=100) == "x" * 100
+    assert code_of(python("import sys; sys.stdout.write('x' * 101)"), max_bytes=100) == "too_large"
+
+
+def test_fetch_refuses_other_encodings():
+    assert code_of(python("import sys; sys.stdout.buffer.write(b'\\xff\\xfe')")) == "not_utf8"
+
+
+def test_fetch_of_a_missing_program():
+    assert code_of(["/no/such/program"]) == "not_started"
+
+
+@pytest.fixture
+def conn(tmp_path):
+    connection = connect(tmp_path / "db")
+    yield connection
+    connection.close()
+
+
+def run(conn, download):
+    return collect(conn, APP, SqliteSignals(conn), download, NOW)
+
+
+def rows_of_fetches(conn):
+    return [(r["app_id"], r["row_count"], r["error"]) for r in conn.execute("SELECT * FROM fetches")]
+
+
+def covered(conn):
+    return conn.execute("SELECT count(*) FROM covered_days").fetchone()[0]
+
+
+def test_collect_saves_the_export(conn):
+    result = run(conn, lambda: demo_export(date(2026, 1, 31)))
+    assert result.error is None and result.row_count > 200 and result.rejected == 0
+    assert covered(conn) == 35
+    assert rows_of_fetches(conn) == [("demo-shop", result.row_count, None)]
+
+
+def test_collect_counts_rejected_rows(conn):
+    result = run(conn, lambda: demo_export(date(2026, 1, 31), days=1) + "secret row\n")
+    assert result.rejected == 1 and result.error is None
+    assert "secret" not in repr(tuple(conn.execute("SELECT * FROM fetches").fetchone()))
+
+
+def failing(code):
+    def download():
+        raise FetchError(code)
+    return download
+
+
+def test_a_failed_download_leaves_a_row(conn):
+    assert run(conn, failing("timeout")) == CollectResult("timeout")
+    assert rows_of_fetches(conn) == [("demo-shop", 0, "timeout")]
+    assert covered(conn) == 0
+
+
+def test_a_refused_export_leaves_a_row(conn):
+    assert run(conn, lambda: "secret") == CollectResult("bad_header")
+    assert rows_of_fetches(conn) == [("demo-shop", 0, "bad_header")]
+
+
+def test_the_export_of_another_application_is_not_saved(conn):
+    other = demo_export(date(2026, 1, 31)).replace('"demo-shop"', '"other-app"')
+    assert run(conn, lambda: other) == CollectResult("wrong_application")
+    assert rows_of_fetches(conn) == [("demo-shop", 0, "wrong_application")]
+    assert covered(conn) == 0
