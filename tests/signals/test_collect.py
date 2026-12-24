@@ -178,3 +178,10 @@ def test_the_export_of_another_application_is_not_saved(conn):
     assert run(conn, lambda: other) == CollectResult("wrong_application")
     assert rows_of_fetches(conn) == [("demo-shop", 0, "wrong_application")]
     assert covered(conn) == 0
+
+
+@pytest.mark.parametrize("today", [date(2026, 2, 1), date(2027, 3, 1)])
+def test_an_export_of_days_that_are_not_over_is_refused(conn, today):
+    """A day in the future would move the window of the queue past all real days."""
+    assert run(conn, lambda: demo_export(today, days=1)) == CollectResult("future_period")
+    assert covered(conn) == 0

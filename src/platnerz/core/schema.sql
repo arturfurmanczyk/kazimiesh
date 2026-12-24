@@ -131,6 +131,16 @@ CREATE TABLE runs (
     finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL))
 ) STRICT;
 
+-- The highest cost of a model call that is under way, committed before it is sent. It is
+-- replaced by the call's row when the answer comes; what stays counts as spent.
+CREATE TABLE reservations (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    problem_id INTEGER,
+    cost_microusd INTEGER NOT NULL CHECK (cost_microusd >= 0),
+    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
+) STRICT;
+
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions

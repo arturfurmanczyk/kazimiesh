@@ -51,7 +51,7 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    | File | Content |
    |---|---|
    | `model_key` | the Anthropic API key |
-   | `password_hash` | made by `docker compose --profile live run --rm service hash-password > secrets/password_hash` |
+   | `password_hash` | the line starting with `$argon2` that `docker compose --profile live run --rm service hash-password` prints |
    | `ssh_key` | a private key without passphrase, used only for this |
    | `known_hosts` | the host keys of your servers, checked by you |
    | `telegram_token` | the token of your bot, or an empty file |
@@ -73,7 +73,7 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    docker compose --profile live logs -f service
    ```
 
-   The panel listens on `127.0.0.1:8000`. Point your proxy there. After five wrong passwords from one address, or a hundred from all, signing in pauses for 15 minutes. So that the addresses are those of your visitors, set `TRUSTED_PROXY` to the address your proxy has as the container sees it (for a proxy on the host, usually the gateway of the Docker network). The proxy must add `X-Forwarded-For`.
+   The panel listens on `127.0.0.1:8000`. Point your proxy there. After five wrong passwords from one address, or a hundred from all, signing in pauses for 15 minutes. **Behind a proxy set `TRUSTED_PROXY`**, or all visitors count as one and a stranger can keep you out. Set it to the address your proxy has as the container sees it (for a proxy on the host, usually the gateway of the Docker network). The proxy must add `X-Forwarded-For`.
 
 A new service collects at once and then diagnoses. A run missed while it was off is made up once. To run one by hand:
 
@@ -121,6 +121,7 @@ The copy must be readable by user 10001.
 
 ## Known limits
 
+- Twenty or more networks guessing together reach the limit of all addresses and pause signing in for you too.
 - **Numbers cannot tell a fix from an application that is switched off or barely used.** With no calls there is no verdict, but errors that stop for a reason of their own can look like success.
 - **A password or token written in an ordinary source file is sent to the model provider.** Files that are secret by their name, such as `.env` and keys, are never read.
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.

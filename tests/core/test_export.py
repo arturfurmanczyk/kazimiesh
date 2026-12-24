@@ -262,7 +262,7 @@ def test_day_outside_period(value):
     assert reasons(daily(day=value)) == ["outside_period"]
 
 
-@pytest.mark.parametrize("line", ["nonsense", "{", "[1]", '"a"', "5", "null", "[" * 100_000, "1" * 5000])
+@pytest.mark.parametrize("line", ["nonsense", "{", "[1]", '"a"', "5", "null", "[" * 5000, "1" * 5000])
 def test_not_json(line):
     assert reasons(line) == ["not_json"]
 
@@ -365,3 +365,31 @@ def test_row_limit():
 def test_version_may_be_a_date_or_a_build(version):
     export = parse_export(lines(head=header(**{"service.version": version})))
     assert export.header.service_version == version
+
+
+def test_a_very_long_line_is_refused_before_it_is_read():
+    from platnerz.core.export import MAX_LINE, ExportError, parse_export
+    from platnerz.demo.data import demo_export
+
+    header = demo_export(date(2026, 1, 31), days=1).split("\n")[0]
+    nested = "[" * MAX_LINE + "]" * MAX_LINE
+    export = parse_export(header + "\n" + nested + "\n")
+    assert [(r.line, r.reason) for r in export.rejected] == [(2, "line_too_long")]
+    with pytest.raises(ExportError, match="bad_header"):
+        parse_export(header[:-1] + " " * MAX_LINE + "}")
+
+
+def test_reading_stops_at_the_row_limit():
+    import tracemalloc
+
+    from platnerz.core.export import ExportError, parse_export
+    from platnerz.demo.data import demo_export
+
+    text = demo_export(date(2026, 1, 31), days=1).split("\n")[0] + "\n" + "x\n" * 5_000_000
+    tracemalloc.start()
+    try:
+        with pytest.raises(ExportError, match="too_many_rows"):
+            parse_export(text)
+        assert tracemalloc.get_traced_memory()[1] < 100_000_000
+    finally:
+        tracemalloc.stop()

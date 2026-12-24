@@ -10,7 +10,7 @@ import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from platnerz.core.contracts import SignalStore
@@ -144,6 +144,9 @@ def collect(
         return _failed(conn, app, now, str(error))
     if export.header.service_name != app.id:
         return _failed(conn, app, now, "wrong_application")
+    # Only full past days: a day ahead would move the window of the queue past every real day.
+    if export.header.last_day >= now.astimezone(UTC).date():
+        return _failed(conn, app, now, "future_period")
     # A broken export would replace good days with quiet ones. One without any row is quiet.
     if export.rejected and not export.rows:
         reasons = Counter(rejected.reason for rejected in export.rejected)

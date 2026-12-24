@@ -9,7 +9,10 @@ x-hardened: &hardened
   tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
-  # A diagnosis that is stopped in a paid call writes its cost down first.
+  # A hostile export or a runaway search ends here, not in the rest of the server.
+  mem_limit: 1g
+  pids_limit: 200
+  # Time for a diagnosis stopped in a paid call to end cleanly.
   stop_grace_period: 60s
 
 services:

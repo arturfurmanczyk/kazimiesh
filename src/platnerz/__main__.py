@@ -5,6 +5,7 @@ import getpass
 import logging
 import os
 import sys
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -66,7 +67,17 @@ def _run(arguments: argparse.Namespace) -> int:
 
 
 def _hash_password() -> int:
-    # The prompts go to the screen, so that the output can be sent into the file.
+    try:
+        # Without a terminal getpass would read the password in the open; then it is refused.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            return _ask_and_hash()
+    except getpass.GetPassWarning:
+        print("error: run this in a terminal, where the password is not shown", file=sys.stderr)
+        return service.WRONG_CONFIGURATION
+
+
+def _ask_and_hash() -> int:
     first = getpass.getpass("New password: ")
     if len(first) < _MIN_PASSWORD:
         print(f"error: use at least {_MIN_PASSWORD} characters", file=sys.stderr)

@@ -347,6 +347,9 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
         )
     except ValueError as error:
         raise ConfigError(str(error)) from None
+    if web.secure_cookies and web.trusted_proxy is None:
+        _log.warning("TRUSTED_PROXY is not set: behind a proxy all visitors share one limit on"
+                     " wrong passwords, so a stranger can keep you out")
 
     conn = connect(config.database)  # in this thread, which also runs the event loop
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)

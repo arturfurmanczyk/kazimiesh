@@ -6,12 +6,14 @@ The data comes from outside, so no message and no result ever repeats refused co
 import json
 import math
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
 SCHEMA = "platnerz.signals/1"
 MAX_ROWS = 200_000
 MAX_DAYS = 92
+MAX_LINE = 8192  # characters; the longest row of allowed values is far shorter
 
 _MAX_COUNT = 2**63 - 1  # the largest integer SQLite can store
 _TEXT = re.compile(r"[A-Za-z0-9_.:/\\\-]+")
@@ -88,21 +90,21 @@ class _Refused(ValueError):
 
 
 def parse_export(text: str) -> Export:
-    # Only "\n" ends a line: str.splitlines() would also split inside a JSON string.
-    numbered = [(number, line) for number, line in enumerate(text.split("\n"), 1) if line.strip()]
-    if not numbered:
+    numbered = _lines(text)
+    header_number, header_line = next(numbered, (None, ""))
+    if header_number is None:
         raise ExportError("empty")
-    header_number, header_line = numbered[0]
     if header_number != 1:
         raise ExportError("bad_header")
     header = _header(header_line)
-    if len(numbered) - 1 > MAX_ROWS:
-        raise ExportError("too_many_rows")
 
     rows: list[DailyCount | ErrorCount] = []
     rejected: list[Rejected] = []
     hours_by_key: dict[tuple, set[int | None]] = {}
-    for number, line in numbered[1:]:
+    # One line at a time, so that a huge export is given up before it fills the memory.
+    for count, (number, line) in enumerate(numbered, 1):
+        if count > MAX_ROWS:
+            raise ExportError("too_many_rows")
         try:
             row = _row(line, header)
             key = _key(row)
@@ -119,6 +121,19 @@ def parse_export(text: str) -> Export:
     return Export(header, tuple(rows), tuple(rejected))
 
 
+def _lines(text: str) -> Iterator[tuple[int, str]]:
+    """Give the lines that are not blank, with their numbers."""
+    # Only "\n" ends a line: str.splitlines() would also split inside a JSON string.
+    start, number = 0, 1
+    while start < len(text):
+        end = text.find("\n", start)
+        end = len(text) if end < 0 else end
+        line = text[start:end]
+        if line.strip():
+            yield number, line
+        start, number = end + 1, number + 1
+
+
 def _object(line: str) -> dict | None:
     # Returns None instead of raising, so no exception that holds the line is kept.
     try:
@@ -129,7 +144,7 @@ def _object(line: str) -> dict | None:
 
 
 def _header(line: str) -> ExportHeader:
-    values = _object(line)
+    values = None if len(line) > MAX_LINE else _object(line)
     if values is None:
         raise ExportError("bad_header")
     if values.get("schema") != SCHEMA:
@@ -154,6 +169,8 @@ def _header(line: str) -> ExportHeader:
 
 def _row(line: str, header: ExportHeader) -> DailyCount | ErrorCount:
     """The checks run in the order of the reason codes; the first failure wins."""
+    if len(line) > MAX_LINE:
+        raise _Refused("line_too_long")
     values = _object(line)
     if values is None:
         raise _Refused("not_json")

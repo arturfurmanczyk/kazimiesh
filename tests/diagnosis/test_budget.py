@@ -174,3 +174,28 @@ def test_the_limit_must_be_a_real_amount(conn):
     for wrong in (Decimal("NaN"), Decimal(-1), Decimal("Infinity")):
         with pytest.raises(ValueError):
             Budget(conn, wrong)
+
+
+def test_a_process_killed_during_a_call_has_the_cost_counted(conn, tmp_path):
+    """The cost is reserved and committed before the call, so that even SIGKILL cannot hide it."""
+    seen = []
+
+    class Looking(Fake):
+        def turn(self, request):
+            other = connect(tmp_path / "platnerz.db")  # what would be left if the process died now
+            seen.append((Budget(other, Decimal(1)).spent(NOW), Budget(other, Decimal(1)).last_calls("demo-shop", NOW)))
+            other.close()
+            return super().turn(request)
+
+    budget = Budget(conn, Decimal(1))
+    call(budget, Looking(reply()))
+    assert seen == [(3500, {7: NOW})]
+    assert budget.spent(NOW) == 3000  # settled at the true cost
+    assert conn.execute("SELECT count(*) FROM reservations").fetchone()[0] == 0
+
+
+def test_a_free_failure_leaves_no_reservation(conn):
+    budget = Budget(conn, Decimal(1))
+    with pytest.raises(ModelError):
+        call(budget, Fake(ModelError("status_529")))
+    assert budget.spent(NOW) == 0

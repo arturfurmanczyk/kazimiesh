@@ -4,6 +4,7 @@ Two diagnoses must not run at the same time on one database: each would see only
 finished calls, so together they could pass the limit by the cost of one call.
 """
 
+import contextlib
 import sqlite3
 import time
 from collections.abc import Callable
@@ -41,10 +42,12 @@ class Budget:
         return now + timedelta(seconds=self._clock() - self._start[1])
 
     def spent(self, now: datetime) -> int:
-        """Return the cost of the calls in the UTC month of `now`, in millionths of a dollar."""
+        """Return the cost of the calls in the UTC month of `now`, in millionths of a dollar, with
+        those that never came back."""
         month = now.astimezone(UTC).strftime("%Y-%m")
         row = self._conn.execute(
-            "SELECT coalesce(sum(cost_microusd), 0) FROM model_calls WHERE substr(called_at, 1, 7) = ?",
+            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT cost_microusd, called_at FROM model_calls"
+            " UNION ALL SELECT cost_microusd, called_at FROM reservations) WHERE substr(called_at, 1, 7) = ?",
             (month,),
         ).fetchone()
         return row[0]
@@ -52,7 +55,8 @@ class Budget:
     def last_calls(self, app_id: str, since: datetime) -> dict[int, datetime]:
         """Give the time of the last call for each problem that had one at `since` or later."""
         rows = self._conn.execute(
-            "SELECT problem_id, max(called_at) FROM model_calls"
+            "SELECT problem_id, max(called_at) FROM (SELECT app_id, problem_id, called_at FROM model_calls"
+            " UNION ALL SELECT app_id, problem_id, called_at FROM reservations)"
             " WHERE app_id = ? AND called_at >= ? AND problem_id IS NOT NULL GROUP BY problem_id",
             (app_id, utc_text(since)),
         )
@@ -67,7 +71,7 @@ class Budget:
         if self.spent(moment) + highest > self._limit:
             raise BudgetReached("budget_reached")
         lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
-        self._try_to_write(*lost)
+        reservation = self._reserve(*lost)
         booking: tuple | None = lost  # until a cheaper result is certain
         try:
             reply = model.turn(request)
@@ -79,34 +83,50 @@ class Budget:
             raise
         finally:
             # Also when the process is told to end during the call.
-            if booking is not None:
-                self._write(*booking)
+            if booking is None:
+                # It cost nothing. A reservation that cannot be removed only counts too much.
+                with contextlib.suppress(sqlite3.Error), transaction(self._conn):
+                    self._release(reservation)
+            else:
+                self._write(reservation, *booking)
                 self.booked += 1
 
-    def _try_to_write(self, *booking) -> None:
-        """Prove before anything is paid that the cost can be written down."""
+    def _reserve(self, *booking) -> int:
+        """Commit the highest cost before anything is paid, so that even a killed process leaves
+        it behind, and prove that the call itself can be written down."""
+        app_id, problem_id, _, _, highest, moment = booking
         try:
             with transaction(self._conn):
                 self._conn.execute("SAVEPOINT trial")
                 self._insert(*booking)
                 self._conn.execute("ROLLBACK TO trial")
-                # Writing the same version again changes nothing, but it does reach the file.
-                version = self._conn.execute("PRAGMA user_version").fetchone()[0]
-                self._conn.execute(f"PRAGMA user_version = {version}")
+                return self._conn.execute(
+                    "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at)"
+                    " VALUES (?, ?, ?, ?)",
+                    (app_id, problem_id, highest, utc_text(moment)),
+                ).lastrowid
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None
 
-    def _write(self, *booking) -> None:
+    def _release(self, reservation: int) -> None:
+        self._conn.execute("DELETE FROM reservations WHERE id = ?", (reservation,))
+
+    def _write(self, reservation: int, *booking) -> None:
+        """Put the call's row in the place of its reservation."""
+
+        def settle() -> None:
+            with transaction(self._conn):
+                self._insert(*booking)
+                self._release(reservation)
+
         try:
             try:
-                with transaction(self._conn):
-                    self._insert(*booking)
+                settle()
             except sqlite3.Error:
                 raise
             except BaseException:
                 # The process is told to end just now. Counting a call twice is safer than losing it.
-                with transaction(self._conn):
-                    self._insert(*booking)
+                settle()
                 raise
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None

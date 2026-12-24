@@ -10,6 +10,7 @@ import secrets
 import threading
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from ipaddress import IPv6Address, ip_address, ip_network
 from urllib.parse import parse_qs
 
 from starlette.requests import Request
@@ -91,6 +92,7 @@ class Attempts:
         Return 0 when it may be checked, otherwise the minutes to wait. Counting first
         means that attempts made at the same time cannot all pass.
         """
+        address = _visitor(address)
         with self._lock:
             self._times = [(t, a) for t, a in self._times if now - t < ATTEMPT_WINDOW]
             own = [t for t, a in self._times if a == address]
@@ -105,9 +107,23 @@ class Attempts:
 
     def forgive(self, moment: datetime, address: str) -> None:
         """Take back the attempt made at `moment`: the password was right."""
+        address = _visitor(address)
         with self._lock:
             if (moment, address) in self._times:
                 self._times.remove((moment, address))
+
+
+def _visitor(address: str) -> str:
+    """Count an IPv6 network of /64 as one: its owner has every address in it."""
+    try:
+        parsed = ip_address(address)
+    except ValueError:
+        return address
+    if not isinstance(parsed, IPv6Address):
+        return address
+    if parsed.ipv4_mapped:
+        return str(parsed.ipv4_mapped)
+    return str(ip_network((int(parsed) >> 64 << 64, 64)))
 
 
 def new_cookie_value() -> str:

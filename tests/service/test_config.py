@@ -145,3 +145,28 @@ def test_hash_password_asks_twice_and_shows_only_the_hash(monkeypatch, capsys):
     monkeypatch.setattr("getpass.getpass", lambda prompt: "short")
     assert command_line.main(["hash-password"]) == service.WRONG_CONFIGURATION
     logging.getLogger().handlers.clear()
+
+
+def test_hash_password_refuses_to_show_the_password(monkeypatch, capsys):
+    import getpass
+    import warnings
+
+    def echoing(prompt):
+        warnings.warn("Can not control echo on the terminal.", getpass.GetPassWarning)
+        return "a long enough password"
+
+    monkeypatch.setattr("getpass.getpass", echoing)
+    assert command_line.main(["hash-password"]) == service.WRONG_CONFIGURATION
+    assert capsys.readouterr().out == ""
+    logging.getLogger().handlers.clear()
+
+
+@pytest.mark.parametrize(("proxy", "warned"), [(None, True), ("172.20.0.1", False)])
+def test_serve_warns_when_all_visitors_would_share_one_limit(tmp_path, monkeypatch, caplog, proxy, warned):
+    monkeypatch.setattr(service, "run_server", lambda *args: None)
+    monkeypatch.setattr(service.Scheduler, "start", lambda self: None)
+    monkeypatch.setattr(service.Scheduler, "join", lambda self: None)
+    monkeypatch.setattr("signal.signal", lambda *args: None)
+    env = environment(tmp_path) | ({"TRUSTED_PROXY": proxy} if proxy else {})
+    assert service.serve(env, clock) == service.OK
+    assert ("TRUSTED_PROXY is not set" in caplog.text) is warned

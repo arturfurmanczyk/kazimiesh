@@ -155,3 +155,17 @@ def test_a_release_92_days_back_is_accepted(panel):
     day = panel.clock().date() - timedelta(days=92)
     panel.post("/cards/3/release", day=day.isoformat())
     assert panel.cards.releases == [(3, None, day)]
+
+
+def test_one_ipv6_network_is_one_visitor():
+    panel = Panel()
+    for number in range(5):
+        assert wrong(browser(panel, f"2001:db8:1:2::{number + 1}"), 1) == [401]
+    assert wrong(browser(panel, "2001:db8:1:2:ffff::9"), 1) == [429]
+    assert wrong(browser(panel, "2001:db8:1:3::1"), 1) == [401]
+
+
+def test_an_ipv4_address_in_ipv6_form_is_the_same_visitor():
+    panel = Panel()
+    assert wrong(browser(panel, "203.0.113.5"), 5) == [401] * 5
+    assert wrong(browser(panel, "::ffff:203.0.113.5"), 1) == [429]
