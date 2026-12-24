@@ -338,3 +338,24 @@ def test_unknown_problem_and_application(queue):
         queue.set_state(99, ProblemState.SOLVED)
     with pytest.raises(LookupError):
         queue.refresh("other-app", TODAY)
+
+
+def test_the_write_lock_is_not_held_while_the_queue_computes(conn, queue, tmp_path, monkeypatch):
+    from platnerz.signals import queue as module
+
+    save(conn, [calls(1, 100), calls(1, 30, error="internal_error")])
+    panel = connect(tmp_path / "db")
+    panel.execute("PRAGMA busy_timeout = 0")
+    computed = module._find
+
+    def find(*arguments):
+        with transaction(panel):  # raises while somebody else holds the lock
+            pass
+        return computed(*arguments)
+
+    monkeypatch.setattr(module, "_find", find)
+    queue.refresh("demo-shop", TODAY)
+    (problem,) = queue.top("demo-shop", 5)
+    queue.set_state(problem.id, ProblemState.REJECTED)
+    queue.refresh("demo-shop", TODAY)
+    panel.close()

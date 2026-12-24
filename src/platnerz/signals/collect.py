@@ -18,6 +18,8 @@ from platnerz.core.db import transaction, utc_text
 from platnerz.core.export import ExportError, parse_export
 from platnerz.core.settings import AppSettings, Source
 
+MAX_SIGNALS = 20_000  # rows of one export that are stored and ranked
+
 
 class FetchError(Exception):
     """The download failed; str() is the code and nothing the program wrote."""
@@ -144,6 +146,9 @@ def collect(
         return _failed(conn, app, now, error.code)
     except ExportError as error:
         return _failed(conn, app, now, str(error))
+    # Ranking goes through every row for every possible problem.
+    if len(export.rows) > MAX_SIGNALS:
+        return _failed(conn, app, now, "too_many_signals")
     if export.header.service_name != app.id:
         return _failed(conn, app, now, "wrong_application")
     # Only full past days: a day ahead would move the window of the queue past every real day.

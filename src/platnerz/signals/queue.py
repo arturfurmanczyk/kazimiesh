@@ -38,31 +38,37 @@ class SqliteQueue:
         self._apps = {app.id: app for app in settings.apps}
 
     def refresh(self, app_id: str, today: date) -> None:
+        # Everything is computed first: the panel must not wait for the write lock meanwhile.
+        window = self._window(app_id, today)
+        expected = self._apps[app_id].expected_codes
+        stored = {
+            row["fingerprint"]: row
+            for row in self._conn.execute("SELECT * FROM problems WHERE app_id = ?", (app_id,))
+        }
+        found = [(key, _find(window, key, today, expected)) for key in window.keys()]
+        new, again = [], []
+        # A fixed order, so that equal data give equal ids.
+        for key, finding in sorted(found, key=lambda pair: pair[0].fingerprint()):
+            row = stored.get(key.fingerprint())
+            if row is not None and row["state"] == ProblemState.SOLVED:
+                returns = self._came_back(row, key, today)
+            elif not finding.qualifies:
+                continue
+            elif row is None:
+                new.append((key, finding.first_seen))
+                continue
+            else:
+                returns = self._grew(row, finding.measure)
+            if returns:
+                again.append((row["id"], row["state"]))
         with writing(self._conn):
-            window = self._window(app_id, today)
-            expected = self._apps[app_id].expected_codes
-            stored = {
-                row["fingerprint"]: row
-                for row in self._conn.execute("SELECT * FROM problems WHERE app_id = ?", (app_id,))
-            }
-            found = [(key, _find(window, key, today, expected)) for key in window.keys()]
-            # A fixed order, so that equal data give equal ids.
-            for key, finding in sorted(found, key=lambda pair: pair[0].fingerprint()):
-                row = stored.get(key.fingerprint())
-                if row is not None and row["state"] == ProblemState.SOLVED:
-                    returns = self._came_back(row, key, today)
-                elif not finding.qualifies:
-                    continue
-                elif row is None:
-                    self._insert(app_id, key, finding.first_seen)
-                    continue
-                else:
-                    returns = self._grew(row, finding.measure)
-                if returns:
-                    self._conn.execute(
-                        "UPDATE problems SET state = 'queued', rejected_measure = NULL WHERE id = ?",
-                        (row["id"],),
-                    )
+            for key, first_seen in new:
+                self._insert(app_id, key, first_seen)
+            # Only if nobody changed the state since it was read.
+            self._conn.executemany(
+                "UPDATE problems SET state = 'queued', rejected_measure = NULL WHERE id = ? AND state = ?",
+                again,
+            )
 
     def top(self, app_id: str, limit: int) -> list[Problem]:
         """Queued problems that still meet their thresholds in the newest stored days."""
@@ -82,6 +88,11 @@ class SqliteQueue:
         return [problem for _, _, problem in sorted(ranked, key=lambda item: item[:2])[:limit]]
 
     def set_state(self, problem_id: int, state: ProblemState, *, failed_fix: bool = False) -> None:
+        current = None
+        if state == ProblemState.REJECTED:
+            row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
+            if row is not None:
+                current = self._current_measure(_problem(row))  # computed before the lock
         with writing(self._conn):
             row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
             if row is None:
@@ -89,9 +100,7 @@ class SqliteQueue:
             failed_fixes = row["failed_fixes"] + failed_fix
             if failed_fix and failed_fixes >= 2:
                 state = ProblemState.MANUAL
-            measure = row["rejected_measure"]
-            if state == ProblemState.REJECTED:
-                measure = self._current_measure(_problem(row))
+            measure = current if state == ProblemState.REJECTED else row["rejected_measure"]
             self._conn.execute(
                 "UPDATE problems SET state = ?, failed_fixes = ?, rejected_measure = ? WHERE id = ?",
                 (state.value, failed_fixes, measure, problem_id),

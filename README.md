@@ -104,7 +104,7 @@ Your application prints JSON Lines on standard output: one header line, then one
 - Optional: `hour`, `channel`, `avg_duration_ms`. Names use letters, digits and `_ . : / \ -`.
 - **No personal data**: no names, addresses, order or account numbers, message texts or tokens. A row with seven digits in a row in a name is refused, which catches only some of them.
 
-The full rules are in `src/platnerz/core/export.py`.
+The full rules are in `src/platnerz/core/export.py`. The service takes at most 20,000 rows from one export; a larger one is refused as `too_many_signals`.
 
 A weekly run that could not do its work (no data yet, the model service unavailable, an application that failed) or that was killed is tried again after an hour, at most 24 times for one week. The log says why, and `python -m platnerz week` then ends with status 1.
 

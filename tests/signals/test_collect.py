@@ -193,3 +193,15 @@ def test_a_fetch_that_ends_after_midnight_is_not_from_the_future(conn):
     assert collect(conn, APP, SqliteSignals(conn), printed, started).error == "future_period"
     after = lambda: datetime(2026, 1, 31, 0, 0, 5, tzinfo=UTC)
     assert collect(conn, APP, SqliteSignals(conn), printed, started, clock=after).error is None
+
+
+def test_an_export_with_too_many_rows_to_rank_is_refused(conn):
+    header = demo_export(date(2026, 1, 31), days=1).split("\n")[0]
+
+    def rows(count):
+        row = '{"kind": "error_count", "day": "2026-01-30", "module": "m%d", "count": 1}'
+        return "\n".join([header, *(row % n for n in range(count))])
+
+    assert run(conn, lambda: rows(20_001)) == CollectResult("too_many_signals")
+    assert rows_of_fetches(conn) == [("demo-shop", 0, "too_many_signals")] and covered(conn) == 0
+    assert run(conn, lambda: rows(20_000)) == CollectResult(None, 20_000)
