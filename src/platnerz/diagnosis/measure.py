@@ -13,11 +13,23 @@ UNITS = {
 }
 
 
+def least_possible(kind: ProblemKind) -> int:
+    """Return the best value there can be: every item needs at least one call."""
+    return 1 if kind == ProblemKind.REPEATED_WORK else 0
+
+
+def highest_promise(value: float) -> float:
+    """A fix must promise to halve the problem; less could be reached by chance."""
+    return value / 2
+
+
 def measure(kind: ProblemKind, totals: Sequence[DayTotal]) -> float | None:
     """Return the present value, or None when the days cannot give one."""
     if not totals:
         return None
     if kind == ProblemKind.ERROR_VOLUME:
+        # The same rule as in the queue and in the verdict: the median of the covered days, or
+        # their mean when the median is 0.
         errors = [day.errors for day in totals]
         return median(errors) or sum(errors) / len(errors)
     above, below = _sums(kind, totals)

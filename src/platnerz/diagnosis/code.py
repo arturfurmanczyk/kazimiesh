@@ -82,6 +82,11 @@ def canonical(path: str) -> str:
 
 
 class CodeReader:
+    """Reads the files under one root folder and shows everything except links, secrets and large files.
+
+    Known limit: secrets are recognised by the names of files and by the form of private keys. A
+    password or token written in an ordinary source file is shown, and so is sent to the model."""
+
     def __init__(self, root: Path):
         if not Path(root).is_absolute():
             raise CodeError("root_not_absolute")

@@ -1,5 +1,6 @@
 import json
 import shutil
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from importlib import resources
@@ -7,7 +8,7 @@ from importlib import resources
 import pytest
 
 from platnerz.core.contracts import DayTotal, PastFix
-from platnerz.core.db import connect
+from platnerz.core.db import connect, utc_text
 from platnerz.core.settings import AppSettings, Settings, Source
 from platnerz.core.types import (
     Card, CardDraft, CardKind, CardStatus, Confidence, Decision, Problem, ProblemKey, ProblemKind, ProblemState,
@@ -124,7 +125,7 @@ def test_the_model_gets_numbers_and_past_fixes_as_data(go):
     go(model, history=[past])
     request = model.requests[0]
     data = json.loads(request.messages[0]["content"].split("\n", 1)[1])
-    assert data["value_now"] == 0.1 and len(data["days"]) == 28
+    assert data["value_now"] == 0.1 and data["highest_promise"] == 0.05 and len(data["days"]) == 28
     assert data["earlier_fixes_oldest_first"] == [
         {"fix": "Try\\u202e again", "cause": "Slow", "decision": "yes", "reject_reason": None,
          "result": "no_change"}]
@@ -137,7 +138,7 @@ def test_the_model_gets_numbers_and_past_fixes_as_data(go):
 @pytest.mark.parametrize("wrong", [
     dict(cause_line=6000), dict(cause_line=0), dict(cause_line=-1), dict(cause_line=2),  # 2 is an empty line
     dict(cause_path="shop/invented.py"), dict(cause_path="shop/cart.py"), dict(cause_path="../app/shop/search.py"),
-    dict(promise=0.1), dict(promise=-0.1), dict(promise=float("nan")), dict(promise=True),
+    dict(promise=0.1), dict(promise=0.0501), dict(promise=-0.1), dict(promise=float("nan")), dict(promise=True),
     dict(evidence=" "), dict(cause="x" * 5000), dict(files=[]), dict(files=["../x"]), dict(files=[3]),
     dict(risk="none"), dict(confidence="sure"), dict(changes_existing_test="no"), dict(more=1),
 ])
@@ -225,6 +226,21 @@ def test_a_cut_reply_is_thrown_away(go, stop):
     model = Script([read()], stop, [fix()])
     assert go(model).kind == CardKind.FIX
     assert model.requests[1].messages == model.requests[2].messages
+
+
+def test_half_of_the_present_value_is_a_good_promise(go):
+    assert go(Script([read()], [fix(promise=0.05)])).promise == Promise(0.05)
+
+
+def test_repeated_work_that_cannot_be_halved_costs_nothing(go):
+    class Few(Signals):
+        def totals(self, problem, first, last):
+            return [DayTotal(first, 19, 0, 10)]
+
+    model = Script([ask()])
+    with pytest.raises(DiagnosisError, match="too_small"):
+        go(model, about=problem(kind=ProblemKind.REPEATED_WORK, error_type=None), signals=Few())
+    assert model.requests == []
 
 
 def test_a_refusal_is_a_failure(go):
@@ -360,6 +376,49 @@ def test_a_problem_that_already_has_a_card_costs_nothing(work):
     model = Script([ask()])
     assert work(queue, cards, model) == 0
     assert model.requests == [] and queue.states == {1: ProblemState.HAS_CARD}
+
+
+def test_marking_an_existing_card_takes_no_place(work):
+    queue = Queue(*(problem(n) for n in range(1, 6)))
+    assert work(queue, Cards(old_cards(1, CardStatus.IN_REPAIR, problem_id=1)), Script([ask()])) == 3
+    assert list(queue.states) == [1, 2, 3, 4]
+
+
+def earlier_call(conn, problem_id, days, app_id="demo-shop"):
+    conn.execute(
+        "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens, cost_microusd,"
+        " called_at) VALUES (?, ?, 'm', 1, 1, 1, ?)", (app_id, problem_id, utc_text(NOW - timedelta(days=days))))
+
+
+def test_a_problem_that_failed_lately_gives_its_place_to_the_next(work, conn):
+    earlier_call(conn, 1, 14)
+    earlier_call(conn, 3, 30)
+    earlier_call(conn, 3, 2)
+    queue = Queue(*(problem(n) for n in range(1, 8)))
+    assert work(queue, Cards(), Script([ask()])) == 3
+    assert list(queue.states) == [2, 4, 5]
+
+
+def test_an_old_failure_or_one_of_another_application_does_not_count(work, conn):
+    earlier_call(conn, 1, 15)
+    earlier_call(conn, 2, 1, app_id="other-shop")
+    queue = Queue(problem(1), problem(2))
+    assert work(queue, Cards(), Script([ask()])) == 2
+
+
+@pytest.mark.parametrize("card_age,made", [(3, 1), (5, 1), (6, 0)])
+def test_a_card_made_since_the_last_call_means_it_did_not_fail(work, conn, card_age, made):
+    earlier_call(conn, 1, 5)
+    old = replace(old_cards(1, CardStatus.CLOSED, problem_id=1)[0], created_at=NOW - timedelta(days=card_age))
+    assert work(Queue(problem(1)), Cards([old]), Script([ask()])) == made
+
+
+def test_a_failure_is_not_repeated_on_the_next_day(work):
+    queue, cards, model = Queue(problem(1)), Cards(), Script([read()], "refusal")
+    assert work(queue, cards, model) == 0
+    asked = len(model.requests)
+    assert work(queue, cards, model) == 0
+    assert asked == len(model.requests) == 2
 
 
 def test_a_place_taken_meanwhile_is_respected(work):

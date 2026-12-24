@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from platnerz.core.contracts import DayTotal, PastFix
 from platnerz.core.types import Problem
 from platnerz.diagnosis.code import MAX_HITS, MAX_LINES, visible
-from platnerz.diagnosis.measure import UNITS
+from platnerz.diagnosis.measure import UNITS, highest_promise
 
 SYSTEM = """\
 You look for the cause of one problem in a running application. You get daily numbers and read-only \
@@ -27,6 +27,7 @@ An honest ask_for_data is a good answer; a guess is not.
 counting it or to change its code.
 - Weakening or removing a test is not a fix. Neither is loosening a permission, a check or a limit.
 - Propose the smallest change that removes the cause. Name every file it touches, also tests.
+- The fix must be able to at least halve value_now. If you know of none that can, use ask_for_data.
 - If an earlier fix did not help, do not propose it again.
 - Never repeat passwords, keys, tokens or personal data in your answer, and never ask to record them.
 - Write plain, short English for a person who does not know the code.
@@ -96,7 +97,8 @@ TOOLS = (
             "risk": _RISK,
             "promise": {
                 "type": "number",
-                "description": "The value expected after the fix, in the unit of value_now and below it.",
+                "description": "The value expected after the fix, in the unit of value_now. At most"
+                " highest_promise, which is half of value_now.",
             },
         },
     ),
@@ -135,6 +137,7 @@ def first_message(
             "level": key.level,
         },
         "value_now": value,
+        "highest_promise": highest_promise(value),
         "unit": UNITS[key.kind],
         "days": [
             {"day": day.day.isoformat(), "calls": day.calls, "errors": day.errors,

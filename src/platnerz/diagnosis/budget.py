@@ -8,7 +8,7 @@ import sqlite3
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from platnerz.core.db import transaction, utc_text
+from platnerz.core.db import read_utc, transaction, utc_text
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
 
 
@@ -32,6 +32,15 @@ class Budget:
             (month,),
         ).fetchone()
         return row[0]
+
+    def last_calls(self, app_id: str, since: datetime) -> dict[int, datetime]:
+        """Give the time of the last call for each problem that had one at `since` or later."""
+        rows = self._conn.execute(
+            "SELECT problem_id, max(called_at) FROM model_calls"
+            " WHERE app_id = ? AND called_at >= ? AND problem_id IS NOT NULL GROUP BY problem_id",
+            (app_id, utc_text(since)),
+        )
+        return {problem_id: read_utc(called_at) for problem_id, called_at in rows}
 
     def call(
         self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int, now: datetime

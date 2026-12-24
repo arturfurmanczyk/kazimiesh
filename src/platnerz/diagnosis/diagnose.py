@@ -11,7 +11,7 @@ from platnerz.core.types import CardDraft, CardStatus, Problem, ProblemState
 from platnerz.diagnosis.answer import ANSWER_TOOLS, WrongAnswer, card_from_answer, card_without_cause
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
-from platnerz.diagnosis.measure import describe, measure
+from platnerz.diagnosis.measure import describe, highest_promise, least_possible, measure
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request
 from platnerz.diagnosis.prompt import SYSTEM, TOOLS, first_message
 from platnerz.diagnosis.tools import ReadingTools, ToolError
@@ -20,6 +20,7 @@ MAX_TURNS = 25
 MAX_TOKENS = 8000
 MAX_CALLS_PER_TURN = 10
 DAYS = 28
+PAUSE_DAYS = 14  # after a diagnosis that gave no card
 
 _ACTIVE = (CardStatus.OPEN, CardStatus.LATER, CardStatus.IN_REPAIR, CardStatus.MEASURING)
 # Added to every estimate for the parts of a prompt that the service writes itself.
@@ -51,6 +52,8 @@ def diagnose(
     value = measure(kind, totals)
     if not value:
         raise DiagnosisError("no_data")
+    if highest_promise(value) < least_possible(kind):
+        raise DiagnosisError("too_small")  # no promise could be accepted, so do not pay for an answer
     facts = describe(kind, totals)
     tools = ReadingTools(reader)
     talk = _Talk(model, budget, problem, now, first_message(problem, totals, value, history))
@@ -116,19 +119,35 @@ def run(
     settings: Settings,
     now: datetime,
 ) -> int:
-    """Diagnose the first problems of one application and return the number of new cards."""
+    """Diagnose the first problems of one application and return the number of new cards.
+
+    Only one `run` may work on a database at a time; the caller holds the lock. Two at once could
+    pass the monthly limit and pay twice for the same problem.
+
+    A problem whose last diagnosis gave no card rests for PAUSE_DAYS, and the next takes its place."""
     free = settings.max_open_cards - cards.open_count()
     if free <= 0:
         return 0
     queue.refresh(app.id, now.astimezone(UTC).date())
-    with_card = {card.draft.problem_id for card in cards.list() if card.status in _ACTIVE}
-    made = 0
-    for problem in queue.top(app.id, min(free, settings.problems_per_diagnosis)):
+    known_cards = cards.list()
+    with_card = {card.draft.problem_id for card in known_cards if card.status in _ACTIVE}
+    resting = {
+        problem_id
+        for problem_id, called_at in budget.last_calls(app.id, now - timedelta(days=PAUSE_DAYS)).items()
+        if not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
+    }
+    places = min(free, settings.problems_per_diagnosis)
+    made = tried = 0
+    # Enough problems to fill all places even when every passed-over one stands first.
+    for problem in queue.top(app.id, places + len(with_card | resting)):
         # Asked again each time: a diagnosis takes minutes and costs money.
-        if cards.open_count() >= settings.max_open_cards:
+        if tried == places or cards.open_count() >= settings.max_open_cards:
             break
+        if problem.id in resting and problem.id not in with_card:
+            continue
         try:
             if problem.id not in with_card:
+                tried += 1
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now
                 )

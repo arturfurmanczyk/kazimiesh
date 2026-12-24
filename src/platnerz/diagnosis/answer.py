@@ -7,6 +7,7 @@ from typing import Any
 from platnerz.core.settings import AppSettings
 from platnerz.core.types import CardDraft, CardKind, Confidence, Problem, ProblemKind, Promise, Risk
 from platnerz.diagnosis.code import CodeError, CodeReader, canonical, visible
+from platnerz.diagnosis.measure import highest_promise, least_possible
 from platnerz.diagnosis.risk import decide_risk
 from platnerz.diagnosis.tools import ReadingTools
 
@@ -139,7 +140,7 @@ def _cause(path: str, line: int, reader: CodeReader, tools: ReadingTools) -> tup
 
 
 def _promise(target: int | float, value: float, kind: ProblemKind) -> Promise:
-    least = 1 if kind == ProblemKind.REPEATED_WORK else 0
-    if not math.isfinite(target) or not least <= target < value:
-        raise WrongAnswer(f"promise must be at least {least} and below value_now.")
+    least = least_possible(kind)
+    if not math.isfinite(target) or not least <= target <= highest_promise(value):
+        raise WrongAnswer(f"promise must be at least {least} and at most highest_promise.")
     return Promise(target=float(target))
