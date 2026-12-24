@@ -73,7 +73,7 @@ def test_the_demo_runs_as_a_command(tmp_path):
             browser.post("/login", data={"csrf": token, "password": password})
             listed = browser.get("/").text
             assert listed.count('href="/cards/') == 6
-            for word in ("Helped", "Not enough data", "In repair", "Cause not known yet", "days ago"):
+            for word in ("Helped", "Not enough data", "In repair", "Cause not known yet", "Finished changes waiting"):
                 assert word in listed
         process.send_signal(signal.SIGTERM)
         rest = process.communicate(timeout=60)[0]

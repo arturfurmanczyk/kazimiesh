@@ -186,7 +186,7 @@ def test_the_card_lists_the_files_once_and_marks_new_ones(go):
 
 
 def test_the_risk_is_set_by_code(go, root):
-    (root / "tests").mkdir()
+    (root / "tests").mkdir(exist_ok=True)  # the demo application has one of its own
     (root / "tests" / "test_search.py").write_text("x\n", encoding="utf-8")
 
     def risk(**changes):
