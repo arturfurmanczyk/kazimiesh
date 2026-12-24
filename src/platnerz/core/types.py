@@ -9,6 +9,9 @@ from datetime import date, datetime
 from enum import StrEnum
 
 
+REMIND_DAYS = 60  # in repair this long without a result, the owner is reminded
+
+
 class ProblemKind(StrEnum):
     ERROR_RATE = "error_rate"
     ERROR_VOLUME = "error_volume"

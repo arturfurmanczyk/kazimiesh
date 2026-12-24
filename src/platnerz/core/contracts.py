@@ -38,6 +38,29 @@ class PastFix:
     verdict: Verdict | None
 
 
+@dataclass(frozen=True)
+class CardResult:
+    """The final verdict of a card with the numbers behind it."""
+
+    verdict: Verdict
+    before_value: float | None  # in the unit of the promise
+    after_value: float | None
+    before_calls: int | None
+    after_calls: int | None
+    first_day: date  # of the judged period after the release
+    last_day: date
+
+
+@dataclass(frozen=True)
+class CardRecord:
+    """What happened to a card, beyond its status."""
+
+    cause_rating: CauseRating | None  # the newest
+    reject_reason: RejectReason | None
+    approved_on: date | None  # the day of the yes
+    result: CardResult | None
+
+
 @runtime_checkable
 class SignalStore(Protocol):
     def save(self, app_id: str, export: Export, fetched_at: datetime) -> None:
@@ -114,9 +137,17 @@ class CardStore(Protocol):
         """Written by S4, called by S2 and S3: give the earlier fixes of a problem."""
         ...
 
+    def record(self, card_id: int) -> CardRecord:
+        """Written by S4, called by S3: give the ratings, reason and verdict of a card."""
+        ...
+
 
 @runtime_checkable
 class Notifier(Protocol):
     def cards_waiting(self, count: int, panel_url: str) -> None:
         """Written by S3, called by S6: tell the owner that cards wait for a decision."""
+        ...
+
+    def releases_waiting(self, count: int, panel_url: str) -> None:
+        """Written by S3, called by S6: remind the owner of approved cards without a release."""
         ...

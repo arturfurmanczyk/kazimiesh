@@ -97,7 +97,7 @@ def test_all_tables_are_strict(conn):
     found = {row["name"]: row["strict"] for row in conn.execute("PRAGMA table_list") if row["schema"] == "main"}
     found.pop("sqlite_schema")
     assert found == dict.fromkeys(
-        ("fetches", "covered_days", "signals", "problems", "cards", *HISTORY), 1
+        ("fetches", "covered_days", "signals", "problems", "cards", "runs", *HISTORY), 1
     )
 
 

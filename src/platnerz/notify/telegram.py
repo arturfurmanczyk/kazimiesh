@@ -10,8 +10,14 @@ import httpx
 log = logging.getLogger(__name__)
 
 _TEXTS = {
-    "en": "Cards waiting for your decision: {count}",
-    "pl": "Karty czekające na Twoją decyzję: {count}",
+    "cards": {
+        "en": "Cards waiting for your decision: {count}",
+        "pl": "Karty czekające na Twoją decyzję: {count}",
+    },
+    "releases": {
+        "en": "Approved cards still waiting for a release: {count}",
+        "pl": "Zatwierdzone karty wciąż czekające na wdrożenie: {count}",
+    },
 }
 # The token is part of the address, so it may hold nothing that changes the address.
 _TOKEN = re.compile(r"[A-Za-z0-9_:-]+")
@@ -46,9 +52,15 @@ class Telegram:
         self._token = token
         self._chat_id = chat_id
         self._http = http
-        self._text = _TEXTS[language]
+        self._texts = {kind: texts[language] for kind, texts in _TEXTS.items()}
 
     def cards_waiting(self, count: int, panel_url: str) -> None:
+        self._send("cards", count, panel_url)
+
+    def releases_waiting(self, count: int, panel_url: str) -> None:
+        self._send("releases", count, panel_url)
+
+    def _send(self, kind: str, count: int, panel_url: str) -> None:
         if count < 1:
             return
         try:
@@ -56,7 +68,7 @@ class Telegram:
                 f"https://api.telegram.org/bot{self._token}/sendMessage",
                 json={
                     "chat_id": self._chat_id,
-                    "text": f"{self._text.format(count=count)}\n{panel_url}",
+                    "text": f"{self._texts[kind].format(count=count)}\n{panel_url}",
                     "link_preview_options": {"is_disabled": True},
                 },
                 timeout=20,

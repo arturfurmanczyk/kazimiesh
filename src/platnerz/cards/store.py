@@ -9,10 +9,11 @@ from collections.abc import Sequence
 from datetime import UTC, date, datetime, time, timedelta
 
 from platnerz.cards import order
-from platnerz.core.contracts import PastFix, ProblemQueue
+from platnerz.core.contracts import CardRecord, CardResult, PastFix, ProblemQueue
 from platnerz.core.db import read_utc, transaction, utc_text
 from platnerz.core.settings import Settings
 from platnerz.core.types import (
+    REMIND_DAYS,
     Card,
     CardDraft,
     CardKind,
@@ -33,7 +34,6 @@ from platnerz.core.types import (
 )
 
 LATER_DAYS = 30
-REMIND_DAYS = 60
 
 _VERSION = re.compile(r"[A-Za-z0-9_.+\-]{1,64}")  # as the export allows it
 
@@ -209,6 +209,41 @@ class SqliteCards:
             )
             for row in rows
         ]
+
+    def record(self, card_id: int) -> CardRecord:
+        self._card(card_id)
+        rating = self._newest("SELECT rating FROM cause_ratings WHERE card_id = ?", card_id)
+        reason = self._newest(
+            "SELECT reason FROM decisions WHERE card_id = ? AND decision = 'no'", card_id
+        )
+        approved = self._newest(
+            "SELECT decided_at FROM decisions WHERE card_id = ? AND decision = 'yes'", card_id
+        )
+        verdict = self._conn.execute(
+            "SELECT * FROM verdicts WHERE card_id = ? AND final = 1 ORDER BY id DESC LIMIT 1",
+            (card_id,),
+        ).fetchone()
+        result = None
+        if verdict is not None:
+            result = CardResult(
+                Verdict(verdict["verdict"]),
+                verdict["before_value"],
+                verdict["after_value"],
+                verdict["before_calls"],
+                verdict["after_calls"],
+                date.fromisoformat(verdict["first_day"]),
+                date.fromisoformat(verdict["last_day"]),
+            )
+        return CardRecord(
+            _optional(CauseRating, rating),
+            _optional(RejectReason, reason),
+            None if approved is None else read_utc(approved).date(),
+            result,
+        )
+
+    def _newest(self, query: str, card_id: int) -> str | None:
+        row = self._conn.execute(f"{query} ORDER BY id DESC LIMIT 1", (card_id,)).fetchone()
+        return None if row is None else row[0]
 
     def wake(self, today: date) -> int:
         """Open hidden cards again, the oldest first, as far as there are free places."""

@@ -123,6 +123,14 @@ CREATE TABLE model_calls (
     called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
 ) STRICT;
 
+-- The scheduled jobs that have started. finished_at stays empty when the process died.
+CREATE TABLE runs (
+    id INTEGER PRIMARY KEY,
+    job TEXT NOT NULL CHECK (job IN ('night', 'week')),
+    started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
+    finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL))
+) STRICT;
+
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions

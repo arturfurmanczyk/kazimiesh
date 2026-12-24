@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from datetime import time
 from decimal import Decimal
 from fnmatch import fnmatchcase
 from typing import Literal
@@ -39,6 +40,9 @@ class Settings:
     problems_per_diagnosis: int = 3
     monthly_limit_usd: Decimal = Decimal("10")
     model: str = "claude-sonnet-5-6"         # used for the diagnosis
+    night_at: time = time(2, 30)             # UTC, every night
+    diagnosis_day: int = 0                   # 0 is Monday
+    diagnosis_at: time = time(5, 0)          # UTC
 
 
 DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
@@ -46,6 +50,9 @@ DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
     "*migration*", "*payment*", "*checkout*", "*price*", "*privacy*",
     "claude.md", "*/claude.md", "agents.md", "*/agents.md", ".github/*",
 )
+
+_DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_HOUR = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
 _APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
 # These two become arguments of ssh, so they must not start with "-".
@@ -73,7 +80,8 @@ def load_settings(text: str) -> Settings:
         data,
         "settings",
         required=("apps",),
-        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model"),
+        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model",
+                  "night_at", "diagnosis_at"),
     )
     if not isinstance(data["apps"], list) or not data["apps"]:
         raise SettingsError("apps: expected a list with at least one application")
@@ -89,7 +97,22 @@ def load_settings(text: str) -> Settings:
         values["monthly_limit_usd"] = _cost(data["monthly_limit_usd"], "monthly_limit_usd")
     if "model" in data:
         values["model"] = _text(data["model"], "model")
+    if "night_at" in data:
+        values["night_at"] = _hour(data["night_at"], "night_at")
+    if "diagnosis_at" in data:
+        day, _, hour = _text(data["diagnosis_at"], "diagnosis_at").partition(" ")
+        if day not in _DAYS:
+            raise SettingsError('diagnosis_at: expected a day and an hour, as "mon 05:00"')
+        values["diagnosis_day"] = _DAYS.index(day)
+        values["diagnosis_at"] = _hour(hour, "diagnosis_at")
     return Settings(apps=apps, **values)
+
+
+def _hour(value: object, where: str) -> time:
+    found = _HOUR.fullmatch(value) if isinstance(value, str) else None
+    if found is None:
+        raise SettingsError(f'{where}: expected an hour in quotes, as "02:30"')
+    return time(int(found[1]), int(found[2]))
 
 
 def is_sensitive(path: str, app: AppSettings) -> bool:

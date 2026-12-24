@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-from platnerz.core.contracts import PastFix
+from platnerz.core.contracts import CardRecord, PastFix
 from platnerz.core.types import (
     Card,
     CardDraft,
@@ -36,6 +36,7 @@ class FakeCards:
         self.ratings: list[tuple[int, CauseRating]] = []
         self.releases: list[tuple[int, str | None, date | None]] = []
         self.past: dict[int, list[PastFix]] = {}
+        self.records: dict[int, CardRecord] = {}
 
     def open_count(self) -> int:
         return len(self.list(CardStatus.OPEN))
@@ -82,6 +83,13 @@ class FakeCards:
 
     def work_order(self, card_id: int) -> str:
         return f"# Work order for card {card_id}\n\n> {self.cards[card_id].draft.fix}\n"
+
+    def record(self, card_id: int) -> CardRecord:
+        if card_id in self.records:
+            return self.records[card_id]
+        rating = next((r for c, r in reversed(self.ratings) if c == card_id), None)
+        reason = next((r for c, _, r in reversed(self.decisions) if c == card_id and r), None)
+        return CardRecord(rating, reason, None, None)
 
     def history(self, problem_id: int):
         return self.past.get(problem_id, [])

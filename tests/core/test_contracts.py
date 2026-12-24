@@ -46,9 +46,11 @@ SIGNATURES = {
         ),
         "work_order": "(self, card_id: 'int') -> 'str'",
         "history": "(self, problem_id: 'int') -> 'Sequence[PastFix]'",
+        "record": "(self, card_id: 'int') -> 'CardRecord'",
     },
     Notifier: {
         "cards_waiting": "(self, count: 'int', panel_url: 'str') -> 'None'",
+        "releases_waiting": "(self, count: 'int', panel_url: 'str') -> 'None'",
     },
 }
 

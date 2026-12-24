@@ -91,3 +91,15 @@ def test_a_strange_token_is_refused_without_showing_it(token):
     with pytest.raises(ValueError) as error:
         Telegram(token, "42", httpx.Client())
     assert not token or token not in str(error.value)
+
+
+@pytest.mark.parametrize(("language", "start"), [("en", "Approved cards still waiting"), ("pl", "Zatwierdzone karty")])
+def test_the_reminder_has_its_own_words(language, start):
+    sent = []
+
+    def handler(request):
+        sent.append(json.loads(request.content)["text"])
+        return httpx.Response(200)
+
+    Telegram(TOKEN, "42", client(handler), language=language).releases_waiting(2, URL)
+    assert sent[0].startswith(start) and sent[0].endswith(f": 2\n{URL}")
