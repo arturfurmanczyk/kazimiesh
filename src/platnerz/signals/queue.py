@@ -110,7 +110,8 @@ class SqliteQueue:
 
     def _current_measure(self, problem: Problem) -> float | None:
         today = self._day_after_the_newest(problem.app_id)
-        if today is None:
+        # A card of an application that left the settings can still be rejected.
+        if today is None or problem.app_id not in self._apps:
             return None
         window = self._window(problem.app_id, today)
         return _find(window, problem.key, today, ()).measure

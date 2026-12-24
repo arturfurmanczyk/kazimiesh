@@ -1,0 +1,117 @@
+"""The whole loop on the demo shop, day by day."""
+
+from datetime import timedelta
+
+import pytest
+from loop_helpers import START, URL, Calendar, Shop
+
+from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
+
+
+class Messages:
+    def __init__(self):
+        self.sent = []
+
+    def cards_waiting(self, count, panel_url):
+        self.sent.append(("cards", count, panel_url))
+
+    def releases_waiting(self, count, panel_url):
+        self.sent.append(("releases", count, panel_url))
+
+
+def approve_first_card(calendar):
+    calendar.pass_days(1)
+    (card,) = calendar.waiting()
+    assert card.draft.kind == CardKind.FIX
+    calendar.cards.decide(card.id, Decision.YES, calendar.at(9))
+    order = calendar.cards.work_order(card.id)
+    assert "Do not merge or release without the owner." in order
+    return card
+
+
+def release(calendar, card, change, by_version=False):
+    """The owner releases something some days later and tells the panel."""
+    calendar.pass_days(3)
+    day = calendar.today
+    if change is not None:
+        calendar.shop.changes[day] = change
+    if by_version:
+        calendar.cards.set_release(card.id, version="1.5.0")
+    else:
+        calendar.cards.set_release(card.id, day=day)
+
+
+def until_closed(calendar, card):
+    calendar.pass_days(70, until=lambda: calendar.cards.get(card.id).status == CardStatus.CLOSED)
+    assert calendar.cards.get(card.id).status == CardStatus.CLOSED
+    return calendar.cards.record(card.id).result.verdict
+
+
+@pytest.mark.parametrize("by_version", [False, True])
+def test_a_real_fix_helps(tmp_path, by_version):
+    messages = Messages()
+    calendar = Calendar(tmp_path, notifier=messages)
+    card = approve_first_card(calendar)
+    release(calendar, card, (300, 0, "1.5.0"), by_version)
+    assert until_closed(calendar, card) == Verdict.HELPED
+    assert calendar.problem_state(card.draft.problem_id) == "solved"
+    assert messages.sent == [("cards", 1, URL)]
+    calendar.pass_days(60)
+    assert calendar.waiting() == [] and calendar.verdicts() == ["helped"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        None,  # nothing was released although the owner says so
+        (300, 30, "1.5.0"),  # released, the errors stay
+        (300, 24, "1.5.0"),  # a little better
+        (300, 60, "1.5.0"),  # worse
+        (0, 0, "1.5.0"),  # the application is switched off
+        (30, 3, "1.5.0"),  # much less used, the same share of errors
+    ],
+    ids=["no release", "same", "little", "worse", "off", "less used"],
+)
+def test_without_a_real_fix_it_never_helped(tmp_path, change):
+    calendar = Calendar(tmp_path)
+    card = approve_first_card(calendar)
+    release(calendar, card, change)
+    assert until_closed(calendar, card) != Verdict.HELPED
+    assert calendar.problem_state(card.draft.problem_id) != "solved"
+    # The next card for the same problem, released again without a fix, does not help either.
+    calendar.pass_days(30, until=lambda: bool(calendar.waiting()))
+    for again in calendar.waiting():
+        calendar.cards.decide(again.id, Decision.YES, calendar.at(9))
+        release(calendar, again, None)
+        until_closed(calendar, again)
+    assert "helped" not in calendar.verdicts()
+
+
+def test_errors_that_stopped_by_themselves_before_the_release_are_not_the_fix(tmp_path):
+    calendar = Calendar(tmp_path)
+    card = approve_first_card(calendar)
+    calendar.shop.changes[calendar.today] = (300, 0, "1.4.0")
+    calendar.pass_days(12)
+    release(calendar, card, None)
+    assert until_closed(calendar, card) != Verdict.HELPED
+
+
+def test_an_approved_card_without_a_release_is_reminded_once(tmp_path):
+    messages = Messages()
+    calendar = Calendar(tmp_path, notifier=messages)
+    card = approve_first_card(calendar)
+    calendar.pass_days(70)
+    assert messages.sent == [("cards", 1, URL), ("releases", 1, URL)]
+    assert calendar.cards.get(card.id).status == CardStatus.IN_REPAIR
+
+
+def test_a_release_dated_92_days_back_is_measured(tmp_path):
+    day = START + timedelta(days=9)
+    shop = Shop(changes={day: (300, 0, "1.5.0")})
+    calendar = Calendar(tmp_path, shop=shop)
+    calendar.pass_days((day - START).days + 92)
+    (card,) = calendar.waiting()
+    assert calendar.today - day == timedelta(days=92)
+    calendar.cards.decide(card.id, Decision.YES, calendar.at(9))
+    calendar.cards.set_release(card.id, day=day)
+    assert until_closed(calendar, card) == Verdict.HELPED

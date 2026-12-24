@@ -1,0 +1,48 @@
+"""One broken application next to a healthy one, and cards of an application that is gone."""
+
+import pytest
+from loop_helpers import Calendar, copy_code
+
+from platnerz.core.settings import AppSettings, Source
+from platnerz.core.types import CardStatus, Decision, RejectReason
+from platnerz.nightly import night, week
+from platnerz.signals.collect import FetchError
+
+
+def two_apps(tmp_path, broken_code=False):
+    code = str(copy_code(tmp_path / "app"))
+    other = str(tmp_path / "nothing") if broken_code else code
+    return (
+        AppSettings("broken-app", "Broken", Source("h", "u"), other),
+        AppSettings("demo-shop", "Demo shop", Source("h", "u"), code),
+    )
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        lambda: "not an export",
+        lambda: (_ for _ in ()).throw(FetchError("exit_255")),
+        lambda: (_ for _ in ()).throw(RuntimeError("secret text")),
+    ],
+    ids=["format", "connection", "unexpected"],
+)
+def test_a_broken_export_does_not_stop_the_healthy_application(tmp_path, caplog, broken):
+    calendar = Calendar(tmp_path, apps=two_apps(tmp_path, broken_code=True))
+    healthy = calendar.fetch_of(None)
+    calendar.fetch_of = lambda app: broken if app.id == "broken-app" else healthy
+    report = night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2))
+    assert report.failed == ("broken-app",)
+    done = week(calendar.settings, calendar.conn, calendar.model, calendar.at(5))
+    assert (done.made, done.failed) == (1, ("broken-app",))
+    assert [card.app_id for card in calendar.cards.list(CardStatus.OPEN)] == ["demo-shop"]
+    assert "secret text" not in caplog.text
+
+
+def test_rejecting_a_card_of_a_removed_application_still_works(tmp_path):
+    calendar = Calendar(tmp_path)
+    calendar.pass_days(1)
+    (card,) = calendar.waiting()
+    removed = Calendar(tmp_path, apps=two_apps(tmp_path)[:1])
+    removed.cards.decide(card.id, Decision.NO, calendar.at(9), RejectReason.NOT_WORTH_IT)
+    assert removed.cards.get(card.id).status == CardStatus.REJECTED

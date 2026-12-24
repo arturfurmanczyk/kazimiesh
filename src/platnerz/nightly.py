@@ -1,0 +1,128 @@
+"""What the service does on its own: collect and measure every night, diagnose once a week.
+
+Both take `now` and an open database. One application that fails does not stop the others.
+Logs carry application ids, codes and counts only.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+
+from platnerz.cards.store import SqliteCards
+from platnerz.core.contracts import Notifier
+from platnerz.core.settings import AppSettings, Settings
+from platnerz.core.types import CardStatus
+from platnerz.diagnosis.budget import Budget
+from platnerz.diagnosis.code import CodeReader
+from platnerz.diagnosis.diagnose import run as diagnose_application
+from platnerz.diagnosis.model import Model
+from platnerz.outcomes.run import measure_releases
+from platnerz.signals.collect import collect
+from platnerz.signals.queue import SqliteQueue
+from platnerz.signals.store import SqliteSignals
+
+_log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class NightReport:
+    failed: tuple[str, ...]  # ids of the applications that could not be collected or measured
+    measured: int  # cards closed
+    reminded: int
+
+
+@dataclass(frozen=True)
+class WeekReport:
+    failed: tuple[str, ...]
+    woken: int  # postponed cards that wait again
+    made: int  # new cards
+
+
+class _CardsOf:
+    """The cards of one application, so that measuring one cannot stop on the card of another."""
+
+    def __init__(self, cards: SqliteCards, app_id: str) -> None:
+        self._cards = cards
+        self._app_id = app_id
+
+    def list(self, status: CardStatus | None = None):
+        return [card for card in self._cards.list(status) if card.app_id == self._app_id]
+
+
+def night(
+    settings: Settings,
+    conn: sqlite3.Connection,
+    fetch_of: Callable[[AppSettings], Callable[[], str]],
+    now: datetime,
+    *,
+    notifier: Notifier | None = None,
+    panel_url: str = "",
+) -> NightReport:
+    """Collect the export of every application, rank its problems and measure its releases."""
+    today = now.astimezone(UTC).date()
+    signals = SqliteSignals(conn)
+    queue = SqliteQueue(conn, settings)
+    cards = SqliteCards(conn, queue, settings)
+    failed, measured = [], 0
+    for app in settings.apps:
+        try:
+            collected = collect(conn, app, signals, fetch_of(app), now)
+            if collected.error:
+                _log.warning("collect failed: app %s, %s", app.id, collected.error)
+                failed.append(app.id)
+            else:
+                _log.info("collected: app %s, %d rows, %d rejected",
+                          app.id, collected.row_count, collected.rejected)
+            queue.refresh(app.id, today)
+            measured += len(measure_releases(conn, _CardsOf(cards, app.id), signals, queue, today))
+        except Exception as error:
+            # Only the type: the message of an unknown error may contain anything.
+            _log.error("night failed: app %s, %s", app.id, type(error).__name__)
+            failed.append(app.id)
+    reminded = 0
+    # Asking marks the cards as reminded, so without a way to tell the owner they are not asked.
+    if notifier is not None:
+        reminded = len(cards.reminders(today))
+        if reminded:
+            notifier.releases_waiting(reminded, panel_url)
+    _log.info("night done: %d failed, %d measured, %d reminded", len(failed), measured, reminded)
+    return NightReport(tuple(dict.fromkeys(failed)), measured, reminded)
+
+
+def week(
+    settings: Settings,
+    conn: sqlite3.Connection,
+    model: Model,
+    now: datetime,
+    *,
+    notifier: Notifier | None = None,
+    panel_url: str = "",
+    stopping: Callable[[], bool] = lambda: False,
+) -> WeekReport:
+    """Open postponed cards again, diagnose the first problems and tell the owner once.
+
+    Only one may work on a database at a time; the caller holds the lock.
+    """
+    signals = SqliteSignals(conn)
+    queue = SqliteQueue(conn, settings)
+    cards = SqliteCards(conn, queue, settings)
+    budget = Budget(conn, settings.monthly_limit_usd)
+    woken = cards.wake(now.astimezone(UTC).date())
+    failed, made = [], 0
+    for app in settings.apps:
+        if stopping():
+            break
+        try:
+            made += diagnose_application(
+                app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now
+            )
+        except Exception as error:
+            _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
+            failed.append(app.id)
+    if notifier is not None and woken + made and not stopping():
+        notifier.cards_waiting(cards.open_count(), panel_url)
+    _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
+    return WeekReport(tuple(failed), woken, made)
