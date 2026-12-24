@@ -197,13 +197,25 @@ def test_a_day_in_the_future_keeps_the_card_in_repair(cards, signals, run):
     assert cards.get(card_id).status == CardStatus.IN_REPAIR
 
 
-def test_a_release_older_than_the_card_is_not_measured(cards, signals, run):
-    early = NOW.date() - timedelta(days=1)
+@pytest.mark.parametrize("by_version", [False, True])
+def test_a_release_older_than_the_card_is_measured_from_history(cards, signals, run, by_version):
+    # A card may describe a fix that was released before this service existed.
+    early = NOW.date() - timedelta(days=100)
     signals.add(early - timedelta(days=28), 28, 100, 10)
     signals.add(early + timedelta(days=1), 56, 100, 0)
+    card_id = released(cards, day=None if by_version else early)
+    if by_version:
+        signals.versions[("demo-shop", "1.3.0")] = early
+        cards.set_release(card_id, version="1.3.0")
+    assert run(NOW.date()) == [Measured(card_id, 1, Verdict.HELPED)]
+    assert cards.get(card_id).release_day == early
+
+
+def test_an_old_release_without_history_before_it_is_not_enough_data(cards, signals, run):
+    early = NOW.date() - timedelta(days=100)
+    signals.add(early + timedelta(days=1), 56, 100, 0)
     card_id = released(cards, day=early)
-    assert run(LAST) == []
-    assert cards.get(card_id).status == CardStatus.IN_REPAIR
+    assert run(NOW.date()) == [Measured(card_id, 1, Verdict.NOT_ENOUGH_DATA)]
 
 
 def test_needs_data_is_closed_and_not_measured(conn, cards, queue, run):

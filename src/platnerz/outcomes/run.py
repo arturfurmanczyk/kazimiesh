@@ -52,8 +52,8 @@ def _measure(
     release = card.release_day
     if release is None and card.release_version is not None:
         release = signals.version_first_seen(card.app_id, card.release_version)
-    # A release older than the card cannot hold the fix that the card asked for.
-    if release is None or release > today or release < card.created_at.date():
+    # A release older than the card is measured too: its numbers come from history.
+    if release is None or release > today:
         return None
     problem_id = card.draft.problem_id
 
