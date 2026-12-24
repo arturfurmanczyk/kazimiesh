@@ -10,7 +10,7 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -18,6 +18,7 @@ from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import FastAPI, Request
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
@@ -51,6 +52,8 @@ _HERE = Path(__file__).parent
 _LANGUAGE_COOKIE = "platnerz_lang"
 _MAX_PASSWORD = 1024
 _MAX_VERSION = 100
+# An older release day is taken for a slip of the hand, such as a wrong year.
+_OLDEST_RELEASE = timedelta(days=92)
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _HAS_WORK_ORDER = (CardStatus.IN_REPAIR, CardStatus.MEASURING, CardStatus.CLOSED)
 _LIST_ORDER = (
@@ -104,7 +107,8 @@ def create_app(
     `problem_of` gives the problem of a card by its id. With it a card is named after
     the operation and error, and its promise is written in the right unit.
     """
-    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    # A slash redirect would take its address from the Host header, which anybody can set.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     sessions = Sessions()
     attempts = Attempts()
     hasher = PasswordHasher()
@@ -174,7 +178,15 @@ def create_app(
         session = session_of(request)
         if session is None:
             return None
-        return session, await checked_form(request, session.csrf)
+        form = await checked_form(request, session.csrf)
+        # The body may arrive slowly: the session must still be there when it is all in.
+        if session_of(request) is not session:
+            return None
+        return session, form
+
+    def lost(card_id: str) -> RedirectResponse:
+        """Ask to sign in again, say that nothing was saved, then return to the card."""
+        return redirect(f"/login?next={local_path(f'/cards/{card_id}')}&lost=1")
 
     def find_card(card_id: str) -> Card:
         # At most 18 digits, so that the number fits in the database.
@@ -239,6 +251,15 @@ def create_app(
         return page(request, "message.html", error.status,
                     message=text(language_of(request), error.key), csrf=None)
 
+    @app.exception_handler(HTTPException)
+    async def wrong_request(request: Request, error: HTTPException):
+        """An unknown address or method, decided before any card is looked up."""
+        key = {404: "error.no_page", 405: "error.method"}.get(error.status_code, "error.bad_form")
+        response = page(request, "message.html", error.status_code,
+                        message=text(language_of(request), key), csrf=None)
+        response.headers.update(error.headers or {})
+        return response
+
     @app.get("/health")
     async def health():
         return JSONResponse({"status": "ok"})
@@ -262,7 +283,10 @@ def create_app(
     async def login_form(request: Request):
         if session_of(request) is not None:
             return redirect("/")
-        return login_page(request, local_path(request.query_params.get("next")))
+        error = None
+        if request.query_params.get("lost"):
+            error = text(language_of(request), "signin.lost")
+        return login_page(request, local_path(request.query_params.get("next")), error=error)
 
     @app.post("/login")
     async def login(request: Request):
@@ -364,7 +388,7 @@ def create_app(
     async def decide(request: Request, card_id: str):
         changed = await change(request)
         if changed is None:
-            return redirect("/login")
+            return lost(card_id)
         session, form = changed
         card = find_card(card_id)
         if card.status != CardStatus.OPEN:
@@ -393,7 +417,7 @@ def create_app(
     async def rate_cause(request: Request, card_id: str):
         changed = await change(request)
         if changed is None:
-            return redirect("/login")
+            return lost(card_id)
         session, form = changed
         card = find_card(card_id)
         try:
@@ -412,7 +436,7 @@ def create_app(
     async def set_release(request: Request, card_id: str):
         changed = await change(request)
         if changed is None:
-            return redirect("/login")
+            return lost(card_id)
         session, form = changed
         card = find_card(card_id)
         if card.status != CardStatus.IN_REPAIR:
@@ -431,8 +455,11 @@ def create_app(
                 day = date.fromisoformat(written)
             except ValueError:
                 return answer(session, card, "notice.not_a_date")
-            if day > clock().date():
+            today = clock().date()
+            if day > today:
                 return answer(session, card, "notice.future_day")
+            if today - day > _OLDEST_RELEASE:
+                return answer(session, card, "notice.day_too_old")
         try:
             cards.set_release(card.id, version=version or None, day=day)
         except ValueError:

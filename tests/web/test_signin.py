@@ -44,7 +44,7 @@ def test_every_change_needs_signing_in(anonymous, path):
     answer = anonymous.client.post(path, data={"csrf": token, "decision": "yes",
                                                "rating": "no", "version": "1.2"})
     assert answer.status_code == 303
-    assert answer.headers["location"] == "/login"
+    assert answer.headers["location"].split("?")[0] == "/login"
     assert anonymous.cards.decisions == [(3, "yes", None)]
     assert anonymous.cards.ratings == [] and anonymous.cards.releases == []
 

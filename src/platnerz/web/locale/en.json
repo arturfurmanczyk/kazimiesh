@@ -82,8 +82,8 @@
   "notice.release_saved": "Saved the release.",
   "notice.version_or_day": "Give a version or a date, one of the two. Nothing was changed.",
   "notice.version_too_long": "The version is too long. Nothing was changed.",
-  "notice.not_a_date": "This is not a date. Write it as year-month-day, for example 2026-03-05.",
-  "notice.future_day": "The release date cannot be in the future.",
+  "notice.not_a_date": "This is not a date. Write it as year-month-day, for example 2026-03-05. Nothing was changed.",
+  "notice.future_day": "The release date cannot be in the future. Nothing was changed.",
   "notice.not_in_repair": "This card is not in repair. Nothing was changed.",
   "notice.bad_input": "This answer was not understood. Nothing was changed.",
   "notice.not_saved": "This could not be saved. Nothing was changed.",
@@ -92,5 +92,9 @@
   "error.csrf": "This page is out of date. Nothing was changed. Open the panel again and repeat.",
   "error.too_large": "The text is too long. Nothing was changed.",
   "error.bad_form": "The form could not be read. Nothing was changed.",
-  "decide.jump": "Go to the decision"
+  "decide.jump": "Go to the decision",
+  "notice.day_too_old": "This date is more than 92 days ago. Check the year. Nothing was changed.",
+  "signin.lost": "Your session has ended, so your answer was not saved. Nothing was changed. Sign in and try again.",
+  "error.no_page": "There is no such page.",
+  "error.method": "This page cannot be used this way."
 }
