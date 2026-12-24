@@ -21,12 +21,12 @@ _MEASURE = {
         " must be at least 30 calls, and enough for the old rate to bring 5 errors."
     ),
     ProblemKind.ERROR_VOLUME: (
-        "Median errors per day; when the median before is 0, all errors divided by the days."
+        "Median errors per day; when the median before is 0, errors per day on average."
         " At least 14 exported days are needed before and after, and more for rare errors."
     ),
     ProblemKind.REPEATED_WORK: (
         "Calls divided by distinct items. At least 3 days with a count of items are needed"
-        " before and after."
+        " before."
     ),
 }
 
@@ -82,8 +82,9 @@ def render(card: Card, problem: Problem) -> str:
             f" judged {draft.promise.days} days or more after the release.",
             "## How it will be measured",
             f"{_MEASURE[key.kind]} The 28 days before the release are compared with the days"
-            " after it; the day of the release counts in neither. The fix counts as helping only"
-            " when the promise is met by a real fall that one unusual day does not explain.",
+            " after it; the day of the release counts in neither. At least 7 days after it are needed."
+            " The fix counts as helping only if the value was above the promise in each of the"
+            " last two weeks before the release.",
         ]
     parts += ["## Prohibitions", "\n".join(f"- {line}" for line in PROHIBITIONS)]
     return "\n\n".join(parts) + "\n"

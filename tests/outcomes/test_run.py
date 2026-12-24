@@ -242,6 +242,28 @@ def test_the_verdict_days_are_the_judged_period_after_the_release(
     assert row["last_day"] == (RELEASE + timedelta(days=last_after_release)).isoformat()
 
 
+@pytest.mark.parametrize("kind", [CardKind.FIX, CardKind.NEEDS_DATA])
+@pytest.mark.parametrize("correction", [{"day": RELEASE + timedelta(days=10)}, {"version": "2.0"}])
+def test_a_release_corrected_during_a_run_is_kept(cards, signals, queue, run, kind, correction):
+    changes = {}
+    if kind == CardKind.NEEDS_DATA:
+        changes = dict(kind=kind, cause=None, cause_location=None, confidence=None, promise=None)
+    card_id = released(cards, day=None, **changes)
+    cards.set_release(card_id, version="1.5.0")
+
+    def seen(app_id, version):
+        cards.set_release(card_id, **correction)  # the owner, while the run is working
+        return RELEASE
+
+    signals.version_first_seen = seen
+    assert run(DUE) == []
+    card = cards.get(card_id)
+    assert card.status == CardStatus.IN_REPAIR
+    assert (card.release_version, card.release_day) == (
+        correction.get("version"), correction.get("day"))
+    assert queue.calls == []
+
+
 class BrokenQueue(FakeQueue):
     def set_state(self, problem_id, state, *, failed_fix=False):
         raise RuntimeError("queue_broken")

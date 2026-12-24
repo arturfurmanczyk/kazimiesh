@@ -1,7 +1,7 @@
 """Measure the cards whose fix was released, and tell the queue the result."""
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
 
 from platnerz.cards.store import load_problem
@@ -59,17 +59,16 @@ def _measure(
 
     if card.draft.kind == CardKind.NEEDS_DATA:
         with transaction(conn):
-            if not _advance(conn, card.id, card.status, CardStatus.CLOSED, release):
+            if not _advance(conn, card, CardStatus.CLOSED, release):
                 return None
             queue.set_state(problem_id, ProblemState.QUEUED)
         return Measured(card.id, problem_id, None)
 
-    status = card.status
-    if status == CardStatus.IN_REPAIR:
+    if card.status == CardStatus.IN_REPAIR:
         with transaction(conn):
-            if not _advance(conn, card.id, status, CardStatus.MEASURING, release):
+            if not _advance(conn, card, CardStatus.MEASURING, release):
                 return None
-        status = CardStatus.MEASURING
+        card = replace(card, status=CardStatus.MEASURING, release_day=release)
 
     # Full days after the release: neither the release day nor today is one of them.
     elapsed = (today - release).days - 1
@@ -83,13 +82,14 @@ def _measure(
         signals.totals(problem, release - timedelta(days=BEFORE_DAYS), release - timedelta(days=1)),
         signals.totals(problem, first, last),
         card.draft.promise,
+        release_day=release,
         last_chance=elapsed >= LAST_DAYS,
     )
     if judgement is None:
         return None
 
     with transaction(conn):
-        if not _advance(conn, card.id, status, CardStatus.CLOSED, release):
+        if not _advance(conn, card, CardStatus.CLOSED, release):
             return None
         _record(conn, card.id, judgement, first, last, today)
         if judgement.verdict == Verdict.HELPED:
@@ -100,17 +100,19 @@ def _measure(
     return Measured(card.id, problem_id, judgement.verdict)
 
 
-def _advance(
-    conn: sqlite3.Connection,
-    card_id: int,
-    current: CardStatus,
-    target: CardStatus,
-    release: date,
-) -> bool:
-    """Move the card; False when another run has moved it first."""
+def _advance(conn: sqlite3.Connection, card: Card, target: CardStatus, release: date) -> bool:
+    """Move the card; False, to try again next run, when it changed since it was read."""
     changed = conn.execute(
-        "UPDATE cards SET status = ?, release_day = ? WHERE id = ? AND status = ?",
-        (move(current, target), release.isoformat(), card_id, current),
+        "UPDATE cards SET status = ?, release_day = ?"
+        " WHERE id = ? AND status = ? AND release_version IS ? AND release_day IS ?",
+        (
+            move(card.status, target),
+            release.isoformat(),
+            card.id,
+            card.status,
+            card.release_version,
+            None if card.release_day is None else card.release_day.isoformat(),
+        ),
     )
     return changed.rowcount == 1
 

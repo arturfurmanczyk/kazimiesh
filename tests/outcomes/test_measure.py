@@ -1,5 +1,6 @@
 """Verdicts: every limit is tested on both sides."""
 
+from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
@@ -11,28 +12,37 @@ from platnerz.outcomes.measure import judge
 RATE = ProblemKind.ERROR_RATE
 VOLUME = ProblemKind.ERROR_VOLUME
 WORK = ProblemKind.REPEATED_WORK
+RELEASE = date(2026, 3, 5)
 
 
 def spread(total, days):
-    """Split a total over days as evenly as whole numbers allow."""
-    return [total // days + (1 if i < total % days else 0) for i in range(days)]
+    """Split a total evenly over days, so that both weeks before a release get their share."""
+    return [total * (i + 1) // days - total * i // days for i in range(days)]
 
 
-def rate_days(calls, errors, days=10):
+def rate_days(calls, errors, days=14):
     pairs = zip(spread(calls, days), spread(errors, days))
-    return [DayTotal(date(2026, 1, 1) + timedelta(i), c, e, None) for i, (c, e) in enumerate(pairs)]
+    return [DayTotal(RELEASE, c, e, None) for c, e in pairs]
 
 
 def volume(*errors):
-    return [DayTotal(date(2026, 1, 1) + timedelta(i), None, e, None) for i, e in enumerate(errors)]
+    return [DayTotal(RELEASE, None, e, None) for e in errors]
 
 
 def work(*pairs):
-    return [DayTotal(date(2026, 1, 1) + timedelta(i), c, 0, d) for i, (c, d) in enumerate(pairs)]
+    return [DayTotal(RELEASE, c, 0, d) for c, d in pairs]
+
+
+def judged(kind, before, after, target, last_chance=False):
+    """Judge with `before` ending the day before the release and `after` starting after it."""
+    before = [replace(d, day=RELEASE - timedelta(len(before) - i)) for i, d in enumerate(before)]
+    after = [replace(d, day=RELEASE + timedelta(i + 1)) for i, d in enumerate(after)]
+    return judge(kind, before, after, Promise(target), release_day=RELEASE,
+                 last_chance=last_chance)
 
 
 def verdict(kind, before, after, target, last_chance=False):
-    result = judge(kind, before, after, Promise(target), last_chance=last_chance)
+    result = judged(kind, before, after, target, last_chance)
     return None if result is None else result.verdict
 
 
@@ -80,26 +90,34 @@ def test_worse_at_one_and_a_half_times_without_float_error(errors, expected):
     assert verdict(RATE, rate_days(1000, 100), rate_days(1000, errors), 0.01) == expected
 
 
-def test_a_promise_already_met_before_the_fix_needs_a_real_fall():
+def test_a_promise_already_met_before_the_fix_shows_nothing():
     before = rate_days(1000, 60)
-    assert verdict(RATE, before, rate_days(1000, 60), 0.10) == Verdict.NO_CHANGE
-    assert verdict(RATE, before, rate_days(1000, 41), 0.10) == Verdict.NO_CHANGE
-    assert verdict(RATE, before, rate_days(1000, 40), 0.10) == Verdict.HELPED
+    assert verdict(RATE, before, rate_days(1000, 0), 0.10) is None
+    assert verdict(RATE, before, rate_days(1000, 0), 0.10, last_chance=True) == (
+        Verdict.NOT_ENOUGH_DATA)
+    assert verdict(RATE, before, rate_days(1000, 90), 0.10) == Verdict.WORSE
 
 
 def test_a_promise_above_the_old_rate_cannot_turn_worse_into_helped():
     assert verdict(RATE, rate_days(100, 10), rate_days(100, 20), 0.5) == Verdict.WORSE
 
 
-def test_one_outage_day_before_does_not_make_an_unchanged_rate_helped():
-    before = rate_days(2800, 28, days=28) + [DayTotal(date(2026, 2, 1), 100, 100, None)]
-    after = rate_days(1400, 14, days=14)
-    assert verdict(RATE, before, after, 0.02) == Verdict.NO_CHANGE
+def test_days_with_unknown_calls_are_left_out_of_both_periods():
+    unknown = [DayTotal(RELEASE, None, 8, None)] * 14
+    unchanged = rate_days(240 * 14, 8 * 14)
+    # Success counts unknown before the release, nothing fixed: not 100% errors before.
+    assert verdict(RATE, unknown, unchanged, 0.05, last_chance=True) == Verdict.NOT_ENOUGH_DATA
+    assert verdict(RATE, unknown + unchanged, unchanged, 0.02) == Verdict.NO_CHANGE
+    after = rate_days(1000, 0, days=7) + [DayTotal(RELEASE, None, 0, None)] * 7
+    assert judged(RATE, unchanged, after, 0.02).after_calls == 1000
 
 
-def test_a_day_with_errors_but_no_call_count_still_counts_its_errors():
-    after = rate_days(100, 0) + [DayTotal(date(2026, 3, 1), None, 50, None)]
-    assert verdict(RATE, rate_days(1000, 100), after, 0.01) == Verdict.WORSE
+def test_errors_with_unknown_calls_after_the_release_rule_out_helped():
+    # Perhaps every call failed on that day.
+    after = rate_days(1000, 0) + [DayTotal(RELEASE, None, 50, None)]
+    assert verdict(RATE, rate_days(1000, 100), after, 0.01) is None
+    assert verdict(RATE, rate_days(1000, 100), after, 0.01, last_chance=True) == (
+        Verdict.NOT_ENOUGH_DATA)
 
 
 def test_no_days_after_is_not_helped():
@@ -109,7 +127,7 @@ def test_no_days_after_is_not_helped():
 
 
 def test_the_judgement_carries_values_and_calls():
-    result = judge(RATE, rate_days(240, 18), rate_days(100, 0), Promise(0.01), last_chance=False)
+    result = judged(RATE, rate_days(240, 18), rate_days(100, 0), 0.01)
     assert (result.before_value, result.after_value) == (0.075, 0.0)
     assert (result.before_calls, result.after_calls) == (240, 100)
 
@@ -129,7 +147,7 @@ def test_volume_needs_14_covered_days_before(days, expected):
 
 
 def test_volume_needs_5_errors_before():
-    before = volume(*[1] * 4 + [0] * 24)
+    before = volume(*spread(4, 28))
     assert verdict(VOLUME, before, volume(*[0] * 56), 0.1, last_chance=True) == Verdict.NOT_ENOUGH_DATA
 
 
@@ -153,15 +171,14 @@ def test_repeated_flood_days_stop_a_median_helped():
     assert verdict(VOLUME, volume(*[3] * 28), after, 1) == Verdict.NO_CHANGE
 
 
-def test_a_median_that_flips_by_chance_is_not_helped():
-    before = volume(*[1] * 15 + [0] * 13)
-    after = volume(*[1] * 6 + [0] * 8)
-    assert verdict(VOLUME, before, after, 0.5) == Verdict.NO_CHANGE
+def test_a_median_of_zero_after_does_not_hide_a_mean_above_the_promise():
+    after = volume(*[16, 0, 16, 0, 16, 0, 0] * 2)
+    assert verdict(VOLUME, volume(*[10] * 28), after, 1) == Verdict.NO_CHANGE
 
 
 @pytest.mark.parametrize("days, expected", [(27, None), (28, Verdict.HELPED)])
 def test_rare_errors_need_a_period_in_which_5_error_days_were_due(days, expected):
-    before = volume(*[1] * 5 + [0] * 23)
+    before = volume(*spread(5, 28))
     assert verdict(VOLUME, before, volume(*[0] * days), 0.05) == expected
 
 
@@ -171,32 +188,27 @@ def test_one_burst_and_then_silence_is_never_helped():
     assert verdict(VOLUME, before, after, 0.5, last_chance=True) == Verdict.NOT_ENOUGH_DATA
 
 
-def test_a_burst_among_rare_errors_does_not_make_the_same_pace_helped():
-    before = volume(*[1] * 10 + [0] * 17 + [500])
-    after = volume(*[1] * 10 + [0] * 18)
-    assert verdict(VOLUME, before, after, 1) == Verdict.NO_CHANGE
-
-
 def test_rare_errors_compare_equally_long_periods():
-    before = volume(*[1] * 10 + [0] * 18)  # 10 errors in 28 days
-    assert verdict(VOLUME, before, volume(*[1] * 5 + [0] * 23), 0.2) == Verdict.HELPED
-    assert verdict(VOLUME, before, volume(*[1] * 10 + [0] * 18), 0.2) == Verdict.NO_CHANGE
-    assert verdict(VOLUME, before, volume(*[1] * 15 + [0] * 13), 0.2) == Verdict.WORSE
+    before = volume(*spread(10, 28))
+    assert verdict(VOLUME, before, volume(*spread(5, 28)), 0.2) == Verdict.HELPED
+    assert verdict(VOLUME, before, volume(*spread(10, 28)), 0.2) == Verdict.NO_CHANGE
+    assert verdict(VOLUME, before, volume(*spread(15, 28)), 0.2) == Verdict.WORSE
 
 
 # repeated_work
 
 
 @pytest.mark.parametrize("days, expected", [(2, None), (3, Verdict.HELPED)])
-def test_work_needs_3_days_with_items_in_both_periods(days, expected):
-    good = work(*[(50, 5)] * 3)
-    assert verdict(WORK, good, work(*[(5, 5)] * days), 2) == expected
-    assert verdict(WORK, work(*[(50, 5)] * days), work(*[(5, 5)] * 3), 2) == expected
+def test_work_needs_3_days_with_items_before(days, expected):
+    # Days 0, 13 and 7 have a count of items, so both weeks have one.
+    counted = (0, 13, 7)[:days]
+    before = work(*[(50, 5 if i in counted else None) for i in range(14)])
+    assert verdict(WORK, before, work(*[(5, 5)] * 7), 2) == expected
 
 
 def test_work_days_without_items_do_not_count():
-    after = work((5, 5), (5, 5), (5, None), (5, None))
-    assert verdict(WORK, work(*[(50, 5)] * 3), after, 2) is None
+    after = work(*[(5, 5)] * 6 + [(5, None)] * 4)
+    assert verdict(WORK, work(*[(50, 5)] * 14), after, 2) is None
 
 
 @pytest.mark.parametrize(
@@ -204,12 +216,66 @@ def test_work_days_without_items_do_not_count():
     [(20, Verdict.HELPED), (21, Verdict.NO_CHANGE), (149, Verdict.NO_CHANGE), (150, Verdict.WORSE)],
 )
 def test_work_limits(calls, expected):
-    assert verdict(WORK, work(*[(100, 10)] * 3), work(*[(calls, 10)] * 3), 2) == expected
+    assert verdict(WORK, work(*[(100, 10)] * 14), work(*[(calls, 10)] * 7), 2) == expected
 
 
-def test_one_runaway_day_before_does_not_make_the_same_work_helped():
-    before = work((10, 10), (10, 10), (10, 10), (10000, 1))
-    assert verdict(WORK, before, work(*[(10, 10)] * 3), 2) == Verdict.NO_CHANGE
+# every kind
+
+
+@pytest.mark.parametrize("days, expected", [(6, None), (7, Verdict.HELPED)])
+def test_7_covered_days_after_before_any_verdict(days, expected):
+    assert verdict(RATE, rate_days(3360, 266), rate_days(1440, 0, days=days), 0.01) == expected
+    assert verdict(WORK, work(*[(50, 5)] * 14), work(*[(5, 5)] * days), 2) == expected
+    worse = rate_days(1440, 400, days=days)
+    assert verdict(RATE, rate_days(3360, 266), worse, 0.01) == (expected and Verdict.WORSE)
+
+
+@pytest.mark.parametrize("week", [1, 2])
+def test_a_week_without_covered_days_before_the_release_rules_out_helped(week):
+    before = [DayTotal(RELEASE - timedelta(i), None, 9, None) for i in range(28, 0, -1)
+              if not 7 * (week - 1) < i <= 7 * week]
+    after = [DayTotal(RELEASE + timedelta(i), None, 0, None) for i in range(1, 15)]
+    result = judge(VOLUME, before, after, Promise(1), release_day=RELEASE, last_chance=True)
+    assert result.verdict == Verdict.NOT_ENOUGH_DATA
+
+
+def first_verdict(kind, before_day, after_day, target):
+    """Judge every day from the 14th to the 56th, as the runs do."""
+    before = [DayTotal(RELEASE, *before_day(i)) for i in range(28)]
+    for days in range(14, 57):
+        after = [DayTotal(RELEASE, *after_day(i)) for i in range(days)]
+        result = verdict(kind, before, after, target, last_chance=days == 56)
+        if result:
+            return result
+
+
+@pytest.mark.parametrize(
+    "kind, before_day, after_day, target",
+    [
+        (RATE, lambda i: (240, 19, None), lambda i: (240, 0, None), 0.01),
+        (VOLUME, lambda i: (None, 6000 + 1000 * (i % 7), None), lambda i: (None, 3, None), 10),
+        (VOLUME, lambda i: (None, 200 if i % 7 == 0 else 0, None), lambda i: (None, 0, None), 0),
+        (WORK, lambda i: (320, 0, 10), lambda i: (10, 0, 10), 2),
+        (RATE, lambda i: (5, 1, None), lambda i: (5, 0, None), 0.05),
+    ],
+    ids=["rate", "large volume", "weekly errors", "repeated work", "small rate"],
+)
+def test_an_honest_fix_is_helped(kind, before_day, after_day, target):
+    assert first_verdict(kind, before_day, after_day, target) == Verdict.HELPED
+
+
+@pytest.mark.parametrize("length", [2, 3])
+@pytest.mark.parametrize("start", [3, 10, 15, 22, 25])
+def test_an_incident_that_ended_by_itself_is_never_helped(start, length):
+    incident = range(start, start + length)
+    cases = [
+        (RATE, lambda i: (100, 100 if i in incident else 1, None), lambda i: (100, 1, None), 0.02),
+        (WORK, lambda i: (320 if i in incident else 20, 0, 10), lambda i: (20, 0, 10), 3),
+        (VOLUME, lambda i: (None, 500 if i in incident else int(i % 3 == 0), None),
+         lambda i: (None, int(i % 3 == 0), None), 1),
+    ]
+    for kind, before_day, after_day, target in cases:
+        assert first_verdict(kind, before_day, after_day, target) != Verdict.HELPED, kind
 
 
 @pytest.mark.parametrize(
@@ -222,11 +288,11 @@ def test_one_runaway_day_before_does_not_make_the_same_work_helped():
     ],
 )
 def test_volume_values_are_always_per_day(before, after, values):
-    result = judge(VOLUME, before, after, Promise(0.1), last_chance=True)
+    result = judged(VOLUME, before, after, 0.1, last_chance=True)
     assert (result.before_value, result.after_value) == values
 
 
 def test_volume_keeps_the_median_before_when_nothing_was_exported_after():
-    result = judge(VOLUME, volume(*[3] * 27 + [1000]), [], Promise(1), last_chance=True)
+    result = judged(VOLUME, volume(*[3] * 27 + [1000]), [], 1, last_chance=True)
     assert (result.verdict, result.before_value, result.after_value) == (
         Verdict.NOT_ENOUGH_DATA, 3.0, None)
