@@ -18,11 +18,13 @@ class UnknownModel(ValueError):
 class ModelError(RuntimeError):
     """The call failed; str() is a reason code.
 
-    `maybe_billed` is true when the request may have been worked on although no answer came."""
+    `maybe_billed` is true when the request may have been worked on although no answer came.
+    `service_down` is true when the next request, about anything else, would fail as well."""
 
-    def __init__(self, code: str, *, maybe_billed: bool = False):
+    def __init__(self, code: str, *, maybe_billed: bool = False, service_down: bool = False):
         super().__init__(code)
         self.maybe_billed = maybe_billed
+        self.service_down = service_down
 
 
 @dataclass(frozen=True)
@@ -128,6 +130,8 @@ class ClaudeModel:
     # Answers with these codes are not billed and may pass.
     _BUSY = (429, 500, 502, 503, 529)
     _WAITS_S = (5, 30)
+    # These are about the content of one request. All others, also a refused key, concern every request.
+    _ONE_REQUEST = (400, 413, 422)
 
     def __init__(self, name: str, client: anthropic.Anthropic, *, sleep: Callable[[float], None] = time.sleep):
         _price_of(name, 0)
@@ -153,11 +157,15 @@ class ClaudeModel:
                 )
             except anthropic.APIConnectionError as error:
                 never_sent = isinstance(error.__cause__, (httpx2.ConnectError, httpx2.ConnectTimeout))
-                raise ModelError("connection", maybe_billed=not never_sent) from None
+                raise ModelError(
+                    "connection", maybe_billed=not never_sent, service_down=True
+                ) from None
             except anthropic.APIStatusError as error:
                 if error.status_code not in self._BUSY or not waits:
                     raise ModelError(
-                        f"status_{error.status_code}", maybe_billed=error.status_code == 504
+                        f"status_{error.status_code}",
+                        maybe_billed=error.status_code == 504,
+                        service_down=error.status_code not in self._ONE_REQUEST,
                     ) from None
                 self._sleep(waits.pop(0))
             except (anthropic.AnthropicError, ValueError):

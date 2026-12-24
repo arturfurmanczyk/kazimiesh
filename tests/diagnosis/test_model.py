@@ -114,8 +114,9 @@ def test_waits_and_tries_again_when_the_service_is_busy():
     assert len(waits) == 2
 
 
-@pytest.mark.parametrize("status,tries", [(400, 1), (401, 1), (504, 1), (529, 3)])
-def test_errors_carry_only_a_code(status, tries):
+@pytest.mark.parametrize("status,tries,down", [
+    (400, 1, False), (413, 1, False), (401, 1, True), (404, 1, True), (504, 1, True), (500, 3, True), (529, 3, True)])
+def test_errors_carry_only_a_code(status, tries, down):
     count = []
 
     def handler(request):
@@ -128,6 +129,7 @@ def test_errors_carry_only_a_code(status, tries):
     assert str(error.value) == f"status_{status}"
     assert error.value.__cause__ is None and error.value.__suppress_context__
     assert error.value.maybe_billed == (status == 504)
+    assert error.value.service_down == down
     assert len(count) == tries
 
 
@@ -146,3 +148,4 @@ def test_a_lost_answer_is_not_asked_for_twice(raised, maybe_billed):
     with pytest.raises(ModelError) as error:
         model.turn(REQUEST)
     assert (str(error.value), error.value.maybe_billed, len(count)) == ("connection", maybe_billed, 1)
+    assert error.value.service_down

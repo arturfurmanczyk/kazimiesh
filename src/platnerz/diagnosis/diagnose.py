@@ -20,6 +20,7 @@ MAX_TURNS = 25
 MAX_TOKENS = 8000
 MAX_CALLS_PER_TURN = 10
 DAYS = 28
+MAX_LOOKED_AT = 20  # problems in one run, also those that fail without a cost
 PAUSE_DAYS = 14  # after a diagnosis that gave no card
 
 _ACTIVE = (CardStatus.OPEN, CardStatus.LATER, CardStatus.IN_REPAIR, CardStatus.MEASURING)
@@ -124,7 +125,8 @@ def run(
     Only one `run` may work on a database at a time; the caller holds the lock. Two at once could
     pass the monthly limit and pay twice for the same problem.
 
-    A problem whose last diagnosis gave no card rests for PAUSE_DAYS, and the next takes its place."""
+    A problem whose last diagnosis gave no card rests for PAUSE_DAYS, and the next takes its place.
+    A failure that cost nothing takes no place either. The run ends when the model service is down."""
     free = settings.max_open_cards - cards.open_count()
     if free <= 0:
         return 0
@@ -137,17 +139,18 @@ def run(
         if not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
     }
     places = min(free, settings.problems_per_diagnosis)
-    made = tried = 0
-    # Enough problems to fill all places even when every passed-over one stands first.
-    for problem in queue.top(app.id, places + len(with_card | resting)):
+    made = paid = looked_at = 0
+    # Resting problems and those with a card are passed over and not counted.
+    for problem in queue.top(app.id, MAX_LOOKED_AT + len(with_card | resting)):
         # Asked again each time: a diagnosis takes minutes and costs money.
-        if tried == places or cards.open_count() >= settings.max_open_cards:
+        if paid == places or looked_at == MAX_LOOKED_AT or cards.open_count() >= settings.max_open_cards:
             break
         if problem.id in resting and problem.id not in with_card:
             continue
+        spent = budget.spent(now)
         try:
             if problem.id not in with_card:
-                tried += 1
+                looked_at += 1
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now
                 )
@@ -159,10 +162,14 @@ def run(
             _log.warning("diagnosis stopped: %s", error)
             break
         except (DiagnosisError, ModelError) as error:
+            if isinstance(error, ModelError) and error.service_down:
+                _log.warning("diagnosis stopped: %s", error)
+                break
             _log.warning("diagnosis failed: problem %d, %s", problem.id, error)
         except Exception as error:
             # Only the type: the message of an unknown error may contain anything.
             _log.error("diagnosis failed: problem %d, %s", problem.id, type(error).__name__)
+        paid += budget.spent(now) > spent
     return made
 
 

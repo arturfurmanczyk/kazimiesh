@@ -356,7 +356,7 @@ def test_run_keeps_to_the_free_places(work, open_cards, made):
     assert len(model.requests) == made
 
 
-@pytest.mark.parametrize("error", [ModelError("status_529"), RuntimeError("private words")])
+@pytest.mark.parametrize("error", [ModelError("status_400"), RuntimeError("private words")])
 def test_one_failed_problem_does_not_stop_the_others(work, caplog, error):
     queue, cards = Queue(problem(1), problem(2)), Cards()
     assert work(queue, cards, Script(error, [ask()])) == 1
@@ -397,6 +397,46 @@ def test_a_problem_that_failed_lately_gives_its_place_to_the_next(work, conn):
     queue = Queue(*(problem(n) for n in range(1, 8)))
     assert work(queue, Cards(), Script([ask()])) == 3
     assert list(queue.states) == [2, 4, 5]
+
+
+class SomeEmpty(Signals):
+    """No data for the problems up to a number."""
+
+    def __init__(self, last):
+        super().__init__()
+        self.last = last
+
+    def totals(self, problem, first, last):
+        return [] if problem.id <= self.last else super().totals(problem, first, last)
+
+
+def test_a_failure_that_cost_nothing_takes_no_place(work):
+    queue = Queue(*(problem(n) for n in range(1, 9)))
+    model = Script(ModelError("status_400"), [ask()])
+    assert work(queue, Cards(), model, signals=SomeEmpty(2)) == 3
+    assert list(queue.states) == [4, 5, 6]
+
+
+def test_a_failure_that_cost_money_takes_a_place(work):
+    queue = Queue(*(problem(n) for n in range(1, 9)))
+    assert work(queue, Cards(), Script("refusal", [read()], ModelError("status_400"), [ask()])) == 1
+    assert list(queue.states) == [3]
+
+
+@pytest.mark.parametrize("empty,made", [(19, 1), (20, 0)])
+def test_a_run_looks_at_no_more_than_20_problems(work, conn, empty, made):
+    for number in (101, 102):
+        earlier_call(conn, number, 1)
+    queue = Queue(problem(101), problem(102), *(problem(n) for n in range(1, 30)))
+    assert work(queue, Cards(), Script([ask()]), signals=SomeEmpty(empty)) == made
+
+
+def test_a_run_stops_when_the_service_is_down(work, caplog):
+    model = Script([ask()], ModelError("status_529", service_down=True))
+    queue = Queue(*(problem(n) for n in range(1, 9)))
+    assert work(queue, Cards(), model) == 1
+    assert len(model.requests) == 2 and list(queue.states) == [1]
+    assert "stopped: status_529" in caplog.text
 
 
 def test_an_old_failure_or_one_of_another_application_does_not_count(work, conn):
