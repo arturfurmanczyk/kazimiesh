@@ -1,0 +1,188 @@
+"""One turn with a model that may ask for tools, and what it costs."""
+
+import math
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Protocol, runtime_checkable
+
+import anthropic
+import httpx2
+
+
+class UnknownModel(ValueError):
+    """The model has no price here, so its cost could not be limited."""
+
+
+class ModelError(RuntimeError):
+    """The call failed; str() is a reason code.
+
+    `maybe_billed` is true when the request may have been worked on although no answer came."""
+
+    def __init__(self, code: str, *, maybe_billed: bool = False):
+        super().__init__(code)
+        self.maybe_billed = maybe_billed
+
+
+@dataclass(frozen=True)
+class Price:
+    """US dollars per million tokens, which is also millionths of a dollar per token."""
+
+    input: Decimal
+    cache_write: Decimal  # the 5-minute cache, the only one used here
+    cache_read: Decimal
+    output: Decimal
+
+
+def _price(*values: str) -> Price:
+    return Price(*map(Decimal, values))
+
+
+# Checked on 2026-12-24: https://platform.claude.com/docs/en/about-claude/pricing
+# Only models that accept the request built by ClaudeModel: adaptive thinking, effort, strict tools.
+PRICES: Mapping[str, Price] = {
+    "claude-fable-5-2": _price("8", "10", "0.20", "40"),
+    "claude-opus-5-6": _price("4", "5", "0.20", "20"),
+    "claude-opus-5-5": _price("4", "5", "0.20", "20"),
+    "claude-sonnet-5-6": _price("2", "2.50", "0.10", "10"),
+    "claude-sonnet-5-5": _price("2", "2.50", "0.10", "10"),
+    "claude-haiku-5-5": _price("0.10", "0.125", "0.01", "0.50"),
+}
+# A request with a longer prompt pays these prices for all of its tokens.
+_LONG_PROMPT = 100_000
+_LONG_PRICES: Mapping[str, Price] = {
+    "claude-haiku-5-5": _price("0.50", "0.625", "0.05", "2.50"),
+}
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int  # neither written to the cache nor read from it
+    output_tokens: int
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
+
+    @property
+    def prompt_tokens(self) -> int:
+        return self.input_tokens + self.cache_write_tokens + self.cache_read_tokens
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    input: Any  # written by the model: check it before use
+
+
+@dataclass(frozen=True)
+class Request:
+    system: str
+    tools: Sequence[Mapping[str, Any]]
+    messages: Sequence[Mapping[str, Any]]
+    max_tokens: int
+
+
+@dataclass(frozen=True)
+class Reply:
+    content: Any  # goes back unchanged as the content of the assistant message
+    calls: tuple[ToolCall, ...]  # empty unless the model stopped to use tools
+    stop: str
+    usage: Usage
+
+
+@runtime_checkable
+class Model(Protocol):
+    name: str  # a key of PRICES
+
+    def turn(self, request: Request) -> Reply:
+        """Send the whole conversation and give the next reply, or raise ModelError."""
+        ...
+
+
+def cost(model: str, usage: Usage) -> int:
+    """Return the cost in millionths of a dollar, rounded up."""
+    price = _price_of(model, usage.prompt_tokens)
+    return math.ceil(
+        usage.input_tokens * price.input
+        + usage.cache_write_tokens * price.cache_write
+        + usage.cache_read_tokens * price.cache_read
+        + usage.output_tokens * price.output
+    )
+
+
+def highest_cost(model: str, prompt_tokens: int, max_tokens: int) -> int:
+    """Return the cost when nothing comes from the cache and the whole answer is used."""
+    return cost(model, Usage(0, max_tokens, cache_write_tokens=prompt_tokens))
+
+
+def _price_of(model: str, prompt_tokens: int) -> Price:
+    if model not in PRICES:
+        raise UnknownModel("this model has no known price")
+    if prompt_tokens > _LONG_PROMPT and model in _LONG_PRICES:
+        return _LONG_PRICES[model]
+    return PRICES[model]
+
+
+class ClaudeModel:
+    # Answers with these codes are not billed and may pass.
+    _BUSY = (429, 500, 502, 503, 529)
+    _WAITS_S = (5, 30)
+
+    def __init__(self, name: str, client: anthropic.Anthropic, *, sleep: Callable[[float], None] = time.sleep):
+        _price_of(name, 0)
+        self.name = name
+        # The client's own retries are off: it would also repeat a request whose answer was lost,
+        # which may be billed again without anyone counting it.
+        self._client = client.with_options(max_retries=0, timeout=600)
+        self._sleep = sleep
+
+    def turn(self, request: Request) -> Reply:
+        waits = list(self._WAITS_S)
+        while True:
+            try:
+                message = self._client.messages.create(
+                    model=self.name,
+                    max_tokens=request.max_tokens,
+                    system=request.system,
+                    tools=list(request.tools),
+                    messages=list(request.messages),
+                    cache_control={"type": "ephemeral"},
+                    thinking={"type": "adaptive"},
+                    output_config={"effort": "medium"},
+                )
+            except anthropic.APIConnectionError as error:
+                never_sent = isinstance(error.__cause__, (httpx2.ConnectError, httpx2.ConnectTimeout))
+                raise ModelError("connection", maybe_billed=not never_sent) from None
+            except anthropic.APIStatusError as error:
+                if error.status_code not in self._BUSY or not waits:
+                    raise ModelError(
+                        f"status_{error.status_code}", maybe_billed=error.status_code == 504
+                    ) from None
+                self._sleep(waits.pop(0))
+            except (anthropic.AnthropicError, ValueError):
+                raise ModelError("bad_answer", maybe_billed=True) from None
+            else:
+                return _reply(message)
+
+
+def _reply(message: anthropic.types.Message) -> Reply:
+    stop = message.stop_reason or "unknown"
+    # After any other stop a call may be cut short, so it must not run.
+    calls = tuple(
+        ToolCall(block.id, block.name, block.input)
+        for block in message.content
+        if block.type == "tool_use" and stop == "tool_use"
+    )
+    usage = message.usage
+    return Reply(
+        content=message.content,
+        calls=calls,
+        stop=stop,
+        usage=Usage(
+            usage.input_tokens,
+            usage.output_tokens,
+            cache_write_tokens=usage.cache_creation_input_tokens or 0,
+            cache_read_tokens=usage.cache_read_input_tokens or 0,
+        ),
+    )
