@@ -11,6 +11,8 @@ from platnerz.changes.store import SqliteChanges
 from platnerz.core.db import connect
 from platnerz.core.settings import Settings, WorkshopSettings
 from platnerz.core.types import Decision
+from platnerz.core.version import engine_version
+from platnerz.workshop import talk
 from platnerz.workshop.repair import Outcome
 
 ON = Settings(apps=(replace(APP, workshop=WorkshopSettings(enabled=True)),))
@@ -145,3 +147,25 @@ def test_clones_go_when_nobody_needs_them(world):
     assert len(list(app.iterdir())) == 1
     repairs.clean(world.conn, world.work, NOW + timedelta(days=7))
     assert list(app.iterdir()) == []
+
+
+def runs(conn):
+    return [dict(row) for row in conn.execute("SELECT * FROM repairs ORDER BY id")]
+
+
+def test_a_run_says_which_engine_and_prompts_made_it(world):
+    add_card(world.conn)
+    world.outcomes = [("review_rejected",)]
+    world.run()
+    (run,) = runs(world.conn)
+    assert run["engine_version"] == engine_version() and run["prompt_version"] == talk.prompt_version()
+    assert run["review_rejections"] == 0 and run["finished_at"]
+
+
+def test_a_run_that_was_cut_off_shows_as_interrupted(world):
+    add_card(world.conn)
+    world.outcomes = [SystemExit(0)]
+    with pytest.raises(SystemExit):
+        world.run()
+    (run,) = runs(world.conn)
+    assert (run["reason"], run["finished_at"]) == ("interrupted", None)

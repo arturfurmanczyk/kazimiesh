@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from platnerz.core.db import read_utc, transaction, utc_text
+from platnerz.core.version import engine_version
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
 
 
@@ -25,7 +26,8 @@ class BudgetReached(RuntimeError):
 
 class Budget:
     def __init__(
-        self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic
+        self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic,
+        repair_id: int | None = None,
     ):
         """`clock` gives running seconds, not the time of day."""
         if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
@@ -36,6 +38,7 @@ class Budget:
         self._start: tuple[datetime, float] | None = None
         self.booked = 0  # calls written by this object
         self._diagnosis: int | None = None
+        self._repair = repair_id  # of the workshop, whose calls belong to no diagnosis
 
     def moment(self, now: datetime) -> datetime:
         """Return the present time: `now` plus the time since `now` was first given here.
@@ -66,20 +69,30 @@ class Budget:
         )
         return {problem_id: read_utc(called_at) for problem_id, called_at in rows}
 
-    def begin(self, app_id: str, problem_id: int, slot: datetime, now: datetime) -> int:
+    def begin(
+        self, app_id: str, problem_id: int, slot: datetime, now: datetime, *,
+        model: str | None = None, prompt: str | None = None,
+    ) -> int:
         """Note that a diagnosis starts; give the number to end it with."""
         with transaction(self._conn):
             self._diagnosis = self._conn.execute(
-                "INSERT INTO diagnoses (app_id, problem_id, slot, started_at) VALUES (?, ?, ?, ?)",
-                (app_id, problem_id, utc_text(slot), utc_text(self.moment(now))),
+                "INSERT INTO diagnoses (app_id, problem_id, slot, started_at, engine_version, prompt_version,"
+                " model) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (app_id, problem_id, utc_text(slot), utc_text(self.moment(now)), engine_version(), prompt, model),
             ).lastrowid
         return self._diagnosis
 
-    def end(self, diagnosis: int, now: datetime) -> None:
+    def end(self, diagnosis: int, now: datetime, reason: str | None = None, card_id: int | None = None) -> None:
         with transaction(self._conn):
             self._conn.execute(
-                "UPDATE diagnoses SET ended_at = ? WHERE id = ?", (utc_text(self.moment(now)), diagnosis)
+                "UPDATE diagnoses SET ended_at = ?, reason = ?, card_id = ? WHERE id = ?",
+                (utc_text(self.moment(now)), reason, card_id, diagnosis),
             )
+
+    def stop(self, diagnosis: int, reason: str) -> None:
+        """Say why a diagnosis was left without an end: it is still to be made up."""
+        with transaction(self._conn):
+            self._conn.execute("UPDATE diagnoses SET reason = ? WHERE id = ?", (reason, diagnosis))
 
     def cut_off(self) -> set[int]:
         """Give the problems whose newest diagnosis never ended and is to be made up: those with
@@ -143,9 +156,9 @@ class Budget:
                 # Counted before the call, so that a killed process leaves it counted.
                 self._count(1)
                 return self._conn.execute(
-                    "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at)"
-                    " VALUES (?, ?, ?, ?)",
-                    (app_id, problem_id, highest, utc_text(moment)),
+                    "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at, diagnosis_id,"
+                    " repair_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (app_id, problem_id, highest, utc_text(moment), self._diagnosis, self._repair),
                 ).lastrowid
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None
@@ -181,7 +194,7 @@ class Budget:
     ) -> None:
         self._conn.execute(
             "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
-            " cost_microusd, called_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            " cost_microusd, called_at, diagnosis_id, repair_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
-             utc_text(moment)),
+             utc_text(moment), self._diagnosis, self._repair),
         )

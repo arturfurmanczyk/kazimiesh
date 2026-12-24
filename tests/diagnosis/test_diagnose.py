@@ -14,7 +14,8 @@ from platnerz.core.types import (
     Card, CardDraft, CardKind, CardStatus, Confidence, Decision, Problem, ProblemKey, ProblemKind, ProblemState,
     Promise, Risk, Verdict,
 )
-from platnerz.diagnosis.prompt import system_prompt
+from platnerz.core.version import engine_version
+from platnerz.diagnosis.prompt import prompt_version, system_prompt
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
 from platnerz.diagnosis.diagnose import MAX_TURNS, DiagnosisError, diagnose, run
@@ -532,3 +533,62 @@ def test_the_card_that_code_writes_alone_is_polish(go):
     assert draft.kind == CardKind.NEEDS_DATA and draft.language == "pl"
     assert "Diagnoza nie wskazała przyczyny, którą dałoby się potwierdzić w kodzie." in draft.evidence
     assert draft.fix.startswith("Zapisuj") and draft.fix.endswith("Nie zapisuj danych osobowych.")
+
+
+# --- what is written down about a diagnosis ------------------------------------------------------
+
+
+def written(conn):
+    query = "SELECT problem_id, reason, card_id, ended_at IS NOT NULL AS ended FROM diagnoses ORDER BY id"
+    return [tuple(row) for row in conn.execute(query)]
+
+
+def test_every_diagnosis_says_which_engine_prompts_and_model_made_it(work, conn):
+    work(Queue(problem(1)), Cards(), Script([ask()]))
+    row = conn.execute("SELECT engine_version, prompt_version, model FROM diagnoses").fetchone()
+    assert tuple(row) == (engine_version(), prompt_version("en"), "claude-sonnet-5-6")
+    assert [tuple(r) for r in conn.execute("SELECT diagnosis_id, repair_id FROM model_calls")] == [(1, None)]
+
+
+@pytest.mark.parametrize("turns,reason", [([[read()], [fix()]], "card_fix"), ([[ask()]], "card_needs_data")])
+def test_a_card_is_named_in_the_outcome(work, conn, turns, reason):
+    work(Queue(problem(1)), Cards(), Script(*turns))
+    assert written(conn) == [(1, reason, 1, 1)]
+
+
+def test_a_card_made_because_no_answer_came_says_so(work, conn):
+    work(Queue(problem(1)), Cards(), Script("end_turn"))
+    assert written(conn) == [(1, "card_no_answer", 1, 1)]
+
+
+@pytest.mark.parametrize("turn,reason", [
+    ("refusal", "refusal"), (ModelError("status_400"), "model_status_400"), (RuntimeError("private"), "failed"),
+])
+def test_a_diagnosis_without_a_card_keeps_its_reason(work, conn, turn, reason):
+    work(Queue(problem(1)), Cards(), Script(turn))
+    assert written(conn) == [(1, reason, None, 1)]
+
+
+def test_a_diagnosis_that_cost_nothing_is_written_too(work, conn):
+    work(Queue(problem(1)), Cards(), Script([ask()]), signals=Signals(days=0))
+    assert written(conn) == [(1, "no_data", None, 1)]
+
+
+def test_a_stop_for_the_budget_has_its_reason_and_stays_open(work, conn):
+    work(Queue(problem(1)), Cards(), Script([ask()]), limit="0.0001")
+    assert written(conn) == [(1, "budget_reached", None, 0)]  # open, so it does not make the problem rest
+
+
+def test_a_service_that_is_down_leaves_the_reason(work, conn):
+    work(Queue(problem(1)), Cards(), Script(ModelError("status_529", service_down=True)))
+    assert written(conn) == [(1, "model_status_529", None, 0)]
+
+
+def test_a_process_told_to_end_leaves_the_diagnosis_marked_interrupted(work, conn):
+    class Ending(Script):
+        def turn(self, request):
+            raise SystemExit(0)
+
+    with pytest.raises(SystemExit):
+        work(Queue(problem(1)), Cards(), Ending([ask()]))
+    assert written(conn) == [(1, "interrupted", None, 0)]

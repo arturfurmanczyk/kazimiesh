@@ -13,7 +13,7 @@ from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
 from platnerz.diagnosis.measure import describe, highest_promise, least_possible, measure
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request
-from platnerz.diagnosis.prompt import TOOLS, first_message, system_prompt
+from platnerz.diagnosis.prompt import NUDGE, TOOLS, TURNS_LEFT, first_message, prompt_version, system_prompt
 from platnerz.diagnosis.tools import ReadingTools, ToolError
 
 MAX_TURNS = 25
@@ -45,6 +45,7 @@ def diagnose(
     now: datetime,
     *,
     language: str = "en",
+    gave_up: Callable[[], None] = lambda: None,
 ) -> CardDraft:
     """Return a card. Raises BudgetReached, ModelError or DiagnosisError when there is none."""
     if problem.app_id != app.id:
@@ -73,7 +74,7 @@ def diagnose(
             missing_answers += 1
         elif not reply.calls:
             missing_answers += 1
-            talk.add(reply, "Finish with a call of propose_fix or ask_for_data.")
+            talk.add(reply, NUDGE)
         else:
             # The answer is looked at before the other calls run: lines read in this same turn
             # do not count, because the model has not seen them yet.
@@ -106,10 +107,11 @@ def diagnose(
                     {"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": failed}
                 )
             if turns_left <= 3:
-                results[-1]["content"] += f"\n\nTurns left: {turns_left}. Give your answer."
+                results[-1]["content"] += "\n\n" + TURNS_LEFT.format(turns=turns_left)
             talk.add(reply, results)
         if wrong_answers > 1 or missing_answers > 1:
             break
+    gave_up()  # no answer that could be used: the card only asks for data
     return card_without_cause(problem, app, facts, reader, language)
 
 
@@ -166,36 +168,49 @@ def run(
         if full and problem.id not in taken and problem.id not in with_card:
             continue
         booked = budget.booked
-        diagnosis = None
+        diagnosis = card_id = None
+        reason = "failed"
+        answerless: list[bool] = []
         try:
             if problem.id not in with_card:
                 looked_at += 1
-                diagnosis = budget.begin(app.id, problem.id, slot, now)
+                diagnosis = budget.begin(app.id, problem.id, slot, now, model=model.name,
+                                         prompt=prompt_version(settings.language))
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now,
-                    language=settings.language,
+                    language=settings.language, gave_up=lambda: answerless.append(True),
                 )
                 # Not `now`: a card older than its own calls would look like a failure later.
-                cards.create(app.id, draft, budget.moment(now))
+                card_id = cards.create(app.id, draft, budget.moment(now)).id
                 made += 1
+                reason = "card_no_answer" if answerless else f"card_{draft.kind}"
             # Also for a card whose problem was left in the queue by an interrupted run.
             queue.set_state(problem.id, ProblemState.HAS_CARD)
         except BudgetReached as error:
             _log.warning("diagnosis stopped: %s", error)
             stopped(str(error))
+            if diagnosis is not None:
+                budget.stop(diagnosis, str(error))
             break
         except (DiagnosisError, ModelError) as error:
+            reason = f"model_{error}" if isinstance(error, ModelError) else str(error)
             if isinstance(error, ModelError) and error.service_down:
                 _log.warning("diagnosis stopped: %s", error)
                 unavailable()
+                if diagnosis is not None:
+                    budget.stop(diagnosis, reason)
                 break
             _log.warning("diagnosis failed: problem %d, %s", problem.id, error)
         except Exception as error:
             # Only the type: the message of an unknown error may contain anything.
             _log.error("diagnosis failed: problem %d, %s", problem.id, type(error).__name__)
+        except BaseException:
+            if diagnosis is not None:
+                budget.stop(diagnosis, "interrupted")
+            raise
         # Not after a break above, and not when the process is told to end: then it is made up.
         if diagnosis is not None:
-            budget.end(diagnosis, now)
+            budget.end(diagnosis, now, reason, card_id)
         if budget.booked > booked:
             paid += 1
             taken.add(problem.id)

@@ -52,6 +52,7 @@ class Outcome:
     change: ReadyChange | None  # as saved
     path: Path | None  # the clone that holds the change; None when there is none
     sensitive_files: tuple[str, ...] = ()
+    review_rejections: int = 0  # over all attempts
 
 
 @dataclass
@@ -70,6 +71,7 @@ class _Run:
     review: str = ""  # the words of the reviewer
     stages: int = field(default=0)
     left_out: bool = False  # the tests ran without some file, for it is a secret
+    rejections: int = 0
 
 
 class Workshop:
@@ -125,7 +127,8 @@ class Workshop:
         finally:
             if not keep:
                 remove(folder)
-        return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive)
+        return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive,
+                       run.rejections if run else 0)
 
     def _save(self, run: _Run) -> tuple[ReadyChange | None, tuple[str, ...]]:
         if run.commit is None:
@@ -246,6 +249,7 @@ class Workshop:
         approved, why = talk.yes(reviewer.ask())
         run.review = why
         if not approved:
+            run.rejections += 1
             return _refused("review_rejected", why)
         run.review_passed = True
         return "ready", ""

@@ -18,9 +18,11 @@ from platnerz.core.changes import UNFINISHED
 from platnerz.core.db import read_utc, transaction, utc_text
 from platnerz.core.settings import AppSettings, Settings
 from platnerz.core.types import Card, CardKind, CardStatus
+from platnerz.core.version import engine_version
 from platnerz.diagnosis.budget import Budget
 from platnerz.diagnosis.model import Model
 from platnerz.signals.queue import SqliteQueue
+from platnerz.workshop import talk
 from platnerz.workshop.paths import RepoRules
 from platnerz.workshop.repair import Workshop, remove
 from platnerz.workshop.repo import RepoError, head
@@ -118,23 +120,32 @@ def repair_next(
     store = SqliteChanges(conn)
     with transaction(conn):
         run_id = conn.execute(
-            "INSERT INTO repairs (card_id, order_id, started_at) VALUES (?, ?, ?)",
-            (card.id, store.last_again(card.id), utc_text(now)),
+            "INSERT INTO repairs (card_id, order_id, started_at, engine_version, prompt_version, model,"
+            " reviewer_model) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (card.id, store.last_again(card.id), utc_text(now), engine_version(), talk.prompt_version(),
+             getattr(author, "name", None), getattr(reviewer, "name", None)),
         ).lastrowid
-    attempts, change = 0, None
+    attempts, change, rejections = 0, None, None
     try:
         source = Path(app.code_path)
         base = head(source)
     except RepoError:
         reason = "copy_unreadable"
     else:
-        workshop = Workshop(Budget(conn, settings.monthly_limit_usd), author, reviewer, runner_of(app), store, work_root)
+        budget = Budget(conn, settings.monthly_limit_usd, repair_id=run_id)
+        workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root)
         try:
             outcome = workshop.repair(card, app, source, base, now, rules_of(app))
             reason, attempts, change = outcome.reason, outcome.attempts, outcome.change
+            rejections = outcome.review_rejections
         except Exception as error:
             _log.error("repair failed: card %d, %s", card.id, type(error).__name__)
             reason = "workshop_failed"
+        except BaseException:
+            # Without finished_at, as before: the run is made up, and it shows as cut off.
+            with transaction(conn):
+                conn.execute("UPDATE repairs SET reason = 'interrupted' WHERE id = ?", (run_id,))
+            raise
     # The message first: cut off between the two, it is written again and comes once.
     messages = Messages(conn, clock)
     if reason == "ready":
@@ -144,8 +155,9 @@ def repair_next(
     elif not passes(reason) or given_up([*runs_since_order(conn, card.id)]):
         messages.write(f"repair {run_id}", card.id, NOT_REPAIRED)
     with transaction(conn):
-        conn.execute("UPDATE repairs SET finished_at = ?, reason = ?, attempts = ? WHERE id = ?",
-                     (utc_text(clock()), reason, attempts, run_id))
+        conn.execute(
+            "UPDATE repairs SET finished_at = ?, reason = ?, attempts = ?, review_rejections = ? WHERE id = ?",
+            (utc_text(clock()), reason, attempts, rejections, run_id))
     _log.info("repair done: card %d, %s, %d attempts", card.id, reason, attempts)
     return Repaired(card.id, reason)
 

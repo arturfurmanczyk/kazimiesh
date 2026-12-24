@@ -364,3 +364,8 @@ def test_a_link_with_a_secret_name_is_removed_as_a_link(shop, git, tmp_path):
     copy = WorkCopy.create(shop.source, shop.base, tmp_path / "place" / "code", "fix")
     copy.export(tmp_path / "stage")
     assert not (tmp_path / "stage" / ".aws").is_symlink() and (tmp_path / "stage" / "shop" / "cart.py").is_file()
+
+
+def test_the_outcome_counts_what_the_reviewer_rejected(shop):
+    outcome = shop.repair([submit(), submit()], [verdict(False, "Handle zero."), verdict()])
+    assert outcome.review_rejections == 1
