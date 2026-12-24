@@ -3,7 +3,7 @@ from decimal import Decimal
 
 import pytest
 
-from platnerz.core.db import connect, transaction
+from platnerz.core.db import SCHEMA_VERSION, connect, transaction
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.model import ModelError, Reply, Request, Usage
 
@@ -123,7 +123,7 @@ def test_nothing_is_paid_when_its_cost_could_not_be_written(conn, tmp_path):
 def test_the_trial_before_a_call_leaves_nothing(conn):
     with pytest.raises(ModelError):
         call(Budget(conn, Decimal(1)), Fake(ModelError("status_400")))
-    assert rows(conn) == [] and conn.execute("PRAGMA user_version").fetchone()[0] == 1
+    assert rows(conn) == [] and conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 
 def test_the_trial_keeps_the_version_of_a_newer_database(conn):

@@ -356,3 +356,14 @@ def test_times_are_written_as_the_columns_require():
     assert db.read_utc(db.utc_text(moment)) == moment
     with pytest.raises(ValueError):
         db.utc_text(datetime.datetime(2026, 1, 1))
+
+
+def test_a_database_of_the_first_schema_is_refused(tmp_path):
+    """It lacks tables that were added since: it would be accepted and diagnosis would never work."""
+    path = tmp_path / "old.db"
+    other = sqlite3.connect(path)
+    other.executescript("CREATE TABLE problems (id INTEGER PRIMARY KEY); PRAGMA user_version = 1")
+    other.close()
+    assert SCHEMA_VERSION == 2
+    with pytest.raises(DatabaseError, match="schema version 1, expected 2.*no conversion"):
+        connect(path)

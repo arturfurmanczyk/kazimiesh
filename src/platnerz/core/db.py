@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class DatabaseError(RuntimeError):
@@ -73,7 +73,10 @@ def _is_empty(conn: sqlite3.Connection) -> bool:
     if version == 0 and tables == 0:
         return True
     if version != SCHEMA_VERSION:
-        raise DatabaseError(f"unsupported database: schema version {version}, expected {SCHEMA_VERSION}")
+        raise DatabaseError(
+            f"unsupported database: schema version {version}, expected {SCHEMA_VERSION}; there is no"
+            " conversion, so give this version a new database file"
+        )
     return False
 
 
