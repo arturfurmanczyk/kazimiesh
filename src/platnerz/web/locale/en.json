@@ -219,5 +219,7 @@
   "repair.copy_unreadable": "The copy of the code is not a git repository that can be read.",
   "repair.model": "The model service did not answer.",
   "repair.rules": "The proposed files broke the workshop's rules.",
-  "repair.own_fault": "The workshop itself failed."
+  "repair.own_fault": "The workshop itself failed.",
+  "status.change": "Finished changes waiting for you",
+  "change.waits": "A finished change waits for you"
 }

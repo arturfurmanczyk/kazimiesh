@@ -199,3 +199,12 @@ def test_every_code_has_a_text_in_both_languages():
     needed |= {f"repair.{reason_text(code)}" for code in ("model_connection", "bad_path", "git_failed", "no_test")}
     needed |= {f"work.{state}" for state in ("waiting", "working", "later", "stopped", "ready")}
     assert needed <= set(_TEXTS["en"])
+
+
+def test_a_finished_change_stands_first_in_the_list_until_it_is_answered(real):
+    listed = real.client.get("/").text
+    assert "Finished changes waiting for you (1)" in listed and f'href="{URL}"' in listed and "Nothing waits" not in listed
+    assert "A finished change waits for you" in real.client.get("/cards/1").text
+    real.decide("approve")
+    listed = real.client.get("/").text
+    assert "Finished changes" not in listed and "Nothing waits" in listed and 'href="/cards/1"' in listed

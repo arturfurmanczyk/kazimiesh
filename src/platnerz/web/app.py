@@ -297,6 +297,7 @@ def create_app(
             "card": card,
             "record": record,
             "waited": waited,
+            "finished": desk.waiting(card) if desk else None,  # the change that waits for a yes or no
             # Without a release there is nothing to measure yet: the owner is asked for it.
             "reminder": "reminder.released" if card.release_version or card.release_day else "reminder.text",
             "before": None if result is None else amount(language, result.before_value, problem),
@@ -419,16 +420,17 @@ def create_app(
             return redirect("/login")
         language = language_of(request)
         every = sorted(cards.list(), key=lambda card: (card.created_at, card.id))
-        groups = []
+        shown = [view(language, card) for card in every]
+        groups = [("change", finished)] if (finished := [item for item in shown if item["finished"]]) else []
         for status in _LIST_ORDER:
-            group = [view(language, card) for card in every if card.status == status]
+            group = [item for item in shown if item["card"].status == status and not item["finished"]]
             # Waiting cards: the oldest first. The rest: the newest first.
             if status != CardStatus.OPEN:
                 group.reverse()
             if group:
                 groups.append((status, group))
         return page(request, "list.html", groups=groups, notice=take_notice(request),
-                    nothing_waits=all(card.status != CardStatus.OPEN for card in every))
+                    nothing_waits=not any(status in ("change", CardStatus.OPEN) for status, _ in groups))
 
     @app.get("/cards/{card_id}")
     async def card_page(request: Request, card_id: str):

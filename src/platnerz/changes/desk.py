@@ -85,6 +85,13 @@ class ChangeDesk:
         return (view.decidable and card.status == CardStatus.IN_REPAIR
                 and not card.release_day and not card.release_version)
 
+    def waiting(self, card: Card) -> ChangeView | None:
+        """Give the finished change that the owner has not answered yet."""
+        newest = next(iter(self._store.of_card(card.id)), None) if card.status == CardStatus.IN_REPAIR else None
+        if newest is None or newest.answer is not None or not self.can_decide(card, newest):
+            return None
+        return newest
+
     def approve(self, card: Card, view: ChangeView, now: datetime) -> None:
         if not self.releases_on(card.app_id):
             raise NotAllowed("releases are switched off")

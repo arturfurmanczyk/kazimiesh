@@ -6,10 +6,11 @@
 <p class="status">
   {{ t("status." ~ card.status) }}
   {% if card.status == "later" and card.hidden_until %} · {{ t("card.hidden_until", day=dates.hidden_until) }}{% endif %}
+  {% if finished %} · <a href="/cards/{{ card.id }}/changes/{{ finished.change.commit }}">{{ t("change.waits") }}</a>{% endif %}
   {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 </p>
 
-{% if waited %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
+{% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
 
 {% if record.result %}
