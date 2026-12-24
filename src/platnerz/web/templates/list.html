@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}{{ t("list.title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("list.title") }}</h1>
+{% if nothing_waits %}<p>{{ t("list.nothing") }}</p>{% endif %}
+{% for status, items in groups %}
+<section>
+  <h2>{{ t("status." ~ status) }} ({{ items|length }})</h2>
+  <ul class="cards">
+    {% for item in items %}
+    <li{% if status == "open" %} class="waiting"{% endif %}>
+      <a href="/cards/{{ item.card.id }}">
+        <strong>{{ item.title }}</strong>
+        <span>{{ item.draft.evidence }}</span>
+        <small>{% if item.draft.kind == "needs_data" %}{{ t("card.needs_data") }} · {% endif %}{{ t("card.risk") }}: {{ t("level." ~ item.draft.risk) }}</small>
+      </a>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endfor %}
+{% endblock %}

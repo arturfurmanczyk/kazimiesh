@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ message }}{% endblock %}
+{% block content %}
+<p class="notice" role="alert">{{ message }}</p>
+<p><a href="/">{{ t("back") }}</a></p>
+{% endblock %}
