@@ -7,6 +7,7 @@ Nothing here runs a program, follows a link or leaves the root folder. Errors ca
 import os
 import re
 import stat
+from collections.abc import Iterable
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PureWindowsPath
@@ -75,6 +76,11 @@ def visible(text: str) -> str:
     )
 
 
+def canonical(path: str) -> str:
+    """Write a path the one way that CodeReader uses in its results."""
+    return "/".join(_split(path))
+
+
 class CodeReader:
     def __init__(self, root: Path):
         if not Path(root).is_absolute():
@@ -128,18 +134,27 @@ class CodeReader:
                     hits.append(Hit(name, number, _clip(line)))
         return SearchResult(tuple(hits), more)
 
-    def exists(self, path: str) -> bool:
-        """Say whether a loosely written path may mean an existing file. In doubt, yes."""
-        wanted = "/".join(part for part in _split(path) if part != "..").casefold()
-        if not wanted:
-            return False
-        if _is_hidden(wanted.split("/")):
-            return True
-        paths, more = self._files()
-        for known in map(str.casefold, paths):
-            if known == wanted or known.endswith("/" + wanted) or wanted.endswith("/" + known):
-                return True
-        return more
+    def files_meant(self, paths: Iterable[str]) -> dict[str, list[str] | None]:
+        """Give for each loosely written path the files it may mean.
+
+        A path with the full name of a file means that file; otherwise every file fits that has the
+        same end. None: this cannot be told, because the path is hidden or there are too many files."""
+        files, more = self._files()
+        by_path: dict[str, list[str]] = {}
+        by_name: dict[str, list[str]] = {}
+        for file in files:
+            by_path.setdefault(file.casefold(), []).append(file)
+            by_name.setdefault(file.casefold().rpartition("/")[2], []).append(file)
+        meant: dict[str, list[str] | None] = {}
+        for path in paths:
+            parts = [part.casefold() for part in _split(path) if part != ".."]
+            wanted = "/".join(parts)
+            found = by_path.get(wanted) or [
+                file for file in by_name.get(parts[-1] if parts else "", [])
+                if _same_end(file.casefold(), wanted)
+            ]
+            meant[path] = None if _is_hidden(parts) or (more and not found) else found
+        return meant
 
     def _find(self, path: str) -> tuple[str, str]:
         if path.startswith(("/", "\\")) or PureWindowsPath(path).drive:
@@ -223,6 +238,10 @@ class CodeReader:
 
 def _split(path: str) -> list[str]:
     return [part for part in path.replace("\\", "/").split("/") if part not in ("", ".")]
+
+
+def _same_end(one: str, other: str) -> bool:
+    return ("/" + one).endswith("/" + other) or ("/" + other).endswith("/" + one)
 
 
 def _is_hidden(parts: list[str]) -> bool:

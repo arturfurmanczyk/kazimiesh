@@ -193,11 +193,19 @@ def test_the_list_is_limited(root):
     assert len(result.paths) == code.MAX_LISTED and result.more
 
 
-def test_exists_is_generous(root):
+def test_a_loose_path_means_every_file_that_fits(root):
+    (root / "main").mkdir()
+    (root / "main" / "cart.py").touch()
     reader = CodeReader(root)
-    for path in ("shop/cart.py", "Shop/CART.py", "cart.py", "app/shop/cart.py", ".env"):
-        assert reader.exists(path), path
-    assert not reader.exists("shop/new.py")
+    for path in ("shop/cart.py", "Shop/CART.py", "app/shop/cart.py", "../shop/cart.py"):
+        assert reader.files_meant([path]) == {path: ["shop/cart.py"]}
+    assert reader.files_meant(["cart.py", "shop/new.py", "", "sub/.env"]) == {
+        "cart.py": ["main/cart.py", "shop/cart.py"], "shop/new.py": [], "": [], "sub/.env": None}
+
+
+def test_a_cut_list_of_files_leaves_a_doubt(root, monkeypatch):
+    monkeypatch.setattr(code, "MAX_ENTRIES", 1)
+    assert CodeReader(root).files_meant(["shop/new.py"]) == {"shop/new.py": None}
 
 
 def test_the_root_must_be_an_absolute_folder(root):

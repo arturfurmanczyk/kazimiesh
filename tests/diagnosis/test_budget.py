@@ -91,6 +91,24 @@ def test_a_lost_answer_counts_at_its_highest_cost(conn):
     assert budget.spent(NOW) == 3500
 
 
+@pytest.mark.parametrize("error", [KeyboardInterrupt(), AttributeError("x")])
+def test_an_unexpected_end_counts_at_the_highest_cost(conn, error):
+    class Broken(Fake):
+        def turn(self, request):
+            raise error
+
+    budget = Budget(conn, Decimal(1))
+    with pytest.raises(type(error)):
+        call(budget, Broken(None))
+    assert budget.spent(NOW) == 3500
+
+
+def test_a_cost_that_cannot_be_written_stops_the_work(conn):
+    conn.execute("CREATE TRIGGER full BEFORE INSERT ON model_calls BEGIN SELECT RAISE (ABORT, 'x'); END")
+    with pytest.raises(BudgetReached, match="cost_not_written"):
+        call(Budget(conn, Decimal(1)), Fake(reply()))
+
+
 def test_the_limit_must_be_a_real_amount(conn):
     for wrong in (Decimal("NaN"), Decimal(-1), Decimal("Infinity")):
         with pytest.raises(ValueError):

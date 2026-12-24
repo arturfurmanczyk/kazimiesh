@@ -13,7 +13,8 @@ from platnerz.diagnosis.model import Model, ModelError, Reply, Request, Usage, c
 
 
 class BudgetReached(RuntimeError):
-    """The next call could pass the monthly limit, so it was not made."""
+    """No more calls may be made: the next could pass the monthly limit, or the costs cannot be
+    written down. str() is a reason code."""
 
 
 class Budget:
@@ -41,8 +42,9 @@ class Budget:
             raise BudgetReached("budget_reached")
         try:
             reply = model.turn(request)
-        except ModelError as error:
-            if error.maybe_billed:
+        except BaseException as error:
+            # Only an error that is known to be free is not counted.
+            if not isinstance(error, ModelError) or error.maybe_billed:
                 lost = Usage(prompt_tokens, request.max_tokens)
                 self._write(app_id, problem_id, model.name, lost, highest, now)
             raise
@@ -52,10 +54,13 @@ class Budget:
     def _write(
         self, app_id: str, problem_id: int, model: str, usage: Usage, cost_microusd: int, now: datetime
     ) -> None:
-        with transaction(self._conn):
-            self._conn.execute(
-                "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
-                " cost_microusd, called_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
-                 utc_text(now)),
-            )
+        try:
+            with transaction(self._conn):
+                self._conn.execute(
+                    "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
+                    " cost_microusd, called_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
+                     utc_text(now)),
+                )
+        except sqlite3.Error:
+            raise BudgetReached("cost_not_written") from None
