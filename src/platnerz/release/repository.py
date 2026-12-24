@@ -25,7 +25,8 @@ class GitRepository:
         for name in (remote, branch):
             if not name or name.startswith("-"):
                 raise ValueError("this name cannot be used with git")
-        self._path = path
+        self._path = path.resolve()
+        self._settings = self._path / "platnerz.config"
         self._remote = remote
         self._workshop = workshop
         self._main = f"refs/heads/{branch}"
@@ -36,6 +37,11 @@ class GitRepository:
         repository = cls(path, **options)
         path.mkdir(parents=True, exist_ok=True)
         repository._git("init", "-q", "--bare", "--template=")
+        # Another user owns the workshop. The process that reads it gets no "-c", only this file.
+        workshop = repository._workshop.resolve()
+        repository._git("config", "--file", str(repository._settings), "--unset-all", "safe.directory", fails=True)
+        for folder in (workshop, workshop / ".git"):
+            repository._git("config", "--file", str(repository._settings), "--add", "safe.directory", folder.as_posix())
         return repository
 
     def take(self, commit: str) -> None:
@@ -80,7 +86,9 @@ class GitRepository:
                   f"--force-with-lease={self._main}:{base}", "--", self._remote, f"{commit}:{self._main}")
 
     def revert(self, base: str, commit: str, now: datetime) -> None:
-        """Give main the files of `base` again, with a new commit on top. May be repeated."""
+        """Give main the files of `base` again, with a new commit on top. May be repeated.
+
+        Raises when main has other files than `commit`: newer work stays."""
         _full(base, commit)
         main = self.read_main()
         if main != commit:
@@ -88,10 +96,11 @@ class GitRepository:
                       "--", self._remote, f"+{self._main}:refs/shared/main")
             if self.same_tree(main, base):
                 return
-            raise GitError("revert")
-        reverted = self._git("commit-tree", self._tree(base), "-p", commit,
+            if not self.same_tree(main, commit):
+                raise GitError("revert")
+        reverted = self._git("commit-tree", self._tree(base), "-p", main,
                              "-m", f"Take back {commit}", now=now).strip()
-        self.merge(commit, reverted)
+        self.merge(main, reverted)
 
     def _tree(self, commit: str) -> str:
         return self._git("rev-parse", "--verify", "--end-of-options", f"{commit}^{{tree}}").strip()
@@ -102,16 +111,16 @@ class GitRepository:
             raise GitError(words[0])
         return result.returncode == 0
 
-    def _git(self, *words: str, now: datetime | None = None) -> str:
+    def _git(self, *words: str, now: datetime | None = None, fails: bool = False) -> str:
         result = self._run(words, now)
-        if result.returncode:
+        if result.returncode and not fails:
             raise GitError(words[0])
         return result.stdout.decode("utf-8", "surrogateescape")
 
     def _run(self, words: tuple[str, ...], now: datetime | None = None) -> subprocess.CompletedProcess:
         environment = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         environment |= {
-            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self._settings), "GIT_TERMINAL_PROMPT": "0",
             "GIT_NO_REPLACE_OBJECTS": "1",  # a replacement would show another diff than the one deployed
         }
         if now is not None:
@@ -119,9 +128,7 @@ class GitRepository:
                 environment |= {f"GIT_{who}_NAME": "platnerz", f"GIT_{who}_EMAIL": "platnerz@localhost",
                                 f"GIT_{who}_DATE": now.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S+0000")}
         command = ["git", "--git-dir", str(self._path), "-c", f"core.hooksPath={os.devnull}",
-                   "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "fetch.fsckObjects=true",
-                   # Another user owns the workshop; its folder is only read.
-                   "-c", f"safe.directory={self._workshop.resolve().as_posix()}", *words]
+                   "-c", "core.fsmonitor=false", "-c", "gc.auto=0", "-c", "fetch.fsckObjects=true", *words]
         try:
             return subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, env=environment, timeout=self._timeout_s)

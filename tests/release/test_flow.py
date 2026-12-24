@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import time
 
 import pytest
@@ -19,7 +20,7 @@ def changes_nothing(world, code, commit="b" * 40):
 def test_a_good_change_is_merged_deployed_and_checked(world, ids):
     result = world.releases().release(ids.COMMIT)
     assert (result.step, result.code) == ("healthy", None)
-    assert world.recorded == ["merged", "deployed", "healthy"]
+    assert world.recorded == ["merging", "merged", "deployed", "healthy"]
     assert (world.main, world.running) == (ids.COMMIT, ids.COMMIT)
     assert world.told == []  # the owner decided this one
 
@@ -41,7 +42,7 @@ def test_a_finished_release_is_not_repeated(world, ids):
 def test_the_order_of_effects(world, ids):
     world.releases().release(ids.COMMIT)
     assert [p for p in world.log if not p.startswith("after")] == [
-        "health", "before merge", "before record merged", "before record deployed", "before deploy", "health",
+        "health", "before record merging", "before merge", "before record merged", "before record deployed", "before deploy", "health",
         "before record healthy"]
 
 
@@ -56,7 +57,6 @@ def test_the_order_of_effects(world, ids):
     ({"broken": {"take"}}, Code.REPOSITORY),
     ({"broken": {"read"}}, Code.REPOSITORY),
     ({"broken": {"diff"}}, Code.REPOSITORY),
-    ({"broken": {"merge"}}, Code.REPOSITORY),
     ({"window": Window(time(9), time(10), "UTC")}, Code.OUTSIDE_WINDOW),
 ])
 def test_what_may_not_go_out_changes_nothing(world, values, code):
@@ -77,7 +77,8 @@ def test_main_that_moves_at_the_last_moment(world, ids):
         real(base, commit)
     world.merge = merge
     result = world.releases().release(ids.COMMIT)
-    assert result.code is Code.STALE and world.deploys == 0 and world.recorded == []
+    assert result.code is Code.STALE and result.back_to_workshop
+    assert world.deploys == 0 and world.recorded == ["merging", "failed"] and world.unfinished("demo-shop") == []
 
 
 def test_a_merge_that_worked_but_was_reported_as_failed(world, ids):
@@ -214,10 +215,69 @@ def test_another_version_in_production_after_the_merge(world, ids):
 def test_a_merged_change_waits_for_the_window(world, ids):
     world.set(main=ids.COMMIT, recorded=["merged"], window=Window(time(9), time(10), "UTC"))
     changes_nothing(world, Code.OUTSIDE_WINDOW)
+    assert world.told == []
+
+
+def test_a_merged_change_that_may_not_go_on_is_not_silent(world, ids):
+    world.set(main=ids.COMMIT, recorded=["merged"], down=True)
+    changes_nothing(world, Code.PRODUCTION_UNHEALTHY)
+    assert world.told == [("waiting", Code.PRODUCTION_UNHEALTHY)]
+
+
+def test_a_failed_merge_is_tried_again(world, ids):
+    world.broken.add("merge")
+    result = world.releases().release(ids.COMMIT)
+    assert (result.step, result.code, world.recorded) == (None, Code.REPOSITORY, ["merging"])
+    world.broken.clear()
+    assert world.releases().release(ids.COMMIT).step == "healthy"
+
+
+def test_a_record_that_changed_does_not_stop_the_rollback(world, ids):
+    world.set(main=ids.COMMIT, recorded=["merged", "deployed"], running=ids.COMMIT,
+              previous={ids.COMMIT: ids.BASE}, change=replace(world.change, review_passed=False))
+    rolled_back(world, ids, world.releases().release(ids.COMMIT), Code.INTERRUPTED)
+
+
+@pytest.mark.parametrize("migration", [False, True])
+def test_git_that_fails_does_not_stop_the_rollback(new_world, ids, migration):
+    """The recorded files were compared with the diff before the merge."""
+    world = new_world(sick=True, migration=migration)
+    world.change = replace(world.change, has_migration=False)
+    real = world.effect
+
+    def effect(name, error, act):
+        real(name, error, act)
+        if name == "deploy":
+            world.broken.add("diff")
+    world.effect = effect
+    assert world.releases().release(ids.COMMIT).step == ("failed" if migration else "rolled_back")
+    assert world.rollbacks == (not migration)
+
+
+def test_a_rollback_is_repeated_once(new_world, ids):
+    world = new_world(sick=True)
+    real, tries = world.effect, []
+
+    def effect(name, error, act):
+        real(name, error, act)
+        if name == "rollback":
+            tries.append(name)
+            if len(tries) == 1:
+                raise error  # the answer was lost
+    world.effect = effect
+    rolled_back(world, ids, world.releases().release(ids.COMMIT), Code.HEALTH_FAILED)
+
+
+def test_the_owner_may_try_a_failed_rollback_again(new_world, ids):
+    world = new_world(sick=True)
+    world.broken.add("rollback")
+    failed(world, world.releases().release(ids.COMMIT), Code.ROLLBACK_FAILED)
+    world.set(broken=set(), told=[])
+    rolled_back(world, ids, world.releases().roll_back(ids.COMMIT), Code.ASKED)
 
 
 def test_an_interrupted_deploy_is_rolled_back_outside_the_window(world, ids):
-    world.set(main=ids.COMMIT, recorded=["merged", "deployed"], running=ids.COMMIT, previous=ids.BASE,
+    world.set(main=ids.COMMIT, recorded=["merged", "deployed"], running=ids.COMMIT, previous={ids.COMMIT: ids.BASE},
               window=Window(time(9), time(10), "UTC"))
     rolled_back(world, ids, world.releases().release(ids.COMMIT), Code.INTERRUPTED)
 
@@ -228,20 +288,36 @@ def test_a_newer_version_is_left_alone_after_an_interrupted_deploy(world, ids):
     assert (world.main, world.running) == (ids.OTHER, ids.OTHER)
 
 
-def run_until_done(world, ids, act, most=10):
-    for _ in range(most):
+def run_until_done(world, ids, act, begun):
+    """As the service does: the order once, and after a restart what is listed as unfinished."""
+    for _ in range(10):
         try:
-            return act()
+            if world.unfinished("demo-shop"):
+                world.releases().release(ids.COMMIT)
+            elif not begun():
+                act()
+            assert not world.unfinished("demo-shop")
+            return
         except ids.Crash:
             pass
     raise AssertionError("never finished")
+
+
+def test_the_owner_hears_of_a_release_even_if_the_process_dies_after_it(new_world, ids):
+    world = new_world(autonomy=3)
+    world.releases().release(ids.COMMIT)
+    crashed = new_world(autonomy=3)
+    crashed.crash_at = {world.log.index("after record healthy")}
+    with pytest.raises(ids.Crash):
+        crashed.releases().release(ids.COMMIT)
+    assert crashed.told == [("released", None)]
 
 
 def settled(world, ids):
     """Whatever happened, the end is one of the ends we want, and the owner knows of a bad one."""
     last = world.recorded[-1]
     assert world.deploys <= 1
-    assert world.recorded.count("merged") == 1 and world.recorded.count("deployed") <= 1
+    assert world.recorded.count("merged") <= 1 and world.recorded.count("deployed") <= 1
     if last == "healthy":
         assert (world.running, world.main) == (ids.COMMIT, ids.COMMIT) and not world.sick
     elif last == "rolled_back":
@@ -263,7 +339,7 @@ def test_a_process_that_dies_anywhere_twice(new_world, ids, options, ends):
         for second in range(first, first + 25):
             world = new_world(**options)
             world.crash_at = {first, second}
-            run_until_done(world, ids, lambda: world.releases().release(ids.COMMIT))
+            run_until_done(world, ids, lambda: world.releases().release(ids.COMMIT), lambda: world.recorded)
             settled(world, ids)
             if options.get("migration"):
                 assert world.rollbacks == 0
@@ -326,6 +402,14 @@ def test_worse_does_not_take_newer_changes_away(new_world, ids, newer):
     assert world.told == ([("rollback_blocked", result.code)])
 
 
+def test_worse_after_a_later_change_was_taken_back(new_world, ids):
+    """Main then holds a revert of the later change, with exactly the files of this one."""
+    world = released(new_world(autonomy=3), ids)
+    world.main = "f" * 40
+    world.trees["f" * 40] = "new"
+    rolled_back(world, ids, world.releases().judged(ids.COMMIT, Verdict.WORSE), Code.WORSE)
+
+
 def test_only_a_healthy_release_can_be_rolled_back_later(world, ids):
     assert world.releases().roll_back(ids.COMMIT).code is Code.NOT_RELEASED
     assert world.rollbacks == 0
@@ -338,6 +422,7 @@ def test_a_later_rollback_that_dies_anywhere(new_world, ids):
         for second in range(first, first + 20):
             world = released(new_world(autonomy=3), ids)
             world.crash_at = {first, second}
-            result = run_until_done(world, ids, lambda: world.releases().judged(ids.COMMIT, Verdict.WORSE))
-            assert result.step == "rolled_back"
+            run_until_done(world, ids, lambda: world.releases().judged(ids.COMMIT, Verdict.WORSE),
+                           lambda: world.recorded[-1] != "healthy")
+            assert world.recorded[-1] == "rolled_back"
             settled(world, ids)

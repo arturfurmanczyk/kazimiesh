@@ -126,6 +126,15 @@ def test_revert_gives_the_old_files_and_can_be_repeated(place):
     assert place.main() == reverted
 
 
+def test_revert_builds_on_a_later_commit_with_the_same_files(place):
+    r = place.repository
+    r.merge(place.base, place.commit)
+    later = commit(place.workshop)  # without files
+    git(place.workshop, "push", "-q", str(place.shared), "HEAD:main")
+    r.revert(place.base, place.commit, NOW)
+    assert git(place.shared, "rev-parse", "main^") == later and r.same_tree(place.main(), place.base)
+
+
 def test_revert_leaves_newer_work_alone(place):
     r = place.repository
     r.merge(place.base, place.commit)

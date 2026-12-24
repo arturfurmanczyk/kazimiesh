@@ -37,7 +37,7 @@ class World:
         self.trees = {BASE: "old", COMMIT: "new", REVERT: "old", OTHER: "other"}
         self.files = [ChangedFile(path, added=True)]
         self.on_base = True
-        self.running, self.previous = BASE, None
+        self.running, self.previous = BASE, {}
         self.sick = sick  # the new version does not work
         self.down = False
         self.deploys = self.rollbacks = 0
@@ -86,7 +86,7 @@ class World:
         return tuple(self.recorded)
 
     def unfinished(self, app_id):
-        open_ = self.recorded and self.recorded[-1] in ("merged", "deployed")
+        open_ = self.recorded and self.recorded[-1] in ("merging", "merged", "deployed", "rolling_back")
         return [*self.others, *([self.change.commit] if open_ else [])]
 
     # Repository
@@ -120,7 +120,7 @@ class World:
 
     def revert(self, base, commit, now):
         def act():
-            if self.main not in (commit, REVERT):
+            if self.main != REVERT and not self.same_tree(self.main, commit):
                 raise GitError("push")
             self.main = REVERT
         self.effect("revert", GitError("push"), act)
@@ -141,7 +141,7 @@ class Production:
         def act():
             w = self.world
             w.deploys += 1
-            w.running, w.previous = commit, w.running
+            w.running, w.previous[commit] = commit, w.running
         self.world.effect("deploy", ConnectorError("exit_1"), act)
 
     def health(self):
@@ -156,7 +156,7 @@ class Production:
             w = self.world
             w.rollbacks += 1
             if w.running == commit:
-                w.running, w.previous = w.previous, None
+                w.running = w.previous[commit]
         self.world.effect("rollback", ConnectorError("timeout"), act)
 
 

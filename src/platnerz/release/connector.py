@@ -1,11 +1,12 @@
 """The three commands that touch production, over SSH, each with its own key.
 
 What the server promises (one forced command for each key):
-- `deploy <commit>` starts exactly this commit and ends with 0 when it runs. It remembers the
-  version that ran before.
+- `deploy <commit>` starts exactly this commit and ends with 0 when it runs. For each commit it
+  remembers the version that ran before it.
 - `rollback <commit>` leaves this commit: it returns to the version that ran before it, also when
-  the deploy was cut off halfway. When this commit was not deployed it changes nothing and ends
-  with 0. So it may be repeated.
+  the deploy was cut off halfway. When another version runs it changes nothing and ends with 0.
+  So it may be repeated. After it, `deploy` of this commit is refused for good: an order that was
+  under way when this service died may arrive late.
 - `deploy` and `rollback` wait for each other on the server: a lost connection does not stop them.
 - `health` waits until the application has started and prints one line:
   {"status": "ok" or "failing", "version": "<the full commit that runs>"}
