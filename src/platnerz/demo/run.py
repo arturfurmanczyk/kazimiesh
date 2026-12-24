@@ -21,10 +21,11 @@ from urllib.parse import urlsplit
 from argon2 import PasswordHasher
 
 from platnerz import service
+from platnerz.analytics.report import report
 from platnerz.cards.store import SqliteCards, load_problem
 from platnerz.changes.desk import ChangeDesk
 from platnerz.changes.store import SqliteChanges
-from platnerz.core.db import connect
+from platnerz.core.db import connect, transaction
 from platnerz.core.export import parse_export
 from platnerz.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
 from platnerz.core.types import CardStatus, CauseRating, Decision
@@ -42,6 +43,9 @@ _DIAGNOSED = 62
 _RELEASED = 60
 _HISTORY = 30  # days of signals before the diagnosis
 _TICK_S = 2  # of the workshop and the release part while the panel is open
+_EARLIER = "demo-earlier"  # a version of the engine that never was
+_NOTE = {"en": "The code was right; the codes in the file had expired.",
+         "pl": "Kod był w porządku; to kody w pliku straciły ważność."}
 
 
 def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
@@ -61,7 +65,8 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
             cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
             web = WebConfig(PasswordHasher().hash(password), address, secure_cookies=False, demo=True)
             app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
-                             desk=ChangeDesk(conn, settings))
+                             desk=ChangeDesk(conn, settings),
+                             analytics=lambda filters: report(conn, filters, clock(), count_demo=True))
             loop.start()
             # The server raises the signal once more when it has stopped; the folder must go first.
             signal.signal(signal.SIGTERM, lambda signum, frame: None)
@@ -136,6 +141,9 @@ def build(
     cards.decide(by_problem["coupon.apply"].id, Decision.YES, later)
     cards.set_release(by_problem["coupon.apply"].id, day=released)  # by hand, without the workshop
     cards.rate_cause(by_problem["KeyError"].id, CauseRating.YES, later)
+    cards.rate_cause(by_problem["coupon.apply"].id, CauseRating.NO, later, _NOTE[language])
+    cards.rate_cause(by_problem["thumbnail.make"].id, CauseRating.YES, later)
+    cards.rate_cause(by_problem["search.query"].id, CauseRating.UNKNOWN, later)
     morning_of_release = datetime.combine(released, time(8), UTC)
     released_change("KeyError", morning_of_release)
     shop.server.next_is_sick = True
@@ -144,9 +152,23 @@ def build(
     since = export(today, _DIAGNOSED, rows)
     night(settings, conn, lambda _: lambda: since, now)
     ready("stock.check", now - timedelta(hours=1))  # the finished change waits for the owner
+    _history_of_an_earlier_engine(conn)
     if len(cards.list(CardStatus.CLOSED)) != 2 or len(cards.list(CardStatus.OPEN)) != 2:
         raise RuntimeError("demo_incomplete")
     return conn, settings, shop
+
+
+def _history_of_an_earlier_engine(conn: sqlite3.Connection) -> None:
+    """Invented for the screen of numbers: half of the diagnoses are of a version before this one,
+    and two of those gave no card."""
+    with transaction(conn):
+        conn.execute("UPDATE diagnoses SET engine_version = ? WHERE id % 2 = 1", (_EARLIER,))
+        conn.execute("UPDATE repairs SET engine_version = ? WHERE id % 2 = 1", (_EARLIER,))
+        for reason in ("too_small", "refusal"):
+            conn.execute(
+                "INSERT INTO diagnoses (app_id, problem_id, slot, calls, started_at, ended_at, engine_version,"
+                " reason) SELECT app_id, problem_id, slot, 0, started_at, ended_at, ?, ? FROM diagnoses"
+                " ORDER BY id LIMIT 1", (_EARLIER, reason))
 
 
 def _rows(day: date, *, released: date) -> list[dict]:

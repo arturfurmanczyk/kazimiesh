@@ -6,6 +6,7 @@ event loop: an SQLite connection refuses to be used from another one.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
@@ -24,6 +25,7 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from platnerz.analytics.report import ENOUGH, PERIODS, Filters
 from platnerz.changes.desk import ChangeDesk
 from platnerz.changes.store import ChangeView
 from platnerz.core.contracts import CardStore
@@ -53,7 +55,7 @@ from platnerz.web.security import (
     local_path,
     new_cookie_value,
 )
-from platnerz.web.texts import LANGUAGES, choose_language, number, text
+from platnerz.web.texts import LANGUAGES, choose_language, keys, number, text
 
 log = logging.getLogger(__name__)
 
@@ -68,6 +70,9 @@ _MAX_VERSION = 100
 _OLDEST_RELEASE = timedelta(days=92)
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _HAS_WORK_ORDER = (CardStatus.IN_REPAIR, CardStatus.MEASURING, CardStatus.CLOSED)
+# Reasons of a diagnosis without a card that have their own words; the rest are shown with their code.
+KNOWN_STOPS = ("no_data", "too_small", "refusal", "model_context_window_exceeded", "budget_reached",
+               "cost_not_written", "wrong_application", "failed", "unknown")
 _LIST_ORDER = (
     CardStatus.OPEN,
     CardStatus.IN_REPAIR,
@@ -129,6 +134,7 @@ def create_app(
     *,
     problem_of: Callable[[int], Problem | None] | None = None,
     desk: ChangeDesk | None = None,
+    analytics: Callable[[Filters], dict] | None = None,
 ) -> FastAPI:
     """Build the panel. `desk` gives the changes of the workshop; without it there are none.
 
@@ -199,6 +205,7 @@ def create_app(
         values.setdefault("signed_in", session_of(request) is not None)
         values.setdefault("notice", None)
         values["demo"] = config.demo
+        values["has_analytics"] = analytics is not None
         html = templates.get_template(template).render(
             t=lambda key, **kwargs: text(language, key, **kwargs),
             language=language,
@@ -443,6 +450,71 @@ def create_app(
                 groups.append((status, group))
         return page(request, "list.html", groups=groups, notice=take_notice(request),
                     nothing_waits=not any(status in ("change", CardStatus.OPEN) for status, _ in groups))
+
+    def add_analytics() -> None:
+        def filtered(request: Request) -> tuple[Filters, dict]:
+            """The numbers as asked for. What is not one of the offered choices is left out."""
+            asked = request.query_params
+            everything = analytics(Filters())
+            versions = [item["version"] for item in everything["versions"]]
+            days = next((days for days in PERIODS if asked.get("days") == str(days)), None)
+            app_id = asked.get("app") if asked.get("app") in everything["apps"] else None
+            version = asked.get("version") if asked.get("version") in versions else None
+            return Filters(days, app_id, version), everything
+
+        @app.get("/analytics")
+        async def analytics_page(request: Request):
+            if session_of(request) is None:
+                return redirect("/login?next=/analytics")
+            language = language_of(request)
+            chosen, everything = filtered(request)
+            found = analytics(chosen) if chosen != Filters() else everything
+            versions = [item["version"] for item in everything["versions"]]
+            pair = [request.query_params.get(name) for name in ("a", "b")]
+            compared = None
+            if all(version in versions for version in pair):
+                compared = [(version, analytics(Filters(chosen.days, chosen.app, version))) for version in pair]
+            return page(
+                request, "analytics.html", report=found, chosen=chosen, periods=PERIODS, pair=pair, compared=compared,
+                query=request.url.query, enough=ENOUGH, known=KNOWN_STOPS, repair_reasons=repair_reasons(language),
+                count=lambda value: missing(language, value),
+                score=lambda value: score_of(language, value),
+                usd=lambda value: missing(language, value, " USD"),
+                days=lambda value: missing(language, value),
+                since=lambda day: written_day(language, date.fromisoformat(day)),
+            )
+
+        def repair_reasons(language: str) -> set[str]:
+            return {key.removeprefix("repair.") for key in keys(language) if key.startswith("repair.")}
+
+        def missing(language: str, value: float | None, unit: str = "") -> str:
+            """No data is written as words, so that it never looks like a zero."""
+            if value is None:
+                return text(language, "stats.no_data")
+            return number(language, value) + unit
+
+        def score_of(language: str, score: dict | None) -> str:
+            if score is None or not score["rated"]:
+                return text(language, "stats.no_data")
+            written = text(language, "stats.of", part=score["right"], whole=score["rated"])
+            return written if score["share"] is None else f"{written} ({score['share']}%)"
+
+        @app.get("/analytics/export.json")
+        async def analytics_export(request: Request):
+            if session_of(request) is None:
+                return redirect("/login?next=/analytics")
+            chosen, everything = filtered(request)
+            found = analytics(chosen) if chosen != Filters() else everything
+            if config.demo:
+                found = {"demo": _DEMO_MARK, **found}
+            name = f"platnerz-numbers-{clock().astimezone(UTC):%Y-%m-%d}.json"
+            return Response(
+                json.dumps(found, ensure_ascii=False, indent=2), media_type="application/json",
+                headers={"Content-Disposition": f'attachment; filename="{name}"'},
+            )
+
+    if analytics is not None:  # without the numbers there is no such page
+        add_analytics()
 
     @app.get("/cards/{card_id}")
     async def card_page(request: Request, card_id: str):

@@ -127,3 +127,14 @@ def test_restore_refuses_while_the_service_runs(made, tmp_path):
         service_process.terminate()
         service_process.communicate(timeout=120)
     assert restore(env, copy).returncode == service.OK
+
+
+def test_a_copy_of_the_schema_before_is_taken_back(made):
+    env, database, copy = made
+    old = database.parent / "old.db"
+    old.write_bytes(copy)
+    conn = sqlite3.connect(old)
+    conn.execute("PRAGMA user_version = 3")
+    conn.commit()
+    conn.close()
+    assert restore(env, old.read_bytes()).returncode == service.OK

@@ -127,6 +127,25 @@ With the full loop, stop and start `releases` together with `service`.
 
 Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `platnerz.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
 
+## How Płatnerz itself does
+
+The panel has a screen for this: how often the named cause was right (also by the confidence on the card and by application), what became of the cards, what it costs, where diagnoses and workshop runs stop. Plain code counts it from the database; no model is asked and nothing is sent anywhere. It can be filtered by period, application and engine version, two versions can be set side by side, and the numbers can be downloaded as JSON, without any text of a card or note. Under 10 ratings there are only counts. Cards that only ask for data, and cards of an application called `demo-shop`, do not count towards right causes.
+
+The engine version is a number made of the code itself, so it is also known in an image without git; the version of the prompts is made of their text. When you reject a card or rate its cause you can add a note of up to 500 characters. It is only shown to you: it goes to no model and no log.
+
+## Updating
+
+A new version converts a database of the schema before when it first opens it, and keeps a copy beside it, `platnerz.db.before-v4`. Stop the services, make your own backup, build the new image and start again:
+
+```
+docker compose --profile live exec service python -m platnerz backup /data/backup-before-update.db
+docker compose --profile live stop service
+docker compose --profile live build service
+docker compose --profile live up -d service
+```
+
+With the full loop, stop and start `releases` together with `service`. To go back to the old version, restore that backup with the old image.
+
 ## Known limits
 
 - Twenty or more networks guessing together reach the limit of all addresses and pause signing in for you too.
@@ -134,7 +153,8 @@ Your own shell reads the file, so it does not have to be readable by the user in
 - **A password or token written in an ordinary source file is sent to the model provider.** Files that are secret by their name, such as `.env` and keys, are never read.
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.
 - A card that is approved and never released stays in repair; the panel says so after 60 days.
-- A database of an earlier development version is not converted: the service says so and stops. Begin with a new one.
+- Only a database of the schema before is converted. An older one is refused: begin with a new one.
+- What happened before an update was not written down: such cards show as "not recorded" under the engine version.
 - After a restore, the panel knows only the releases that the copy holds. Take no change back before you have checked what runs.
 - The service works on a copy of your code that you keep up to date. A stale copy gives stale diagnoses.
 

@@ -20,6 +20,10 @@ def text(language: str, key: str, **values: object) -> str:
     return _TEXTS[language][key].format(**values)
 
 
+def keys(language: str) -> set[str]:
+    return set(_TEXTS[language])
+
+
 def number(language: str, value: float) -> str:
     """Three significant digits, never in the 1e+02 form, with a comma in Polish."""
     written = format(Decimal(f"{value:.3g}"), "f")

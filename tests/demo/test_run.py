@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from platnerz import service
+from platnerz.analytics.report import Filters, report
 from platnerz.cards.store import SqliteCards
 from platnerz.changes.store import SqliteChanges
 from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
@@ -112,4 +113,20 @@ def test_a_yes_in_the_demo_goes_all_the_way(tmp_path):
     shop.release(settings, conn, lambda: now)
     assert shop.server.running == view.change.commit == shop.main()
     assert cards.get(search.id).release_day == now.date()
+    conn.close()
+
+
+def test_the_demo_fills_the_screen_of_numbers(tmp_path):
+    now = datetime.fromisoformat("2026-03-10T09:00:00Z")
+    conn, _, _ = build(tmp_path, now)
+    found = report(conn, Filters(), now, count_demo=True)
+    assert found["accuracy"]["all"] == {"right": 2, "rated": 3, "share": None}
+    assert found["accuracy"]["unknown"] == 1
+    assert found["decisions"]["cards"] == 6 and found["verdicts"]["helped"] == 1
+    assert found["costs"]["helped_usd"] > 0 and found["costs"]["card_usd"] > 0
+    assert found["stops"]["without_card"] == {"refusal": 1, "too_small": 1}
+    assert found["workshop"]["rollbacks"] == 1
+    assert len(found["versions"]) == 2
+    for version in found["versions"]:
+        assert report(conn, Filters(version=version["version"]), now, count_demo=True)["decisions"]
     conn.close()

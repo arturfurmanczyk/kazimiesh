@@ -27,10 +27,12 @@ import anthropic
 import httpx
 import uvicorn
 
+from platnerz.analytics.report import report
 from platnerz.cards.store import SqliteCards, load_problem
 from platnerz.changes.desk import ChangeDesk
 from platnerz.changes.messages import Messages
 from platnerz.core.db import (
+    CONVERTIBLE,
     SCHEMA_VERSION,
     DatabaseError,
     connect,
@@ -563,7 +565,7 @@ def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callab
     conn = connect(config.database)  # in this thread, which also runs the event loop
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)
     app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
-                     desk=ChangeDesk(conn, config.settings))
+                     desk=ChangeDesk(conn, config.settings), analytics=lambda filters: report(conn, filters, clock()))
     sender = Sender(config.database, telegram, web.public_url, clock)
     scheduler = Scheduler(config, lambda job: [sys.executable, "-m", "platnerz", job], clock)
     # Also after the server has given the signals back, which it raises once more.
@@ -659,7 +661,7 @@ def _check(path: Path) -> None:
         conn.close()
     if not sound:
         raise ConfigError("restore: the integrity check failed: the input is damaged or not a database")
-    if version != SCHEMA_VERSION:
+    if version != SCHEMA_VERSION and version not in CONVERTIBLE:
         raise ConfigError(f"restore: the input has schema version {version}, expected {SCHEMA_VERSION}")
 
 

@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+{% block title %}{{ t("stats.title") }}{% endblock %}
+{% block content %}
+<p class="back"><a href="/">{{ t("back") }}</a></p>
+<h1>{{ t("stats.title") }}</h1>
+<p><small>{{ t("stats.intro") }}</small></p>
+
+{% set progress = report.progress %}
+<section class="panel" id="progress">
+  <h2>{{ t("stats.progress", needed=progress.needed, of=progress.of) }}</h2>
+  <progress max="{{ progress.needed }}" value="{{ progress.right }}"></progress>
+  <p><span class="line">{{ t("stats.progress_now", right=progress.right, rated=progress.rated, cards=progress.cards, of=progress.of) }}</span>
+  <strong>{{ t("stats.state." ~ progress.state) }}</strong></p>
+  <p><small>{{ t("stats.progress_hint") }}</small></p>
+</section>
+
+<form method="get" action="/analytics">
+  <label for="days">{{ t("stats.period") }}</label>
+  <select id="days" name="days">
+    <option value="">{{ t("stats.all_time") }}</option>
+    {% for period in periods %}<option value="{{ period }}"{% if chosen.days == period %} selected{% endif %}>{{ t("stats.last_days", days=period) }}</option>{% endfor %}
+  </select>
+  <label for="app">{{ t("stats.app") }}</label>
+  <select id="app" name="app">
+    <option value="">{{ t("stats.all_apps") }}</option>
+    {% for app in report.apps %}<option value="{{ app }}"{% if chosen.app == app %} selected{% endif %}>{{ app }}</option>{% endfor %}
+  </select>
+  <label for="version">{{ t("stats.version") }}</label>
+  <select id="version" name="version">
+    <option value="">{{ t("stats.all_versions") }}</option>
+    {% for item in report.versions %}<option value="{{ item.version }}"{% if chosen.version == item.version %} selected{% endif %}>{{ t("stats.unknown_version") if item.version == "unknown" else item.version }} · {{ since(item.first) }}</option>{% endfor %}
+  </select>
+  {% if report.versions|length > 1 %}
+  <fieldset>
+    <legend>{{ t("stats.compare") }}</legend>
+    {% for name in ("a", "b") %}
+    <label for="{{ name }}">{{ t("stats.compare_" ~ name) }}</label>
+    <select id="{{ name }}" name="{{ name }}">
+      <option value="">—</option>
+      {% for item in report.versions %}<option value="{{ item.version }}"{% if pair[0 if name == "a" else 1] == item.version %} selected{% endif %}>{{ t("stats.unknown_version") if item.version == "unknown" else item.version }} · {{ since(item.first) }}</option>{% endfor %}
+    </select>
+    {% endfor %}
+  </fieldset>
+  {% endif %}
+  <button>{{ t("stats.show") }}</button>
+</form>
+
+{% if compared %}
+<section id="compare">
+  <h2>{{ t("stats.compare") }}</h2>
+  <table class="numbers">
+    <thead><tr><th scope="col">{{ t("stats.measure") }}</th>{% for version, _ in compared %}<th scope="col">{{ t("stats.unknown_version") if version == "unknown" else version }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      <tr><th scope="row">{{ t("stats.cards") }}</th>{% for _, r in compared %}<td>{{ count(r.decisions.cards if r.decisions else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("stats.right_causes") }}</th>{% for _, r in compared %}<td>{{ score(r.accuracy["all"] if r.accuracy else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("stats.rejected") }}</th>{% for _, r in compared %}<td>{{ count(r.decisions.no if r.decisions else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("verdict.helped") }}</th>{% for _, r in compared %}<td>{{ count(r.verdicts.helped if r.verdicts else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("stats.cost_total") }}</th>{% for _, r in compared %}<td>{{ usd(r.costs.total_usd if r.costs else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("stats.cost_card") }}</th>{% for _, r in compared %}<td>{{ usd(r.costs.card_usd if r.costs else none) }}</td>{% endfor %}</tr>
+      <tr><th scope="row">{{ t("stats.interrupted") }}</th>{% for _, r in compared %}<td>{{ count(r.stops.interrupted) }}</td>{% endfor %}</tr>
+    </tbody>
+  </table>
+  <p><small>{{ t("stats.few", enough=enough) }}</small></p>
+</section>
+{% endif %}
+
+<h2>{{ t("stats.q_cause") }}</h2>
+{% set accuracy = report.accuracy %}
+{% if accuracy %}
+<table class="numbers"><tbody>
+  <tr><th scope="row">{{ t("stats.right_causes") }}</th><td>{{ score(accuracy["all"]) }}</td></tr>
+  <tr><th scope="row">{{ t("cause.unknown") }}</th><td>{{ count(accuracy.unknown) }}</td></tr>
+  <tr class="group"><th colspan="2">{{ t("card.confidence") }}</th></tr>
+  {% for level, value in accuracy.by_confidence.items() %}<tr><th scope="row">{{ t("level." ~ level) }}</th><td>{{ score(value) }}</td></tr>{% endfor %}
+  {% if accuracy.by_app %}
+  <tr class="group"><th colspan="2">{{ t("stats.app") }}</th></tr>
+  {% for app, value in accuracy.by_app.items() %}<tr><th scope="row">{{ app }}</th><td>{{ score(value) }}</td></tr>{% endfor %}
+  {% endif %}
+</tbody></table>
+<p><small>{{ t("stats.few", enough=enough) }} {{ t("stats.not_judged") }}</small></p>
+{% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
+
+<h2>{{ t("stats.q_worth") }}</h2>
+{% set decisions = report.decisions %}
+{% if decisions %}
+<table class="numbers"><tbody>
+  <tr><th scope="row">{{ t("stats.cards") }}</th><td>{{ count(decisions.cards) }}</td></tr>
+  <tr><th scope="row">{{ t("history.yes") }}</th><td>{{ count(decisions.yes) }}</td></tr>
+  <tr><th scope="row">{{ t("history.no") }}</th><td>{{ count(decisions.no) }}</td></tr>
+  <tr><th scope="row">{{ t("history.later") }}</th><td>{{ count(decisions.later) }}</td></tr>
+  <tr><th scope="row">{{ t("history.undecided") }}</th><td>{{ count(decisions.waiting) }}</td></tr>
+  <tr class="group"><th colspan="2">{{ t("stats.reasons") }}</th></tr>
+  {% for reason, value in decisions.reasons.items() %}<tr><th scope="row">{{ t("reason." ~ reason) }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
+
+<h2>{{ t("stats.q_help") }}</h2>
+{% if report.verdicts %}
+<table class="numbers"><tbody>
+  {% for verdict, value in report.verdicts.items() %}<tr><th scope="row">{{ t("verdict." ~ verdict) }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
+
+<h2>{{ t("stats.q_cost") }}</h2>
+{% set costs = report.costs %}
+{% if costs %}
+<table class="numbers"><tbody>
+  <tr><th scope="row">{{ t("stats.cost_total") }}</th><td>{{ usd(costs.total_usd) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.cost_diagnosis") }}</th><td>{{ usd(costs.diagnosis_usd) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.cost_card") }}</th><td>{{ usd(costs.card_usd) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.cost_helped") }}</th><td>{{ usd(costs.helped_usd) }}</td></tr>
+</tbody></table>
+{% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
+
+<h2>{{ t("stats.q_stops") }}</h2>
+{% set stops = report.stops %}
+<table class="numbers"><tbody>
+  <tr class="group"><th colspan="2">{{ t("stats.without_card") }}</th></tr>
+  {% if stops.without_card is none %}<tr><th scope="row">{{ t("stats.diagnoses") }}</th><td>{{ t("stats.no_data") }}</td></tr>
+  {% else %}
+  {% for reason, value in stops.without_card.items() %}<tr><th scope="row">{{ t("stats.reason." ~ (reason if reason in known else "other")) }}{% if reason not in known %} ({{ reason }}){% endif %}</th><td>{{ count(value) }}</td></tr>
+  {% else %}<tr><th scope="row">{{ t("stats.diagnoses") }}</th><td>{{ count(0) }}</td></tr>{% endfor %}
+  {% endif %}
+  <tr><th scope="row">{{ t("stats.interrupted") }}</th><td>{{ count(stops.interrupted) }}</td></tr>
+  <tr class="group"><th colspan="2">{{ t("stats.failed_runs") }}</th></tr>
+  {% if stops.failed_runs is none %}<tr><th scope="row">{{ t("stats.runs_hint") }}</th><td>{{ t("stats.no_data") }}</td></tr>
+  {% else %}{% for failure, value in stops.failed_runs.items() %}<tr><th scope="row">{{ failure }}</th><td>{{ count(value) }}</td></tr>
+  {% else %}<tr><th scope="row">{{ t("stats.runs_hint") }}</th><td>{{ count(0) }}</td></tr>{% endfor %}{% endif %}
+  <tr><th scope="row">{{ t("stats.to_decision") }}</th><td>{{ days(stops.days_to_decision) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.to_release") }}</th><td>{{ days(stops.days_to_release) }}</td></tr>
+</tbody></table>
+
+<h2>{{ t("stats.q_workshop") }}</h2>
+{% set workshop = report.workshop %}
+{% if workshop %}
+<table class="numbers"><tbody>
+  <tr><th scope="row">{{ t("stats.repair_runs") }}</th><td>{{ count(workshop.runs) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.attempts") }}</th><td>{{ count(workshop.attempts) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.review_rejections") }}</th><td>{{ count(workshop.review_rejections) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.rollbacks") }}</th><td>{{ count(workshop.rollbacks) }}</td></tr>
+  <tr><th scope="row">{{ t("stats.interrupted") }}</th><td>{{ count(workshop.interrupted) }}</td></tr>
+  <tr class="group"><th colspan="2">{{ t("stats.outcomes") }}</th></tr>
+  {% for reason, value in workshop.outcomes.items() %}<tr><th scope="row">{{ t("repair." ~ reason) if reason in repair_reasons else reason }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
+</tbody></table>
+{% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
+
+<p><a class="button" href="/analytics/export.json{% if query %}?{{ query }}{% endif %}">{{ t("stats.export") }}</a></p>
+<p><small>{{ t("stats.export_hint") }}</small></p>
+{% endblock %}
