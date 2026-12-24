@@ -1,0 +1,263 @@
+"""The whole run, with a scripted model and real git; the tests of the demo shop really run."""
+
+import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime
+from decimal import Decimal
+
+import pytest
+
+from platnerz.core.db import connect
+from platnerz.core.settings import AppSettings, Source
+from platnerz.core.types import Card, CardDraft, CardKind, CardStatus, Confidence, Promise, Risk
+from platnerz.diagnosis.budget import Budget
+from platnerz.diagnosis.model import ModelError, Reply, ToolCall, Usage
+from platnerz.workshop.repair import Workshop
+from platnerz.workshop.runner import RunResult
+from platnerz.workshop.talk import yes
+
+NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
+APP = AppSettings(id="demo-shop", name="Demo shop", source=Source("demo.invalid", "demo"), code_path="/code")
+CART = "def total(lines):\n    return sum(price * count for price, count in lines)\n"
+NEW_TEST = "from shop.cart import total\n\n\ndef test_quantity():\n    assert total([(5, 2)]) == 10\n"
+
+
+def use(name, arguments, stop="tool_use"):
+    return Reply(content=[{"type": "text", "text": name}], calls=(ToolCall(f"id-{name}", name, arguments),),
+                 stop=stop, usage=Usage(100, 100))
+
+
+def submit(files=None, tests=None):
+    files = {"shop/cart.py": CART} if files is None else files
+    tests = {"tests/test_quantity.py": NEW_TEST} if tests is None else tests
+    listed = lambda given: [{"path": path, "content": content} for path, content in given.items()]
+    return use("submit_change", {"files": listed(files), "tests": listed(tests)})
+
+
+def verdict(approve=True, reason="Looks right."):
+    return use("verdict", {"approve": approve, "reason": reason})
+
+
+class Scripted:
+    def __init__(self, name, *replies):
+        self.name = name
+        self.replies = list(replies)
+        self.requests = []
+
+    def turn(self, request):
+        self.requests.append(request)
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+class LocalRunner:
+    """Runs the command on a copy, without a container; for tests only."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.commands = []
+
+    def run(self, folder, command):
+        self.commands.append(tuple(command))
+        copy = self.folder / f"run-{len(self.commands)}"
+        shutil.copytree(folder, copy)
+        done = subprocess.run([sys.executable, *command[1:]], cwd=copy, capture_output=True, text=True,
+                              env={"PYTHONPATH": str(copy), "SYSTEMROOT": "C:\\Windows", "PYTHONDONTWRITEBYTECODE": "1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
+        return RunResult(done.returncode, done.stdout[-5000:])
+
+
+class Store:
+    def __init__(self):
+        self.saved = []
+
+    def save(self, change, now):
+        self.saved.append(change)
+
+
+def card(status=CardStatus.IN_REPAIR, kind=CardKind.FIX, app_id="demo-shop"):
+    fix = kind == CardKind.FIX
+    draft = CardDraft(
+        problem_id=3, kind=kind, evidence="Totals are too low.", cause="Quantity ignored." if fix else None,
+        cause_location="shop/cart.py:2" if fix else None, confidence=Confidence.HIGH if fix else None,
+        fix="Multiply by the quantity.", risk=Risk.LOW, promise=Promise(0.01) if fix else None,
+    )
+    return Card(7, app_id, draft, status, NOW, None, None, None)
+
+
+@pytest.fixture
+def shop(demo_shop, tmp_path):
+    class Shop:
+        source, base = demo_shop
+        conn = connect(tmp_path / "db.sqlite")
+        store = Store()
+        runner = LocalRunner(tmp_path / "runs")
+
+        def repair(self, author, reviewer=(), *, limit="10", given=None):
+            self.author = Scripted("claude-sonnet-5-6", *author)
+            self.reviewer = Scripted("claude-opus-5-6", *reviewer)
+            workshop = Workshop(Budget(self.conn, Decimal(limit)), self.author, self.reviewer, self.runner,
+                                self.store, tmp_path / "work")
+            return workshop.repair(given or card(), APP, self.source, self.base, NOW)
+
+        def calls(self):
+            return self.conn.execute("SELECT count(*) FROM model_calls").fetchone()[0]
+
+    yield Shop()
+    Shop.conn.close()
+
+
+def last_result(model):
+    return model.requests[-1].messages[-1]["content"][0]["content"]
+
+
+def first_result(model):
+    return model.requests[1].messages[2]["content"][0]["content"]
+
+
+def test_a_fix_is_tested_reviewed_and_saved(shop, git):
+    outcome = shop.repair([submit()], [verdict()])
+    change = shop.store.saved[0]
+    assert outcome.change == change and outcome.reason == "ready" and outcome.attempts == 1
+    assert change.releasable and not change.has_migration
+    assert change.base_commit == shop.base and change.card_id == 7 and change.app_id == "demo-shop"
+    assert change.files == ("shop/cart.py", "tests/test_quantity.py")
+    assert (change.author_model, change.reviewer_model) == ("claude-sonnet-5-6", "claude-opus-5-6")
+    assert git(outcome.path, "rev-parse", "platnerz/card-7") == change.commit
+    assert git(shop.source, "rev-parse", "HEAD") == shop.base and git(shop.source, "status", "--porcelain") == ""
+    assert "price * count" in shop.reviewer.requests[0].messages[0]["content"]
+    assert shop.calls() == 2
+    # old code with all tests, old code with the new test, the new test with the fix, all with the fix
+    assert [c[-1].startswith("tests/") for c in shop.runner.commands] == [False, True, True, False]
+
+
+def test_the_author_can_read_the_code(shop):
+    read = use("read_file", {"path": "shop/cart.py", "first_line": 1, "last_line": 5})
+    shop.repair([read, submit()], [verdict()])
+    assert "sum(price" in first_result(shop.author)
+
+
+@pytest.mark.parametrize("first, reason", [
+    (submit(tests={"tests/test_nothing.py": "def test_nothing():\n    pass\n"}), "new_test_passes_on_old_code"),
+    (submit(tests={"tests/test_broken.py": "import missing_module\n"}), "new_test_does_not_run"),
+    (submit(files={"shop/cart.py": "def total(lines):\n    return 10\n"}), "tests_fail"),
+    (submit(files={"../outside.py": "x"}), "bad_path"),
+    (submit(files={"conftest.py": "x"}), "protected_path"),
+    (use("submit_change", {"files": "all", "tests": []}), "bad_submission"),
+    (use("submit_change", {"files": [{"path": "a.py"}], "tests": []}), "bad_submission"),
+])
+def test_a_refused_attempt_is_explained_and_tried_again(shop, tmp_path, first, reason):
+    outcome = shop.repair([first, submit()], [verdict()])
+    assert outcome.reason == "ready" and outcome.attempts == 2
+    assert last_result(shop.author).startswith(reason)
+    assert not (tmp_path / "outside.py").exists()
+
+
+def test_the_same_path_twice_is_refused(shop):
+    double = use("submit_change", {
+        "files": [{"path": "shop/cart.py", "content": "a"}, {"path": "shop/cart.py", "content": "b"}],
+        "tests": [{"path": "tests/test_q.py", "content": NEW_TEST}],
+    })
+    shop.repair([double, submit()], [verdict()])
+    assert last_result(shop.author).startswith("bad_submission")
+
+
+def test_after_three_tries_an_untested_change_is_saved_as_not_releasable(shop):
+    wrong = submit(files={"shop/cart.py": "def total(lines):\n    return 0\n"})
+    outcome = shop.repair([wrong, wrong, wrong])
+    assert outcome.attempts == 3 and outcome.reason == "tests_fail"
+    change = shop.store.saved[0]
+    assert (change.tests_passed, change.review_passed, change.releasable) == (False, False, False)
+    assert len(shop.store.saved) == 1 and shop.reviewer.requests == []
+
+
+def test_three_refused_paths_save_nothing_and_keep_no_copy(shop):
+    bad = submit(files={".git/config": "x"})
+    outcome = shop.repair([bad, bad, bad])
+    assert outcome.change is None and outcome.path is None and shop.store.saved == []
+
+
+@pytest.mark.parametrize("answer", [
+    verdict(False, "No."),
+    use("verdict", {"approve": "yes", "reason": "ok"}),
+    use("verdict", {"approve": 1, "reason": "ok"}),
+    use("verdict", {"approve": True}),
+    use("verdict", {"approve": True, "reason": "ok", "but": "no"}),
+    use("approve", {"approve": True, "reason": "ok"}),
+    use("verdict", {"approve": True, "reason": "ok"}, stop="max_tokens"),
+    Reply(content=[], calls=(), stop="end_turn", usage=Usage(1, 1)),
+])
+def test_only_a_clear_yes_is_a_yes(answer):
+    assert yes(answer)[0] is False
+    assert yes(verdict())[0] is True
+
+
+def test_a_change_the_reviewer_rejects_three_times_is_saved_as_not_releasable(shop):
+    outcome = shop.repair([submit()] * 3, [verdict(False, "No.")] * 3)
+    assert outcome.reason == "review_rejected" and outcome.attempts == 3
+    (change,) = shop.store.saved
+    assert (change.tests_passed, change.review_passed) == (True, False)
+
+
+def test_a_rejected_review_is_told_to_the_author(shop):
+    outcome = shop.repair([submit(), submit()], [verdict(False, "Handle zero."), verdict()])
+    assert outcome.reason == "ready" and "Handle zero." in last_result(shop.author)
+    assert len(shop.store.saved) == 1
+
+
+def test_migrations_and_sensitive_paths_are_marked_by_code(shop):
+    files = {"shop/cart.py": CART, "shop/migrations/0001_payment.py": "x = 1\n"}
+    outcome = shop.repair([submit(files=files)], [verdict()])
+    assert outcome.change.has_migration
+    assert outcome.sensitive_files == ("shop/migrations/0001_payment.py",)
+
+
+def test_old_code_that_fails_its_tests_costs_nothing(shop, git):
+    (shop.source / "tests" / "test_red.py").write_text("def test_red():\n    assert False\n")
+    git(shop.source, "add", "-A")
+    git(shop.source, "commit", "-q", "-m", "Broken")
+    shop.base = git(shop.source, "rev-parse", "HEAD")
+    outcome = shop.repair([])
+    assert outcome.reason == "base_tests_fail" and shop.calls() == 0 and outcome.path is None
+
+
+def test_no_call_is_made_over_the_monthly_limit(shop):
+    outcome = shop.repair([submit()], limit="0")
+    assert outcome.reason == "budget_reached" and shop.author.requests == []
+
+
+def test_a_review_over_the_limit_leaves_the_change_not_releasable(shop):
+    # Enough for the author's one call, not for the reviewer's.
+    costly = submit()
+    costly = Reply(costly.content, costly.calls, costly.stop, Usage(0, 15_000))
+    outcome = shop.repair([costly], [verdict()], limit="0.21")
+    assert outcome.reason == "budget_reached" and shop.reviewer.requests == []
+    assert (outcome.change.tests_passed, outcome.change.review_passed) == (True, False)
+
+
+def test_a_failed_model_call_ends_the_run(shop):
+    outcome = shop.repair([ModelError("status_401", service_down=True)])
+    assert outcome.reason == "model_status_401" and outcome.change is None
+
+
+def test_answers_without_a_submission_end_the_run(shop):
+    silent = Reply(content=[{"type": "text", "text": "done"}], calls=(), stop="end_turn", usage=Usage(1, 1))
+    outcome = shop.repair([silent, silent])
+    assert outcome.reason == "no_submission" and outcome.attempts == 0
+
+
+@pytest.mark.parametrize("given", [
+    card(status=CardStatus.OPEN), card(kind=CardKind.NEEDS_DATA), card(app_id="other-shop"),
+])
+def test_only_an_approved_fix_card_of_this_application_is_repaired(shop, given):
+    with pytest.raises(ValueError):
+        shop.repair([], given=given)
+
+
+def test_the_reviewer_is_another_model(tmp_path, shop):
+    same = Scripted("claude-sonnet-5-6")
+    with pytest.raises(ValueError):
+        Workshop(Budget(shop.conn, Decimal(1)), same, Scripted("claude-sonnet-5-6"), shop.runner, shop.store,
+                 tmp_path)
