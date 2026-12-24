@@ -27,7 +27,7 @@ import uvicorn
 from platnerz.cards.store import SqliteCards, load_problem
 from platnerz.core.db import DatabaseError, connect, read_utc, transaction, utc_text
 from platnerz.core.settings import Settings, SettingsError, load_settings
-from platnerz.diagnosis.model import ClaudeModel, Model, ModelError, Reply, Request, UnknownModel
+from platnerz.diagnosis.model import ClaudeModel, UnknownModel
 from platnerz.nightly import night, week
 from platnerz.notify.telegram import Telegram
 from platnerz.signals.collect import fetch, ssh_command
@@ -152,53 +152,25 @@ def run_lock(database: Path) -> Iterator[None]:
         os.close(handle)
 
 
-class Interrupted(BaseException):
-    """The process was asked to stop. Not an Exception, so that no part takes it for a failure."""
+class Interrupted(SystemExit):
+    """The process was asked to stop. A SystemExit, so that no part takes it for a failure,
+    and so that the budget books a model call that is under way before the process ends."""
 
 
-class Stop:
-    """Turns SIGTERM and Ctrl+C into Interrupted.
+def stop_on_signals() -> None:
+    """Turn the first SIGTERM or Ctrl+C into Interrupted; a second must not cut off the booking."""
+    asked = []
 
-    With `only_in_calls` it is raised only while a model call is under way, where the budget
-    books the call; elsewhere it is only noted, so that no booking and no card is cut in half.
-    """
+    def handle(signum: int, frame: object) -> None:
+        if not asked:
+            asked.append(signum)
+            raise Interrupted(OK)
 
-    def __init__(self, *, only_in_calls: bool = False) -> None:
-        self.requested = False
-        self.in_call = False
-        self._only_in_calls = only_in_calls
-
-    def install(self) -> None:
-        signal.signal(signal.SIGTERM, self.handle)
-        signal.signal(signal.SIGINT, self.handle)
-
-    def handle(self, signum: int, frame: object) -> None:
-        if self.requested:
-            return  # a second signal must not cut off the booking
-        self.requested = True
-        if self.in_call or not self._only_in_calls:
-            raise Interrupted
+    signal.signal(signal.SIGTERM, handle)
+    signal.signal(signal.SIGINT, handle)
 
 
-class StoppableModel:
-    """A model whose calls end when the process is asked to stop."""
-
-    def __init__(self, model: Model, stop: Stop) -> None:
-        self.name = model.name
-        self._model = model
-        self._stop = stop
-
-    def turn(self, request: Request) -> Reply:
-        if self._stop.requested:
-            raise ModelError("stopping", service_down=True)  # not sent, so it costs nothing
-        self._stop.in_call = True
-        try:
-            return self._model.turn(request)
-        finally:
-            self._stop.in_call = False
-
-
-def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime], stop: Stop) -> int:
+def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     """Run `night` or `week` once, under the lock, and write down that it ran."""
     config = load_config(env)
     telegram = notifier(env)
@@ -220,16 +192,12 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime], sto
                             night(config.settings, conn, _fetcher(*files), clock(),
                                   notifier=telegram, panel_url=address)
                         else:
-                            week(config.settings, conn, StoppableModel(model, stop), clock(),
-                                 notifier=telegram, panel_url=address,
-                                 stopping=lambda: stop.requested)
+                            week(config.settings, conn, model, clock(),
+                                 notifier=telegram, panel_url=address)
                     except Interrupted:
-                        _forget(conn, started)
-                        raise
-                    if stop.requested:
                         _forget(conn, started)  # cut short: it is made up after the next start
-                    else:
-                        _finish(conn, started, clock())
+                        raise
+                    _finish(conn, started, clock())
                 finally:
                     conn.close()
         except Busy:

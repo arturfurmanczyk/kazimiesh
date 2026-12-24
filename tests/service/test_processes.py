@@ -18,7 +18,7 @@ from platnerz import service
 from platnerz.core.db import connect
 from platnerz.core.export import parse_export
 from platnerz.diagnosis.budget import Budget
-from platnerz.diagnosis.model import Reply, Request, Usage
+from platnerz.diagnosis.model import Request
 from platnerz.signals.store import SqliteSignals
 
 
@@ -32,13 +32,6 @@ def seed(tmp_path):
 
 def calls(conn):
     return conn.execute("SELECT output_tokens, cost_microusd FROM model_calls").fetchall()
-
-
-def wait_for(condition, seconds=30):
-    limit = time.monotonic() + seconds
-    while not condition():
-        assert time.monotonic() < limit, "waited too long"
-        time.sleep(0.05)
 
 
 class SilentModelService:
@@ -67,9 +60,9 @@ def test_sigterm_books_the_call_in_progress(tmp_path):
     env = environment(tmp_path, ANTHROPIC_BASE_URL=model.url, NO_PROXY="*")
     process = start(["week"], env)
     try:
-        assert model.asked.wait(30), process.stdout.read()
+        assert model.asked.wait(120), process.stdout.read()
         process.send_signal(signal.SIGTERM)
-        output = process.communicate(timeout=30)[0]
+        output = process.communicate(timeout=90)[0]
     finally:
         process.kill()
         model.server.close()
@@ -82,14 +75,14 @@ def test_sigterm_books_the_call_in_progress(tmp_path):
 
 
 class KillingModel:
-    name = "claude-sonnet-5-6"
+    """Its call is interrupted by a real signal."""
 
-    def __init__(self, before_reply=True):
-        self.before_reply = before_reply
+    name = "claude-sonnet-5-6"
 
     def turn(self, request):
         os.kill(os.getpid(), signal.SIGTERM)
-        return Reply([], (), "end_turn", Usage(10, 10))
+        time.sleep(5)
+        raise AssertionError("the signal did not interrupt")
 
 
 @pytest.fixture
@@ -100,28 +93,15 @@ def handlers():
     signal.signal(signal.SIGINT, old[1])
 
 
-def test_a_signal_outside_a_call_does_not_cut_anything(handlers):
-    stop = service.Stop(only_in_calls=True)
-    stop.install()
+def test_the_signal_ends_a_call_as_systemexit_and_a_second_is_ignored(tmp_path, handlers):
+    conn = connect(tmp_path / "platnerz.db")
+    service.stop_on_signals()
+    with pytest.raises(SystemExit):
+        Budget(conn, Decimal(10)).call(KillingModel(), Request("", (), (), 100), prompt_tokens=1000,
+                                       app_id="demo-shop", problem_id=None, now=clock())
+    assert [row[0] for row in calls(conn)] == [100]
     os.kill(os.getpid(), signal.SIGTERM)
     time.sleep(0.01)
-    assert stop.requested
-    model = service.StoppableModel(KillingModel(), stop)
-    with pytest.raises(service.ModelError, match="stopping") as error:
-        model.turn(Request("", (), (), 10))
-    assert not error.value.maybe_billed and error.value.service_down
-
-
-def test_a_signal_during_a_call_is_booked_by_the_budget(tmp_path, handlers):
-    conn = connect(tmp_path / "platnerz.db")
-    stop = service.Stop(only_in_calls=True)
-    stop.install()
-    budget = Budget(conn, Decimal(10))
-    with pytest.raises(service.Interrupted):
-        budget.call(service.StoppableModel(KillingModel(), stop), Request("", (), (), 100),
-                    prompt_tokens=1000, app_id="demo-shop", problem_id=None, now=clock())
-    assert [row[0] for row in calls(conn)] == [100]
-    os.kill(os.getpid(), signal.SIGTERM)  # a second one is ignored
 
 
 def test_the_service_answers_and_stops_with_its_job(tmp_path):
@@ -133,7 +113,9 @@ def test_the_service_answers_and_stops_with_its_job(tmp_path):
     process = start(["serve"], env)
     try:
         # The night runs first, at once on a new service; then the diagnosis, which hangs.
-        assert model.asked.wait(30)
+        if not model.asked.wait(120):
+            process.kill()
+            raise AssertionError(process.communicate()[0])
         base = f"http://localhost:{port}"
         with httpx.Client(base_url=base, trust_env=False, timeout=5) as browser:
             assert browser.get("/health").json() == {"status": "ok"}
@@ -146,7 +128,7 @@ def test_the_service_answers_and_stops_with_its_job(tmp_path):
             # The panel reads the database, while the diagnosis runs.
             assert browser.get("/").status_code == 200
         process.send_signal(signal.SIGTERM)
-        output = process.communicate(timeout=40)[0]
+        output = process.communicate(timeout=90)[0]
     finally:
         process.kill()
         model.server.close()

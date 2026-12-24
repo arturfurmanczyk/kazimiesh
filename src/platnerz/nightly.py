@@ -100,7 +100,6 @@ def week(
     *,
     notifier: Notifier | None = None,
     panel_url: str = "",
-    stopping: Callable[[], bool] = lambda: False,
 ) -> WeekReport:
     """Open postponed cards again, diagnose the first problems and tell the owner once.
 
@@ -113,8 +112,6 @@ def week(
     woken = cards.wake(now.astimezone(UTC).date())
     failed, made = [], 0
     for app in settings.apps:
-        if stopping():
-            break
         try:
             made += diagnose_application(
                 app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now
@@ -122,7 +119,7 @@ def week(
         except Exception as error:
             _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
             failed.append(app.id)
-    if notifier is not None and woken + made and not stopping():
+    if notifier is not None and woken + made:
         notifier.cards_waiting(cards.open_count(), panel_url)
     _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
     return WeekReport(tuple(failed), woken, made)

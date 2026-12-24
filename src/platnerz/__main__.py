@@ -47,11 +47,10 @@ def _clock() -> datetime:
 def _run(arguments: argparse.Namespace) -> int:
     command = arguments.command
     if command in ("night", "week"):
-        # Only the diagnosis pays for what it does, and must book it before it ends.
-        stop = service.Stop(only_in_calls=command == "week")
-        stop.install()
+        # A job runs here, in the main thread, where a signal interrupts even a waiting call.
+        service.stop_on_signals()
         try:
-            return service.run_job(command, os.environ, _clock, stop)
+            return service.run_job(command, os.environ, _clock)
         except service.Interrupted:
             return service.OK
     if command == "serve":

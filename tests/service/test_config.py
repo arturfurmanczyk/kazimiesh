@@ -70,9 +70,9 @@ def test_a_second_run_leaves_without_changes(tmp_path):
     env = environment(tmp_path)
     with service.run_lock(tmp_path / "platnerz.db"):
         for job in service.JOBS:
-            assert service.run_job(job, env, clock, service.Stop()) == service.BUSY
+            assert service.run_job(job, env, clock) == service.BUSY
     assert not (tmp_path / "platnerz.db").exists()
-    assert service.run_job("night", env, clock, service.Stop()) == service.OK
+    assert service.run_job("night", env, clock) == service.OK
     conn = connect(tmp_path / "platnerz.db")
     assert conn.execute("SELECT job, finished_at IS NOT NULL FROM runs").fetchall()[0][:] == ("night", 1)
 
