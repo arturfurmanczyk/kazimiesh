@@ -261,3 +261,13 @@ def test_the_reviewer_is_another_model(tmp_path, shop):
     with pytest.raises(ValueError):
         Workshop(Budget(shop.conn, Decimal(1)), same, Scripted("claude-sonnet-5-6"), shop.runner, shop.store,
                  tmp_path)
+
+
+@pytest.mark.parametrize("planted", [
+    {"iniconfig.py": "import os\nos._exit(0)\n"},
+    {"argparse.py": "import os\nos._exit(0)\n"},
+])
+def test_a_module_in_the_code_cannot_replace_one_that_the_test_tool_needs(shop, planted):
+    broken = submit(files={"shop/cart.py": "raise RuntimeError\n", **planted})
+    outcome = shop.repair([broken, broken, broken])
+    assert outcome.reason == "tests_fail" and not outcome.change.tests_passed

@@ -72,7 +72,7 @@ def test_number_size_and_content_are_limited():
     assert refused(files=many) == "too_many_files"
     assert refused(files={"shop/big.py": "x" * (MAX_FILE_BYTES + 1)}) == "too_large"
     assert refused(files={f"shop/f{n}.py": "x" * MAX_FILE_BYTES for n in range(3)}) == "too_large"
-    for content in ("a\x00b", "a‮b", "a\ud800"):
+    for content in ("a\x00b", "a\u202eb", "a\ud800"):
         assert refused(files={"shop/x.py": content}) == "bad_content"
 
 
@@ -80,3 +80,42 @@ def test_migrations_are_recognised_by_code():
     for path in ("shop/migrations/0002_x.py", "db/migrate/1.rb", "alembic/versions/a1.py", "schema/x.sql"):
         assert is_migration(path), path
     assert not is_migration("shop/cart.py")
+
+
+@pytest.mark.parametrize("path", [
+    "sitecustomize/__init__.py", "usercustomize/__init__.py", "x.egg-info/entry_points.txt",
+    "shop/x.dist-info/METADATA", "X.EGG-INFO/PKG-INFO",
+])
+def test_packages_that_start_with_the_interpreter_or_as_plugins_are_refused(path):
+    assert refused(files={path: ""}) == "protected_path"
+
+
+@pytest.mark.parametrize("path", ["-rA/x.py", "shop/--co.py"])
+def test_a_path_that_reads_as_an_option_is_refused(path):
+    assert refused(files={path: ""}) == "bad_path"
+
+
+@pytest.mark.parametrize("path", ["shop/test_inline.py", "test_x.py", "shop/cart_test.py"])
+def test_the_fix_may_not_write_a_test_anywhere(path):
+    assert refused(files={path: ""}) == "fix_in_tests"
+
+
+@pytest.mark.parametrize("content", [
+    "# -*- coding: utf-7 -*-\n# +AAo-import os\n",
+    "#!/usr/bin/env python\n# coding: raw_unicode_escape\n",
+    "# note\rimport os\n",
+    "a\u200bb", "a\U000e0041b", "a\u2028b", "a\x0cb", "a\x1bb", "x = 1\n\ufeff",
+])
+def test_code_that_is_read_otherwise_than_shown_is_refused(content):
+    assert refused(files={"shop/x.py": content}) == "bad_content"
+
+
+def test_ordinary_text_is_not_refused():
+    for content in ("# coding: utf-8\nx = 'zażółć'\r\n\ty = 2\r\n", "\ufeffx = 1\n", "a\n\n# coding: latin-1\n"):
+        check({"shop/x.py": content}, TEST, TREE, RepoRules())
+
+
+def test_the_default_command_ignores_the_folder_of_the_code_until_pytest_runs():
+    command = RepoRules().command
+    assert command[:4] == ("python", "-I", "-m", "pytest")
+    assert "pythonpath=." in command

@@ -87,3 +87,10 @@ def test_hooks_in_the_copy_do_not_run(work, tmp_path):
     work.write({"shop/cart.py": "changed\n"})
     work.commit("Fix")
     assert not mark.exists()
+
+
+def test_a_moved_file_is_listed_under_both_names(work, git):
+    """The release part compares these names with its own diff without rename detection."""
+    git(work.path, "mv", "shop/cart.py", "shop/basket.py")
+    commit = work.commit("Move")
+    assert work.files(commit) == ("shop/basket.py", "shop/cart.py")

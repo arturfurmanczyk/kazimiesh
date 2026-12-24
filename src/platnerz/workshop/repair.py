@@ -4,6 +4,9 @@ The model hands in files as data. Code checks the paths, a new test must fail on
 tests must pass with the fix, and another model must say yes to the exact diff. Every result comes
 from exit codes and git, never from what a model says about them.
 
+`tests_passed` is no proof against hostile code: it runs in the same process as the tests and can end
+it with success. The reviewer and the owner are the barrier against that.
+
 Like the diagnosis, this spends from the monthly limit: the two must not run at the same time on
 one database.
 """

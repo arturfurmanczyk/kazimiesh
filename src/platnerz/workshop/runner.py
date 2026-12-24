@@ -21,7 +21,9 @@ _USER = re.compile(r"[1-9][0-9]*:[1-9][0-9]*")
 _CLIENT_ENV = ("PATH", "PATHEXT", "SYSTEMROOT", "HOME", "USERPROFILE", "DOCKER_HOST", "DOCKER_CONTEXT",
                "DOCKER_CONFIG", "DOCKER_CERT_PATH", "DOCKER_TLS_VERIFY", "XDG_RUNTIME_DIR")
 _PROXIES = ("HTTP_PROXY", "HTTPS_PROXY", "FTP_PROXY", "ALL_PROXY", "NO_PROXY")
-_SCRIPT = 'cp -R /src/. /work/ && exec "$@"'
+# The limit inside holds also when the client, or this process, is gone.
+_SCRIPT = 'cp -R /src/. /work/ && exec timeout -s KILL {seconds} "$@"'
+_GRACE_S = 30
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,7 @@ class Runner(Protocol):
 
 
 class ContainerRunner:
-    """The image must have the application's test tools, sh and cp."""
+    """The image must have the application's test tools, sh, cp and timeout."""
 
     def __init__(
         self, image: str, *, timeout_s: float = 600, memory: str = "1g", cpus: str = "2", pids: int = 256,
@@ -62,7 +64,8 @@ class ContainerRunner:
         source = str(Path(folder).resolve())
         if "," in source or '"' in source:
             raise ValueError("this folder cannot be mounted")
-        env = ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", "PYTHONPATH=/work"]
+        # Without autoload an installed package cannot become a plugin by a file in the code.
+        env = ["HOME=/tmp", "PYTHONDONTWRITEBYTECODE=1", "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1"]
         env += [f"{proxy}=" for upper in _PROXIES for proxy in (upper, upper.lower())]
         options = [
             "run", "--rm", "--name", name, "--pull", "never", "--init", "--log-driver", "none",
@@ -77,7 +80,8 @@ class ContainerRunner:
         ]
         for value in env:
             options += ["--env", value]
-        return [*self._docker, *options, "--entrypoint", "sh", self._image, "-c", _SCRIPT, "sh", *command]
+        script = _SCRIPT.format(seconds=int(self._timeout) + _GRACE_S)
+        return [*self._docker, *options, "--entrypoint", "sh", self._image, "-c", script, "sh", *command]
 
     def run(self, folder: Path, command: Sequence[str]) -> RunResult:
         name = f"platnerz-test-{uuid.uuid4().hex}"
@@ -104,10 +108,19 @@ class ContainerRunner:
         finally:
             if process.poll() is None:
                 # The client's end does not end the container.
-                subprocess.run([*self._docker, "kill", name], env=env, capture_output=True, timeout=60)
+                self._end(name, env)
                 process.kill()
                 process.wait()
         reader.join(10)
         process.stdout.close()
         text = bytes(tail).decode("utf-8", "replace")[-MAX_OUTPUT_BYTES:]
         return RunResult(process.returncode, text, timed_out)
+
+    def _end(self, name: str, env: dict) -> None:
+        for arguments in (("kill", name), ("rm", "-f", name)):
+            try:
+                done = subprocess.run([*self._docker, *arguments], env=env, capture_output=True, timeout=60)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if done.returncode == 0:
+                return

@@ -12,6 +12,10 @@ log = Path(__file__).with_suffix(".log")
 with log.open("a") as out:
     out.write(repr(sys.argv[1:]) + "\\n")
 if sys.argv[1] == "kill":
+    if Path(__file__).with_suffix(".stuck").exists():
+        sys.exit(1)
+    sys.exit(0)
+if sys.argv[1] == "rm":
     sys.exit(0)
 mode = sys.argv[-1]
 if mode == "sleep":
@@ -55,6 +59,10 @@ def test_the_command_isolates_the_tests(stage, monkeypatch):
     text = " ".join(command)
     assert "not-for-the-tests" not in text and "docker.sock" not in text and "--privileged" not in text
     assert command[-3:] == ["python", "-m", "pytest"]
+    env = {v for f, v in pairs if f == "--env"}
+    assert "PYTEST_DISABLE_PLUGIN_AUTOLOAD=1" in env and not any(v.startswith("PYTHONPATH") for v in env)
+    # The container ends by itself, also when the client is gone.
+    assert "timeout -s KILL 630 " in command[command.index("demo-image:1") + 2]
     # A proxy of the docker client would be handed to the container, with its password.
     assert {"HTTP_PROXY=", "HTTPS_PROXY=", "http_proxy=", "https_proxy="} <= {v for f, v in pairs if f == "--env"}
 
@@ -94,3 +102,10 @@ def test_a_run_that_takes_too_long_is_killed(stage, fake, tmp_path):
 def test_a_folder_that_would_change_the_mount_is_refused(tmp_path):
     with pytest.raises(ValueError):
         ContainerRunner("demo-image:1").command(tmp_path / "a,readonly=false", ("x",), "n")
+
+
+def test_a_container_that_cannot_be_killed_is_removed(stage, fake, tmp_path):
+    (tmp_path / "docker.stuck").write_text("")
+    result = ContainerRunner("demo-image:1", docker=fake, timeout_s=1).run(stage, ("sleep",))
+    assert result.timed_out
+    assert "['rm', '-f', 'platnerz-test-" in (tmp_path / "docker.log").read_text()
