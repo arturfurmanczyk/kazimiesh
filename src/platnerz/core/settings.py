@@ -6,6 +6,7 @@ from datetime import time
 from decimal import Decimal
 from fnmatch import fnmatchcase
 from typing import Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -22,6 +23,28 @@ class Source:
 
 
 @dataclass(frozen=True)
+class WorkshopSettings:
+    """How a fix is written and tested. None in a field: the default of `workshop.paths.RepoRules`."""
+
+    enabled: bool = False
+    command: tuple[str, ...] | None = None   # the same as in the settings of the tester
+    test_folders: tuple[str, ...] | None = None
+    test_names: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class ReleaseSettings:
+    """Where a finished change goes, and when."""
+
+    enabled: bool = False
+    remote: str = ""                         # the shared repository, as git writes it
+    branch: str = "main"
+    server: Source | None = None             # of deploy, health and rollback; None: the source
+    window: tuple[time, time] | None = None  # the hours in which production may change
+    zone: str = "UTC"                        # of the window
+
+
+@dataclass(frozen=True)
 class AppSettings:
     id: str                                  # [a-z][a-z0-9-]{0,39}
     name: str
@@ -31,6 +54,8 @@ class AppSettings:
     expected_codes: tuple[str, ...] = ()     # correct behaviour, such as forbidden
     sensitive_paths: tuple[str, ...] = ()    # added to DEFAULT_SENSITIVE_PATHS
     autonomy: Literal[1, 2, 3] = 1
+    workshop: WorkshopSettings = WorkshopSettings()  # off
+    release: ReleaseSettings = ReleaseSettings()     # off
 
 
 @dataclass(frozen=True)
@@ -40,6 +65,7 @@ class Settings:
     problems_per_diagnosis: int = 3
     monthly_limit_usd: Decimal = Decimal("10")
     model: str = "claude-sonnet-5-6"         # used for the diagnosis
+    reviewer_model: str = "claude-opus-5-6"  # reads what `model` wrote, so it must be another one
     night_at: time = time(2, 30)             # UTC, every night
     diagnosis_day: int = 0                   # 0 is Monday
     diagnosis_at: time = time(5, 0)          # UTC
@@ -81,7 +107,7 @@ def load_settings(text: str) -> Settings:
         data,
         "settings",
         required=("apps",),
-        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model",
+        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model", "reviewer_model",
                   "night_at", "diagnosis_at"),
     )
     if not isinstance(data["apps"], list) or not data["apps"]:
@@ -96,8 +122,9 @@ def load_settings(text: str) -> Settings:
             values[key] = _integer(data[key], key, 1)
     if "monthly_limit_usd" in data:
         values["monthly_limit_usd"] = _cost(data["monthly_limit_usd"], "monthly_limit_usd")
-    if "model" in data:
-        values["model"] = _text(data["model"], "model")
+    for key in ("model", "reviewer_model"):
+        if key in data:
+            values[key] = _text(data[key], key)
     if "night_at" in data:
         values["night_at"] = _hour(data["night_at"], "night_at")
     if "diagnosis_at" in data:
@@ -106,7 +133,10 @@ def load_settings(text: str) -> Settings:
             raise SettingsError('diagnosis_at: expected a day and an hour, as "mon 05:00"')
         values["diagnosis_day"] = _DAYS.index(day)
         values["diagnosis_at"] = _hour(hour, "diagnosis_at")
-    return Settings(apps=apps, **values)
+    settings = Settings(apps=apps, **values)
+    if any(app.workshop.enabled for app in apps) and settings.model == settings.reviewer_model:
+        raise SettingsError("reviewer_model: expected another model than model")
+    return settings
 
 
 def _hour(value: object, where: str) -> time:
@@ -134,14 +164,11 @@ def _app(data: object, where: str) -> AppSettings:
         data,
         where,
         required=("id", "name", "source", "code_path"),
-        optional=("release_by", "expected_codes", "sensitive_paths", "autonomy"),
+        optional=("release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
         raise SettingsError(f"{where}.id: expected [a-z][a-z0-9-]{{0,39}}")
-
-    source = _mapping(data["source"], f"{where}.source", required=("host", "user"), optional=("port",))
-    port = _integer(source.get("port", 22), f"{where}.source.port", 1, 65535)
 
     release_by = data.get("release_by", "version")
     if release_by not in ("version", "date"):
@@ -150,17 +177,67 @@ def _app(data: object, where: str) -> AppSettings:
     return AppSettings(
         id=app_id,
         name=_text(data["name"], f"{where}.name"),
-        source=Source(
-            host=_ssh_name(source["host"], f"{where}.source.host"),
-            user=_ssh_name(source["user"], f"{where}.source.user"),
-            port=port,
-        ),
+        source=_source(data["source"], f"{where}.source"),
         code_path=_text(data["code_path"], f"{where}.code_path"),
         release_by=release_by,
         expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
         autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
+        workshop=_workshop(data.get("workshop", {}), f"{where}.workshop"),
+        release=_release(data.get("release", {}), f"{where}.release"),
     )
+
+
+def _source(data: object, where: str) -> Source:
+    data = _mapping(data, where, required=("host", "user"), optional=("port",))
+    return Source(
+        host=_ssh_name(data["host"], f"{where}.host"),
+        user=_ssh_name(data["user"], f"{where}.user"),
+        port=_integer(data.get("port", 22), f"{where}.port", 1, 65535),
+    )
+
+
+def _workshop(data: object, where: str) -> WorkshopSettings:
+    lists = ("command", "test_folders", "test_names")
+    data = _mapping(data, where, required=(), optional=("enabled", *lists))
+    found = {key: _texts(data[key], f"{where}.{key}") for key in lists if key in data}
+    for key, value in found.items():
+        if not value:
+            raise SettingsError(f"{where}.{key}: expected at least one text")
+    return WorkshopSettings(enabled=_switch(data.get("enabled", False), f"{where}.enabled"), **found)
+
+
+def _release(data: object, where: str) -> ReleaseSettings:
+    data = _mapping(data, where, required=(), optional=("enabled", "remote", "branch", "server", "window", "zone"))
+    enabled = _switch(data.get("enabled", False), f"{where}.enabled")
+    if enabled and "remote" not in data:
+        raise SettingsError(f"{where}: missing key remote")
+    values = {}
+    for key in ("remote", "branch"):
+        if key in data:
+            values[key] = _text(data[key], f"{where}.{key}")
+            if values[key].startswith("-"):
+                raise SettingsError(f"{where}.{key}: this name cannot be used with git")
+    if "server" in data:
+        values["server"] = _source(data["server"], f"{where}.server")
+    if "window" in data:
+        start, _, end = _text(data["window"], f"{where}.window").partition("-")
+        values["window"] = _hour(start, f"{where}.window"), _hour(end, f"{where}.window")
+        if values["window"][0] == values["window"][1]:
+            raise SettingsError(f"{where}.window: expected two different hours")
+    if "zone" in data:
+        values["zone"] = _text(data["zone"], f"{where}.zone")
+        try:
+            ZoneInfo(values["zone"])
+        except (ZoneInfoNotFoundError, ValueError, OSError):
+            raise SettingsError(f"{where}.zone: expected a time zone, as Europe/Warsaw") from None
+    return ReleaseSettings(enabled=enabled, **values)
+
+
+def _switch(value: object, where: str) -> bool:
+    if type(value) is not bool:
+        raise SettingsError(f"{where}: expected true or false")
+    return value
 
 
 def _mapping(data: object, where: str, required: tuple[str, ...], optional: tuple[str, ...]) -> dict:

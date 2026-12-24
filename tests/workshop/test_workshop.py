@@ -14,7 +14,7 @@ from platnerz.core.types import Card, CardDraft, CardKind, CardStatus, Confidenc
 from platnerz.diagnosis.budget import Budget
 from platnerz.diagnosis.model import ModelError, Reply, ToolCall, Usage
 from platnerz.workshop.repair import Workshop
-from platnerz.workshop.runner import RunResult
+from platnerz.workshop.runner import RunnerError, RunResult
 from platnerz.workshop.talk import yes
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
@@ -73,8 +73,9 @@ class Store:
     def __init__(self):
         self.saved = []
 
-    def save(self, change, now):
+    def save(self, change, now, material):
         self.saved.append(change)
+        self.material = material
 
 
 def card(status=CardStatus.IN_REPAIR, kind=CardKind.FIX, app_id="demo-shop"):
@@ -271,3 +272,25 @@ def test_a_module_in_the_code_cannot_replace_one_that_the_test_tool_needs(shop, 
     broken = submit(files={"shop/cart.py": "raise RuntimeError\n", **planted})
     outcome = shop.repair([broken, broken, broken])
     assert outcome.reason == "tests_fail" and not outcome.change.tests_passed
+
+
+def test_the_record_holds_what_the_owner_reads(shop):
+    outcome = shop.repair([submit()], [verdict(reason="Counts the quantity.")])
+    material = shop.store.material
+    assert material.path == outcome.path and material.review == "Counts the quantity."
+    assert "+    return sum(price * count for price, count in lines)" in material.diff
+    assert outcome.change.risk == Risk.LOW
+
+
+def test_a_sensitive_file_makes_the_risk_high(shop):
+    outcome = shop.repair([submit({"shop/cart.py": CART, "shop/checkout_total.py": "TOTAL = 0\n"})], [verdict()])
+    assert outcome.sensitive_files and outcome.change.risk == Risk.HIGH
+
+
+def test_tests_that_cannot_run_cost_nothing(shop):
+    class Away:
+        def run(self, folder, command):
+            raise RunnerError("tester_unavailable")
+
+    shop.runner = Away()
+    assert shop.repair([]).reason == "tester_unavailable" and shop.calls() == 0

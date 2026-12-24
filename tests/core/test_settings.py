@@ -198,3 +198,41 @@ def test_repeated_key_is_refused():
 
 def test_model_can_be_chosen():
     assert load_settings(document(model="some-model")).model == "some-model"
+
+
+APP = "apps:\n  - {id: demo-shop, name: Demo, source: {host: h.invalid, user: u}, code_path: app"
+
+
+def test_the_workshop_and_releases_are_off_unless_switched_on():
+    (app,) = load_settings(APP + "}").apps
+    assert app.workshop.enabled is False and app.release.enabled is False
+    (app,) = load_settings(APP + ", workshop: {command: [make]}, release: {remote: 'git@h.invalid:shop'}}").apps
+    assert app.workshop.enabled is False and app.release.enabled is False
+    assert app.workshop.command == ("make",)
+
+
+def test_a_full_loop_can_be_described():
+    (app,) = load_settings(
+        APP + ", workshop: {enabled: true, test_folders: [spec]}, release: {enabled: true, remote: 'git@h.invalid:shop',"
+        " branch: live, server: {host: s.invalid, user: d}, window: '07:00-09:00', zone: Europe/Warsaw}}").apps
+    assert app.workshop.enabled and app.workshop.test_folders == ("spec",)
+    release = app.release
+    assert (release.enabled, release.branch, release.server.host) == (True, "live", "s.invalid")
+    assert [hour.hour for hour in release.window] == [7, 9] and release.zone == "Europe/Warsaw"
+
+
+@pytest.mark.parametrize("wrong", [
+    "workshop: {enabled: 'yes'}", "workshop: {enabled: 1}", "workshop: {image: x}", "workshop: {test_folders: []}",
+    "release: {enabled: true}", "release: {remote: '--upload-pack=x'}", "release: {window: '07:00'}",
+    "release: {window: '07:00-07:00'}", "release: {zone: Nowhere/City}", "release: {branch: '-d'}",
+])
+def test_an_unclear_loop_is_refused(wrong):
+    with pytest.raises(SettingsError):
+        load_settings(f"{APP}, {wrong}}}")
+
+
+def test_the_reviewer_must_be_another_model():
+    same = "\nmodel: claude-opus-5-6\n"
+    assert load_settings(APP + "}" + same).model == "claude-opus-5-6"
+    with pytest.raises(SettingsError, match="reviewer_model"):
+        load_settings(APP + ", workshop: {enabled: true}}" + same)

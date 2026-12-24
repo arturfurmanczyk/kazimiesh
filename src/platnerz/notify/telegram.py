@@ -19,6 +19,40 @@ _TEXTS = {
         "pl": "Zatwierdzone karty wciąż czekające na wdrożenie: {count}",
     },
 }
+_EVENTS = {
+    "change_ready": {
+        "en": "A finished change waits for your decision.",
+        "pl": "Gotowa zmiana czeka na Twoją decyzję.",
+    },
+    "not_repaired": {
+        "en": "The workshop did not manage to write a fix.",
+        "pl": "Warsztat nie zdołał przygotować poprawki.",
+    },
+    "released": {
+        "en": "A small change was released. You can take it back in the panel.",
+        "pl": "Drobna zmiana została wdrożona. Możesz ją cofnąć w panelu.",
+    },
+    "rolled_back": {
+        "en": "A change was taken back. The version from before it is running.",
+        "pl": "Zmiana została cofnięta. Działa wersja sprzed zmiany.",
+    },
+    "failed": {
+        "en": "URGENT: a release stopped halfway. Look at it yourself.",
+        "pl": "PILNE: wdrożenie zatrzymało się w połowie. Sprawdź je osobiście.",
+    },
+    "waiting": {
+        "en": "A release cannot go on yet. It is tried again by itself.",
+        "pl": "Wdrożenie na razie stoi. Próba powtarza się sama.",
+    },
+    "rollback_blocked": {
+        "en": "A change made things worse and could not be taken back.",
+        "pl": "Zmiana pogorszyła sytuację i nie dało się jej cofnąć.",
+    },
+    "rollback_proposed": {
+        "en": "A released change made things worse. Decide whether to take it back.",
+        "pl": "Wdrożona zmiana pogorszyła sytuację. Zdecyduj, czy ją cofnąć.",
+    },
+}
 # The token is part of the address, so it may hold nothing that changes the address.
 _TOKEN = re.compile(r"[A-Za-z0-9_:-]+")
 
@@ -53,6 +87,7 @@ class Telegram:
         self._chat_id = chat_id
         self._http = http
         self._texts = {kind: texts[language] for kind, texts in _TEXTS.items()}
+        self._events = {event: texts[language] for event, texts in _EVENTS.items()}
 
     def cards_waiting(self, count: int, panel_url: str) -> bool:
         return self._send("cards", count, panel_url)
@@ -61,15 +96,22 @@ class Telegram:
         return self._send("releases", count, panel_url)
 
     def _send(self, kind: str, count: int, panel_url: str) -> bool:
-        """Say whether Telegram took the message."""
         if count < 1:
             return False
+        return self._post(f"{self._texts[kind].format(count=count)}\n{panel_url}")
+
+    def event(self, event: str, card_url: str) -> bool:
+        """Tell what happened to a change, without a word about its content."""
+        return self._post(f"{self._events[event]}\n{card_url}")
+
+    def _post(self, message: str) -> bool:
+        """Say whether Telegram took the message."""
         try:
             response = self._http.post(
                 f"https://api.telegram.org/bot{self._token}/sendMessage",
                 json={
                     "chat_id": self._chat_id,
-                    "text": f"{self._texts[kind].format(count=count)}\n{panel_url}",
+                    "text": message,
                     "link_preview_options": {"is_disabled": True},
                 },
                 timeout=20,

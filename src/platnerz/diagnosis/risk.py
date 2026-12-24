@@ -62,7 +62,7 @@ def decide_risk(
         if found is None or not (name.isascii() or (not found and _prose(name, language))):
             return Risk.HIGH
         existing.update(found)
-    if any(_is_test(file) or _sensitive(file, app) for file in existing):
+    if any(is_test(file) or _sensitive(file, app) for file in existing):
         return Risk.HIGH
     return max(Risk.LOW, opinion, key=_ORDER.index)
 
@@ -78,7 +78,7 @@ def _sensitive(path: str, app: AppSettings) -> bool:
     return is_sensitive(path, app) or is_sensitive(plain, app)
 
 
-def _is_test(path: str) -> bool:
+def is_test(path: str) -> bool:
     *folders, name = path.replace("\\", "/").lower().split("/")
     return not _TEST_FOLDERS.isdisjoint(folders) or any(fnmatchcase(name, p) for p in _TEST_NAMES)
 

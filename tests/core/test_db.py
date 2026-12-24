@@ -97,7 +97,8 @@ def test_all_tables_are_strict(conn):
     found = {row["name"]: row["strict"] for row in conn.execute("PRAGMA table_list") if row["schema"] == "main"}
     found.pop("sqlite_schema")
     assert found == dict.fromkeys(
-        ("fetches", "covered_days", "signals", "problems", "cards", "runs", "reservations", "diagnoses", "week_apps", *HISTORY), 1
+        ("fetches", "covered_days", "signals", "problems", "cards", "runs", "reservations", "diagnoses", "week_apps",
+         "changes", "orders", "release_steps", "release_tries", "repairs", "messages", *HISTORY), 1
     )
 
 
@@ -364,6 +365,6 @@ def test_a_database_of_the_first_schema_is_refused(tmp_path):
     other = sqlite3.connect(path)
     other.executescript("CREATE TABLE problems (id INTEGER PRIMARY KEY); PRAGMA user_version = 1")
     other.close()
-    assert SCHEMA_VERSION == 2
-    with pytest.raises(DatabaseError, match="schema version 1, expected 2.*no conversion"):
+    assert SCHEMA_VERSION == 3
+    with pytest.raises(DatabaseError, match="schema version 1, expected 3.*no conversion"):
         connect(path)

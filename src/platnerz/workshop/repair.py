@@ -21,9 +21,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
-from platnerz.core.changes import ChangeStore, ReadyChange
+from platnerz.core.changes import ChangeStore, Material, ReadyChange
 from platnerz.core.settings import AppSettings, is_sensitive
-from platnerz.core.types import Card, CardKind, CardStatus
+from platnerz.core.types import Card, CardKind, CardStatus, Risk
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
 from platnerz.diagnosis.model import Model, ModelError, Reply
@@ -31,7 +31,7 @@ from platnerz.diagnosis.tools import ReadingTools, ToolError
 from platnerz.workshop import talk
 from platnerz.workshop.paths import RepoRules, Refused, check, is_migration
 from platnerz.workshop.repo import RepoError, WorkCopy
-from platnerz.workshop.runner import Runner, RunResult
+from platnerz.workshop.runner import Runner, RunnerError, RunResult
 
 MOST_ATTEMPTS = 3
 MAX_TURNS = 30  # of the author, over all attempts
@@ -64,6 +64,7 @@ class _Run:
     commit: str | None = None
     tests_passed: bool = False
     review_passed: bool = False
+    review: str = ""  # the words of the reviewer
     stages: int = field(default=0)
 
 
@@ -103,7 +104,7 @@ class Workshop:
             reason = str(error)
         except ModelError as error:
             reason = f"model_{error}"
-        except RepoError as error:
+        except (RepoError, RunnerError) as error:
             reason = str(error)
         except OSError as error:
             # Only the type: the message may name anything.
@@ -116,7 +117,7 @@ class Workshop:
             change, sensitive, reason = None, (), str(error)
         finally:
             if not keep:
-                _remove(folder)
+                remove(folder)
         return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive)
 
     def _save(self, run: _Run) -> tuple[ReadyChange | None, tuple[str, ...]]:
@@ -124,14 +125,18 @@ class Workshop:
             return None, ()
         run.copy.check_unchanged(run.commit)
         files = run.copy.files(run.commit)
+        sensitive = tuple(path for path in files if is_sensitive(path, run.app))
+        migration = any(map(is_migration, files))
         change = ReadyChange(
             card_id=run.card.id, app_id=run.app.id, base_commit=run.copy.base, commit=run.commit,
             files=files, tests_passed=run.tests_passed, review_passed=run.review_passed,
             author_model=self._author.name, reviewer_model=self._reviewer.name,
-            has_migration=any(map(is_migration, files)),
+            has_migration=migration,
+            risk=Risk.HIGH if sensitive or migration else run.card.draft.risk,
         )
-        self._store.save(change, self._budget.moment(run.now))
-        return change, tuple(path for path in files if is_sensitive(path, run.app))
+        material = Material(run.copy.path, run.copy.diff(run.commit), run.review)
+        self._store.save(change, self._budget.moment(run.now), material)
+        return change, sensitive
 
     def _attempts(self, run: _Run) -> str:
         # Before anything is paid: with red tests nothing could be shown.
@@ -188,7 +193,7 @@ class Workshop:
         except Refused as error:
             return _refused(str(error), "Nothing was written.")
         run.copy.reset()
-        run.commit, run.tests_passed, run.review_passed = None, False, False
+        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
         new_tests = tuple(tests)
 
         run.copy.write(tests)
@@ -215,7 +220,7 @@ class Workshop:
             run.copy.export(stage)
             return self._runner.run(stage, (*run.rules.command, *selection))
         finally:
-            _remove(stage)
+            remove(stage)
 
     def _review(self, run: _Run) -> tuple[str, str]:
         diff = run.copy.diff(run.commit)
@@ -226,6 +231,7 @@ class Workshop:
             f"{talk.card_text(run.card)}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
         )
         approved, why = talk.yes(reviewer.ask())
+        run.review = why
         if not approved:
             return _refused("review_rejected", why)
         run.review_passed = True
@@ -243,7 +249,7 @@ def _not_run(reply: Reply) -> list[dict]:
     return [{"type": "tool_result", "tool_use_id": i, "content": "cut_short", "is_error": True} for i in ids]
 
 
-def _remove(folder: Path) -> None:
+def remove(folder: Path) -> None:
     """Remove a folder of the workshop. Links in it are removed, never followed."""
 
     def writable(function, path, _):

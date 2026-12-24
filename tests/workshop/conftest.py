@@ -1,6 +1,5 @@
 """An invented repository, and git to build it with."""
 
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -18,8 +17,6 @@ def _git(where: Path, *args: str) -> str:
 
 @pytest.fixture
 def git():
-    if shutil.which("git") is None:
-        pytest.skip("git is not installed in this environment")
     return _git
 
 

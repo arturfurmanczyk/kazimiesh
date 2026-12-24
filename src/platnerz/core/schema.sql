@@ -1,4 +1,4 @@
--- Schema version 1. Days are ISO text, times are UTC ISO text ending in Z.
+-- Schema version 3. Days are ISO text, times are UTC ISO text ending in Z.
 -- The CHECK lists repeat the values of the enums in types.py.
 
 CREATE TABLE fetches (
@@ -164,6 +164,80 @@ CREATE TABLE week_apps (
     PRIMARY KEY (slot, app_id)
 ) STRICT;
 
+-- A change made by the workshop, bound to its commit. The diff is what git made of the two commits.
+CREATE TABLE changes (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    commit_id TEXT NOT NULL CHECK (length(commit_id) = 40),
+    base_commit TEXT NOT NULL CHECK (length(base_commit) = 40),
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    files TEXT NOT NULL, -- JSON
+    tests_passed INTEGER NOT NULL CHECK (tests_passed IN (0, 1)),
+    review_passed INTEGER NOT NULL CHECK (review_passed IN (0, 1)),
+    author_model TEXT NOT NULL,
+    reviewer_model TEXT NOT NULL,
+    has_migration INTEGER NOT NULL CHECK (has_migration IN (0, 1)),
+    risk TEXT NOT NULL CHECK (risk IN ('low', 'medium', 'high')),
+    path TEXT NOT NULL, -- the clone that holds the commit
+    diff TEXT NOT NULL,
+    review TEXT NOT NULL,
+    saved_at TEXT NOT NULL CHECK (saved_at GLOB '????-??-??T??:??:??*Z' AND datetime(saved_at) IS NOT NULL),
+    UNIQUE (app_id, commit_id)
+) STRICT;
+
+CREATE INDEX changes_card ON changes (card_id);
+
+-- What the owner said after the first yes: about one commit, or (again) that the workshop is to
+-- write another fix for the card.
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    change_id INTEGER REFERENCES changes (id),
+    kind TEXT NOT NULL CHECK (kind IN ('approve', 'reject', 'roll_back', 'again')),
+    ordered_at TEXT NOT NULL CHECK (ordered_at GLOB '????-??-??T??:??:??*Z' AND datetime(ordered_at) IS NOT NULL),
+    CHECK ((change_id IS NULL) = (kind = 'again'))
+) STRICT;
+
+CREATE TABLE release_steps (
+    id INTEGER PRIMARY KEY,
+    change_id INTEGER NOT NULL REFERENCES changes (id),
+    step TEXT NOT NULL CHECK (step IN
+        ('merging', 'merged', 'deployed', 'healthy', 'rolling_back', 'rolled_back', 'failed')),
+    recorded_at TEXT NOT NULL CHECK (recorded_at GLOB '????-??-??T??:??:??*Z' AND datetime(recorded_at) IS NOT NULL)
+) STRICT;
+
+CREATE INDEX release_steps_change ON release_steps (change_id);
+
+-- What the last try of the release part gave, a code or nothing. A state, no history.
+CREATE TABLE release_tries (
+    change_id INTEGER PRIMARY KEY REFERENCES changes (id),
+    code TEXT,
+    last_order INTEGER NOT NULL, -- the newest order that was dealt with
+    tried_at TEXT NOT NULL CHECK (tried_at GLOB '????-??-??T??:??:??*Z' AND datetime(tried_at) IS NOT NULL)
+) STRICT;
+
+-- The runs of the workshop. finished_at stays empty when the process died.
+CREATE TABLE repairs (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    order_id INTEGER NOT NULL, -- the order "again" that it follows, or 0
+    started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
+    finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL)),
+    reason TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+-- Messages to the owner, each written down before it is sent and sent until it arrives.
+CREATE TABLE messages (
+    id INTEGER PRIMARY KEY,
+    topic TEXT NOT NULL UNIQUE, -- the same message comes once
+    card_id INTEGER NOT NULL,
+    event TEXT NOT NULL,
+    code TEXT,
+    written_at TEXT NOT NULL CHECK (written_at GLOB '????-??-??T??:??:??*Z' AND datetime(written_at) IS NOT NULL),
+    sent_at TEXT CHECK (sent_at IS NULL OR (sent_at GLOB '????-??-??T??:??:??*Z' AND datetime(sent_at) IS NOT NULL))
+) STRICT;
+
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions
@@ -182,4 +256,19 @@ BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER model_calls_no_update BEFORE UPDATE ON model_calls
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER model_calls_no_delete BEFORE DELETE ON model_calls
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER changes_no_update BEFORE UPDATE ON changes
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER changes_no_delete BEFORE DELETE ON changes
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER orders_no_update BEFORE UPDATE ON orders
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER orders_no_delete BEFORE DELETE ON orders
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER release_steps_no_update BEFORE UPDATE ON release_steps
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER release_steps_no_delete BEFORE DELETE ON release_steps
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;

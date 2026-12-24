@@ -4,11 +4,13 @@ import pytest
 
 from platnerz.core.changes import ReadyChange
 from platnerz.core.settings import AppSettings, Source
+from platnerz.core.types import Risk
 from platnerz.release.gate import ChangedFile, Code, has_migration, refusal
 
 CHANGE = ReadyChange(
     card_id=1, app_id="demo-shop", base_commit="a" * 40, commit="b" * 40, files=("app/coupons.py",),
-    tests_passed=True, review_passed=True, author_model="model-a", reviewer_model="model-b", has_migration=False)
+    tests_passed=True, review_passed=True, author_model="model-a", reviewer_model="model-b", has_migration=False,
+    risk=Risk.LOW)
 
 
 def app(level):
@@ -44,6 +46,13 @@ def test_level_3_never_releases_a_sensitive_change_alone(file):
     plain = ChangedFile("app/coupons.py")
     assert decide(3, plain, file) is Code.NOT_APPROVED
     assert decide(3, plain, file, approved=True) is None
+
+
+@pytest.mark.parametrize("risk", [Risk.MEDIUM, Risk.HIGH])
+def test_level_3_never_releases_a_risky_card_alone(risk):
+    risky = replace(CHANGE, risk=risk)
+    assert decide(3, change=risky) is Code.NOT_APPROVED
+    assert decide(3, change=risky, approved=True) is None
 
 
 def test_level_3_may_add_a_test():

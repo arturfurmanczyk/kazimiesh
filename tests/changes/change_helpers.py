@@ -1,0 +1,51 @@
+"""A database with one approved card, and changes for it."""
+
+from datetime import UTC, datetime
+from pathlib import Path
+
+from platnerz.cards.store import SqliteCards
+from platnerz.core.changes import Material, ReadyChange
+from platnerz.core.db import connect, transaction
+from platnerz.core.settings import AppSettings, Settings, Source
+from platnerz.core.types import CardDraft, CardKind, Confidence, Decision, Promise, Risk
+from platnerz.signals.queue import SqliteQueue
+
+NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
+APP = AppSettings("demo-shop", "Demo shop", Source("demo.invalid", "demo"), "/code")
+SETTINGS = Settings(apps=(APP,))
+MATERIAL = Material(Path("/work/clone/code"), "diff --git a/x b/x\n+new\n", "Looks right.")
+
+
+def commit(letter):
+    return letter * 40
+
+
+def change(letter="b", **values):
+    return ReadyChange(**({
+        "card_id": 1, "app_id": "demo-shop", "base_commit": commit("a"), "commit": commit(letter),
+        "files": ("shop/cart.py", "tests/test_new.py"), "tests_passed": True, "review_passed": True,
+        "author_model": "model-a", "reviewer_model": "model-b", "has_migration": False, "risk": Risk.LOW,
+    } | values))
+
+
+def cards_of(conn, settings=SETTINGS):
+    return SqliteCards(conn, SqliteQueue(conn, settings), settings)
+
+
+def add_card(conn, *, name="cart.add", decision=Decision.YES, risk=Risk.LOW, settings=SETTINGS, now=NOW):
+    with transaction(conn):
+        problem = conn.execute(
+            "INSERT INTO problems (app_id, fingerprint, kind, operation, error_type, first_seen)"
+            " VALUES ('demo-shop', ?, 'error_rate', ?, 'internal_error', '2026-01-01')", (name, name)).lastrowid
+    draft = CardDraft(problem_id=problem, kind=CardKind.FIX, evidence="Totals are too low.", cause="Quantity ignored.",
+                      cause_location="shop/cart.py:2", confidence=Confidence.HIGH, fix="Multiply by the quantity.",
+                      risk=risk, promise=Promise(0.01))
+    cards = cards_of(conn, settings)
+    card = cards.create("demo-shop", draft, now)
+    return cards.decide(card.id, decision, now) if decision else card
+
+
+def database(folder):
+    conn = connect(folder / "platnerz.db")
+    add_card(conn)
+    return conn

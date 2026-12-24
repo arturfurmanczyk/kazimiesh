@@ -21,7 +21,9 @@ class GitRepository:
     """`path` is a bare repository that only this part can write: whoever writes its settings
     could run programs beside the key. From the workshop come commits, and nothing else."""
 
-    def __init__(self, path: Path, *, remote: str, workshop: Path, branch: str = "main", timeout_s: int = 120) -> None:
+    def __init__(self, path: Path, *, remote: str, workshop: Path, branch: str = "main", timeout_s: int = 120,
+                 ssh: str | None = None) -> None:
+        """`ssh` is the command with which git reaches the remote; it carries the key."""
         for name in (remote, branch):
             if not name or name.startswith("-"):
                 raise ValueError("this name cannot be used with git")
@@ -31,6 +33,7 @@ class GitRepository:
         self._workshop = workshop
         self._main = f"refs/heads/{branch}"
         self._timeout_s = timeout_s
+        self._ssh = ssh
 
     @classmethod
     def create(cls, path: Path, **options) -> GitRepository:
@@ -48,7 +51,9 @@ class GitRepository:
         """Bring the commit from the workshop, and main from where it is shared."""
         _full(commit)
         options = ("--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc")
-        self._git("fetch", *options, "--", str(self._workshop.resolve()), f"+{commit}:refs/changes/{commit}")
+        # The workshop removes its clones; what was taken once stays here.
+        if not self._ask("show-ref", "--verify", "--quiet", f"refs/changes/{commit}"):
+            self._git("fetch", *options, "--", str(self._workshop.resolve()), f"+{commit}:refs/changes/{commit}")
         self._git("fetch", *options, "--", self._remote, f"+{self._main}:refs/shared/main")
 
     def read_main(self) -> str:
@@ -123,6 +128,8 @@ class GitRepository:
             "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": str(self._settings), "GIT_TERMINAL_PROMPT": "0",
             "GIT_NO_REPLACE_OBJECTS": "1",  # a replacement would show another diff than the one deployed
         }
+        if self._ssh is not None:
+            environment["GIT_SSH_COMMAND"] = self._ssh
         if now is not None:
             for who in ("AUTHOR", "COMMITTER"):
                 environment |= {f"GIT_{who}_NAME": "platnerz", f"GIT_{who}_EMAIL": "platnerz@localhost",

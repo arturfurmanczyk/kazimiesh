@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from platnerz.diagnosis.model import Reply, Request, ToolCall, Usage
 
+# Only for the price table; nothing is sent anywhere.
+WRITER, REVIEWER = "claude-sonnet-5-6", "claude-opus-5-6"
 _USAGE = Usage(input_tokens=1000, output_tokens=100)
 
 
@@ -19,7 +21,7 @@ class Answer:
 class ScriptedModel:
     """Answers by the operation of the problem, or by its error type when it has no operation."""
 
-    name = "claude-sonnet-5-6"  # only for the price table; nothing is sent anywhere
+    name = WRITER
 
     def __init__(self, answers: Mapping[str, Answer]) -> None:
         self._answers = answers
@@ -29,11 +31,15 @@ class ScriptedModel:
         problem = data["problem"]
         answer = self._answers[problem["operation"] or problem["error_type"]]
         if answer.read is not None and len(request.messages) == 1:
-            call = ToolCall("read", "read_file", {"path": answer.read, "first_line": 1, "last_line": 40})
-        else:
-            call = ToolCall("answer", answer.tool, dict(answer.given))
-        content = [{"type": "tool_use", "id": call.id, "name": call.name, "input": call.input}]
-        return Reply(content, (call,), "tool_use", _USAGE)
+            return use("read_file", {"path": answer.read, "first_line": 1, "last_line": 40})
+        return use(answer.tool, dict(answer.given))
+
+
+def use(tool: str, given: Mapping[str, object]) -> Reply:
+    """The answer of a model that calls one tool."""
+    call = ToolCall(f"call-{tool}", tool, given)
+    content = [{"type": "tool_use", "id": call.id, "name": call.name, "input": call.input}]
+    return Reply(content, (call,), "tool_use", _USAGE)
 
 
 def fix(path: str, line: int, *, evidence: str, cause: str, change: str, promise: float,

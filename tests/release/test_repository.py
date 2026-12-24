@@ -1,7 +1,6 @@
 """With real git, on invented repositories."""
 
 import os
-import shutil
 import subprocess
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,7 +10,6 @@ import pytest
 
 from platnerz.release.repository import GitError, GitRepository
 
-pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is not in this image")
 NOW = datetime(2026, 1, 31, 7, tzinfo=UTC)
 
 
@@ -210,3 +208,22 @@ def test_real_files_that_differ_from_the_record(world, place):
     world.change = replace(world.change, files=("app/coupons.py", "app/cart.py"))
     assert releases.release(place.commit).code == "files_differ"
     assert place.main() == place.base
+
+
+def test_a_change_that_was_taken_once_outlives_the_clone(place, tmp_path):
+    place.workshop.rename(tmp_path / "removed")
+    place.repository.take(place.commit)
+    with pytest.raises(GitError):
+        place.repository.take("d" * 40)
+
+
+def test_the_key_reaches_git_only_when_it_is_given(place, tmp_path):
+    seen = tmp_path / "seen"
+    tool = tmp_path / "ssh.sh"
+    tool.write_text(f'#!/bin/sh\necho "$@" > {seen}\nexit 1\n')
+    tool.chmod(0o755)
+    repository = GitRepository.create(tmp_path / "other.git", remote="git@demo-shop.invalid:shop.git",
+                                      workshop=place.workshop, ssh=f"{tool} -i /key")
+    with pytest.raises(GitError):
+        repository.read_main()
+    assert "-i /key" in seen.read_text() and "demo-shop.invalid" in seen.read_text()

@@ -7,6 +7,7 @@ import pytest
 
 from platnerz.core.changes import ReadyChange
 from platnerz.core.settings import AppSettings, Source
+from platnerz.core.types import Risk
 from platnerz.release.connector import ConnectorError, Health
 from platnerz.release.flow import Releases
 from platnerz.release.gate import ChangedFile
@@ -26,7 +27,7 @@ class World:
         path = "db/migrations/0002.py" if migration else "app/coupons.py"
         self.change = ReadyChange(
             card_id=1, app_id="demo-shop", base_commit=BASE, commit=COMMIT, files=(path,), tests_passed=True,
-            review_passed=True, author_model="model-a", reviewer_model="model-b", has_migration=migration)
+            review_passed=True, author_model="model-a", reviewer_model="model-b", has_migration=migration, risk=Risk.LOW)
         self.now = datetime(2026, 1, 31, 7, tzinfo=UTC)
         self.window = None
         # What survives a crash.
@@ -73,7 +74,7 @@ class World:
     def get(self, app_id, commit):
         return self.change if (app_id, commit) == ("demo-shop", self.change.commit) else None
 
-    def save(self, change, now): ...
+    def save(self, change, now, material): ...
     def approve(self, app_id, commit, now): ...
 
     def approved(self, app_id, commit):

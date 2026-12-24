@@ -20,10 +20,10 @@ class RepoError(RuntimeError):
     """Git could not do it, or the copy is not as expected; str() is a reason code."""
 
 
-def _git(*args: str, cwd: Path | None = None) -> bytes:
+def _git(*args: str, cwd: Path | None = None, config: Path | None = None) -> bytes:
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env.update(
-        GIT_CONFIG_GLOBAL=os.devnull,
+        GIT_CONFIG_GLOBAL=os.devnull if config is None else str(config),
         GIT_CONFIG_NOSYSTEM="1",
         GIT_ATTR_NOSYSTEM="1",
         GIT_TERMINAL_PROMPT="0",
@@ -45,6 +45,24 @@ def _git(*args: str, cwd: Path | None = None) -> bytes:
     return done.stdout
 
 
+def _trust(source: Path, config: Path) -> None:
+    """Another user may own the copy of the code. The process that reads it for a clone gets no "-c",
+    only this file, which says so for this one folder."""
+    config.write_text("", encoding="utf-8")
+    for folder in (source.resolve(), source.resolve() / ".git"):
+        _git("config", "--file", str(config), "--add", "safe.directory", folder.as_posix())
+
+
+def head(source: Path) -> str:
+    """Give the commit that the copy of the code is at."""
+    source = Path(source).resolve()
+    commit = _git("-c", f"safe.directory={source.as_posix()}", "rev-parse", "--verify", "HEAD^{commit}",
+                  cwd=source).decode().strip()
+    if not _COMMIT.fullmatch(commit):
+        raise RepoError("git_failed")
+    return commit
+
+
 class WorkCopy:
     def __init__(self, path: Path, base: str, branch: str):
         self.path = path
@@ -58,9 +76,11 @@ class WorkCopy:
             raise RepoError("not_a_full_commit")
         if path.exists():
             raise RepoError("copy_exists")
+        trust = path.with_name("source.gitconfig")
+        _trust(Path(source), trust)
         # Without --no-local the objects would be hard links into the source.
         _git("clone", "-q", "--no-local", "--no-checkout", "--no-tags", "--",
-             str(Path(source).resolve()), str(path))
+             str(Path(source).resolve()), str(path), config=trust)
         _git("checkout", "-q", "-b", branch, f"{base}^{{commit}}", cwd=path)
         return cls(path, base, branch)
 

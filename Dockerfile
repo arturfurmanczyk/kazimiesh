@@ -4,13 +4,18 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 RUN useradd --create-home --uid 10001 app
 
-FROM base AS test
+FROM base AS with-git
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM with-git AS test
 COPY requirements-test.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements-test.lock
 ENV PYTHONPATH=/app/src
 USER app
 
-FROM base AS runtime
+FROM with-git AS runtime
 # Only what the service needs; the test packages stay out.
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock \

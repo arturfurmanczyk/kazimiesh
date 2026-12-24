@@ -31,4 +31,4 @@ platnerz = ["**/*.sql", "**/*.yaml", "**/*.html", "**/*.css", "**/*.json"]
 testpaths = ["tests"]
 addopts = "--import-mode=importlib"
 # Test folders are not packages; their helpers, each with its own name, are imported from here.
-pythonpath = ["tests/cards", "tests/nightly", "tests/service", "tests/web"]
+pythonpath = ["tests/cards", "tests/changes", "tests/nightly", "tests/service", "tests/web"]

@@ -1,8 +1,9 @@
 """`python -m platnerz demo`: a panel over invented data, made by the real engine.
 
 The last three months of an invented shop are played through: the exports are stored, the
-diagnosis runs with a scripted model, the owner's answers are filled in and the releases are
-measured. Everything lives in a temporary folder that is removed at the end, so demo data
+diagnosis runs with a scripted model, the owner's answers are filled in, the workshop writes fixes,
+one is released and measured and one is taken back. While the panel is open the workshop and the
+release part go on working, on an invented server. Everything lives in a temporary folder that is removed at the end, so demo data
 cannot reach a real database. Nothing is sent anywhere.
 """
 
@@ -10,6 +11,7 @@ import secrets
 import signal
 import sqlite3
 import tempfile
+import threading
 from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
@@ -20,10 +22,12 @@ from argon2 import PasswordHasher
 
 from platnerz import service
 from platnerz.cards.store import SqliteCards, load_problem
+from platnerz.changes.store import SqliteChanges
 from platnerz.core.db import connect
 from platnerz.core.export import parse_export
-from platnerz.core.settings import AppSettings, Settings, Source
+from platnerz.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
 from platnerz.core.types import CardStatus, CauseRating, Decision
+from platnerz.demo.loop import COMMAND, Shop
 from platnerz.demo.model import Answer, ScriptedModel, ask, fix
 from platnerz.demo.world import calls, export, logged
 from platnerz.nightly import night, week
@@ -36,6 +40,7 @@ _CODE = Path(__file__).parent / "app"
 _DIAGNOSED = 62
 _RELEASED = 60
 _HISTORY = 30  # days of signals before the diagnosis
+_TICK_S = 2  # of the workshop and the release part while the panel is open
 
 
 def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
@@ -48,11 +53,15 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     language = service.language(env)
     password = secrets.token_urlsafe(12)
     with tempfile.TemporaryDirectory(prefix="platnerz-demo-") as folder:
-        conn, settings = build(Path(folder), clock(), language)
+        conn, settings, shop = build(Path(folder), clock(), language)
+        stopping = threading.Event()
+        loop = threading.Thread(target=_go_on, args=(Path(folder), settings, shop, clock, stopping), daemon=True)
         try:
             cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
             web = WebConfig(PasswordHasher().hash(password), address, secure_cookies=False, demo=True)
-            app = create_app(cards, web, clock, problem_of=partial(load_problem, conn))
+            app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
+                             desk=ChangeDesk(conn, settings))
+            loop.start()
             # The server raises the signal once more when it has stopped; the folder must go first.
             signal.signal(signal.SIGTERM, lambda signum, frame: None)
             print(f"\nDEMO with invented data.\nOpen:     {address}\nPassword: {password}\n"
@@ -61,17 +70,35 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
         except KeyboardInterrupt:
             pass
         finally:
+            stopping.set()
+            if loop.ident is not None:
+                loop.join()
             conn.close()
     return service.OK
 
 
+def _go_on(folder: Path, settings: Settings, shop: Shop, clock: Callable[[], datetime],
+           stopping: threading.Event) -> None:
+    """The workshop and the release part, which are processes of their own in the real service."""
+    conn = connect(folder / "demo.db")
+    try:
+        while not stopping.wait(_TICK_S):
+            shop.repair(settings, conn, clock)
+            shop.release(settings, conn, clock)
+    finally:
+        conn.close()
+
+
 def build(
     folder: Path, now: datetime, language: str = "en"
-) -> tuple[sqlite3.Connection, Settings]:
+) -> tuple[sqlite3.Connection, Settings, Shop]:
     """Make a new database in an empty folder and play the story of the demo shop into it."""
-    app = AppSettings("demo-shop", "Demo shop", Source("demo-shop.invalid", "platnerz"), str(_CODE),
-                      release_by="date", expected_codes=("forbidden",))
-    settings = Settings(apps=(app,), max_open_cards=5, problems_per_diagnosis=5,
+    shop = Shop(folder)
+    app = AppSettings("demo-shop", "Demo shop", Source("demo-shop.invalid", "platnerz"), str(shop.code),
+                      release_by="date", expected_codes=("forbidden",),
+                      workshop=WorkshopSettings(enabled=True, command=COMMAND),
+                      release=ReleaseSettings(enabled=True, remote=str(shop.shared)))
+    settings = Settings(apps=(app,), max_open_cards=6, problems_per_diagnosis=6,
                         language=language)
     conn = connect(folder / "demo.db")
     queue = SqliteQueue(conn, settings)
@@ -90,19 +117,35 @@ def build(
     for card in cards.list():
         key = load_problem(conn, card.draft.problem_id).key
         by_problem[key.operation or key.error_type] = card
-    later = morning + timedelta(hours=4)
+    changes = SqliteChanges(conn)
+
+    def ready(name: str, moment: datetime) -> None:
+        """The owner approves the card and the workshop writes the fix."""
+        cards.decide(by_problem[name].id, Decision.YES, moment)
+        shop.repair(settings, conn, lambda: moment + timedelta(minutes=20))
+
+    def released_change(name: str, moment: datetime) -> None:
+        ready(name, moment)
+        change = changes.of_card(by_problem[name].id)[0].change
+        changes.approve(app.id, change.commit, moment + timedelta(hours=1))
+        shop.release(settings, conn, lambda: moment + timedelta(hours=1, minutes=5))
+
     # The search card and the report card are left waiting.
-    for name in ("KeyError", "coupon.apply", "thumbnail.make"):
-        cards.decide(by_problem[name].id, Decision.YES, later)
+    later = morning + timedelta(hours=4)
+    cards.decide(by_problem["coupon.apply"].id, Decision.YES, later)
+    cards.set_release(by_problem["coupon.apply"].id, day=released)  # by hand, without the workshop
     cards.rate_cause(by_problem["KeyError"].id, CauseRating.YES, later)
-    for name in ("KeyError", "coupon.apply"):
-        cards.set_release(by_problem[name].id, day=released)
+    morning_of_release = datetime.combine(released, time(8), UTC)
+    released_change("KeyError", morning_of_release)
+    shop.server.next_is_sick = True
+    released_change("thumbnail.make", morning_of_release + timedelta(hours=2))
 
     since = export(today, _DIAGNOSED, rows)
     night(settings, conn, lambda _: lambda: since, now)
+    ready("stock.check", now - timedelta(hours=1))  # the finished change waits for the owner
     if len(cards.list(CardStatus.CLOSED)) != 2 or len(cards.list(CardStatus.OPEN)) != 2:
         raise RuntimeError("demo_incomplete")
-    return conn, settings
+    return conn, settings, shop
 
 
 def _rows(day: date, *, released: date) -> list[dict]:
@@ -114,8 +157,11 @@ def _rows(day: date, *, released: date) -> list[dict]:
         # Failing with no visible cause: the card asks for data.
         *calls(day, "report.build", 40, channel="job"),
         *calls(day, "report.build", 6, "timeout", channel="job"),
-        # Approved, never released: the card stays in repair.
+        # The release of its fix failed and was taken back: the card stays in repair.
         *calls(day, "thumbnail.make", 360, channel="job", distinct_items=12),
+        # Still failing: the finished fix waits for the owner.
+        *calls(day, "stock.check", 150),
+        *calls(day, "stock.check", 9, "internal_error"),
         # Fixed by the release: the card is closed with "helped".
         *calls(day, "cart.add", 400),
         *logged(day, "KeyError", f"shop/cart.py:{_line('cart.py', 'line[\"discount\"]')}", 0 if fixed else 3),
@@ -157,6 +203,11 @@ _SAID = {
             "A mistyped discount code fails instead of being refused.",
             "Tell the customer that the code is unknown, and add a test for it.",
         ),
+        "stock.check": (
+            "The number of pieces is read from every warehouse, also from one without the product.",
+            "A product that one warehouse does not have breaks the count.",
+            "Count a missing product as 0 pieces, and add a test for it.",
+        ),
         "thumbnail.make": (
             "Nothing adds a finished item to the set of the done ones.",
             "The job never remembers what it has made, so it makes it again on every run.",
@@ -184,6 +235,11 @@ _SAID = {
             "Błędnie wpisany kod rabatowy powoduje błąd, zamiast zostać odrzucony.",
             "Powiedz klientowi, że kod jest nieznany, i dodaj na to test.",
         ),
+        "stock.check": (
+            "Kod czyta liczbę sztuk z każdego magazynu, także z tego, który nie ma produktu.",
+            "Produkt, którego brakuje w jednym magazynie, psuje liczenie stanu.",
+            "Licz brakujący produkt jako 0 sztuk i dodaj na to test.",
+        ),
         "thumbnail.make": (
             "Nic nie dodaje zrobionego elementu do zbioru gotowych.",
             "Zadanie nie pamięta, co już zrobiło, więc przy każdym uruchomieniu robi to od nowa.",
@@ -207,5 +263,6 @@ def _answers(language: str) -> dict[str, Answer]:
         "report.build": ask(evidence=evidence, record=record, files=("shop/reports.py",)),
         "KeyError": fixed("KeyError", "cart.py", 'line["discount"]', 0),
         "coupon.apply": fixed("coupon.apply", "coupons.py", "coupons[code", 0.01, confidence="medium"),
+        "stock.check": fixed("stock.check", "stock.py", "warehouse[product]", 0.01),
         "thumbnail.make": fixed("thumbnail.make", "thumbnails.py", "resize(item)", 1.5),
     }

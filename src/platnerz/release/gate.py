@@ -9,7 +9,8 @@ from fnmatch import fnmatchcase
 
 from platnerz.core.changes import ReadyChange
 from platnerz.core.settings import AppSettings, is_sensitive
-from platnerz.diagnosis.risk import _is_test
+from platnerz.core.types import Risk
+from platnerz.diagnosis.risk import is_test
 
 # In doubt a file is a migration: then the owner decides, and nothing is rolled back over it.
 _MIGRATIONS = ("*migration*", "*migrate*", "alembic/*", "*/alembic/*", "*.sql", "*db_schema*", "*setup/patch/*",
@@ -63,7 +64,7 @@ def refusal(
         return reason
     if len(change.files) != len(files) or set(change.files) != {file.path for file in files}:
         return Code.FILES_DIFFER
-    if approved or (app.autonomy == 3 and not has_migration(change, files)
+    if approved or (app.autonomy == 3 and change.risk == Risk.LOW and not has_migration(change, files)
                     and not any(_needs_owner(app, file) for file in files)):
         return None
     return Code.NOT_APPROVED
@@ -85,4 +86,4 @@ def _needs_owner(app: AppSettings, file: ChangedFile) -> bool:
     return (file.special or file.path == ".gitmodules"
             or not file.path.isascii()  # such a letter may look like one of a sensitive name
             or is_sensitive(file.path, app)
-            or (_is_test(file.path) and not file.added))
+            or (is_test(file.path) and not file.added))

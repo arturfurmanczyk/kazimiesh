@@ -1,7 +1,7 @@
 """One release from the merge to the check, and back. It may be cut off anywhere and called again.
 
 After a deploy was ordered, a restart does not know how its check went, so the version is taken
-back. The meaning of each step is in `steps.py`.
+back. The meaning of each step is in `core/changes.py`.
 """
 
 from __future__ import annotations
@@ -16,24 +16,15 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
-from platnerz.core.changes import ChangeStore, ReadyChange
+from platnerz.core.changes import ChangeStore, ReadyChange, ReleaseStep as Step
 from platnerz.core.settings import AppSettings
 from platnerz.core.types import Verdict
 from platnerz.release.connector import ConnectorError, Health
 from platnerz.release.gate import ChangedFile, Code, has_migration, refusal, refused_record
 from platnerz.release.repository import GitError
-from platnerz.release.steps import Step
 from platnerz.release.window import Window, in_window
 
 log = logging.getLogger(__name__)
-
-
-class ReleaseStore(ChangeStore, Protocol):
-    def unfinished(self, app_id: str) -> Sequence[str]:
-        """Give the commits whose last step is in `steps.UNFINISHED`. Each of them is to be given to
-        `Releases.release` after a start of the service and again every few minutes: until it ends,
-        no other change of the application goes out."""
-        ...
 
 
 class Repository(Protocol):
@@ -52,7 +43,7 @@ class Connector(Protocol):
     def rollback(self, commit: str) -> None: ...
 
 
-class Event(StrEnum):
+class Event(StrEnum):  # the texts are in notify/telegram.py
     RELEASED = "released"  # on level 3, where nobody was asked
     ROLLED_BACK = "rolled_back"
     FAILED = "failed"
@@ -98,7 +89,7 @@ def app_lock(folder: Path, app_id: str) -> Iterator[bool]:
 
 
 class Releases:
-    def __init__(self, app: AppSettings, *, store: ReleaseStore, repository: Repository, connector: Connector,
+    def __init__(self, app: AppSettings, *, store: ChangeStore, repository: Repository, connector: Connector,
                  owner: Owner, locks: Path, clock: Callable[[], datetime], window: Window | None = None) -> None:
         self._app = app
         self._store = store

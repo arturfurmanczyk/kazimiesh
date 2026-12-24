@@ -33,6 +33,10 @@ class RunResult:
     timed_out: bool = False
 
 
+class RunnerError(RuntimeError):
+    """The tests could not be run at all; str() is a reason code."""
+
+
 @runtime_checkable
 class Runner(Protocol):
     def run(self, folder: Path, command: Sequence[str]) -> RunResult:

@@ -109,3 +109,13 @@ def test_the_reminder_has_its_own_words(language, start):
 def test_it_says_whether_the_message_was_sent(status, sent):
     telegram = Telegram(TOKEN, "42", client(lambda request: httpx.Response(status)))
     assert telegram.cards_waiting(1, URL) is sent and telegram.releases_waiting(1, URL) is sent
+
+
+def test_every_event_has_a_text_without_content():
+    from platnerz.changes import messages
+    from platnerz.notify.telegram import _EVENTS
+    from platnerz.release.flow import Event
+
+    assert set(_EVENTS) == {*map(str, Event), messages.READY, messages.NOT_REPAIRED, messages.ROLLBACK_PROPOSED}
+    for texts in _EVENTS.values():
+        assert set(texts) == {"en", "pl"} and "{" not in "".join(texts.values())
