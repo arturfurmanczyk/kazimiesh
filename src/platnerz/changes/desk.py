@@ -13,7 +13,7 @@ from platnerz.repairs import given_up, passes, runs_since_order
 
 # Reasons with a text of their own; all others are proposals that broke a rule for files.
 REASONS = (
-    "base_tests_fail", "tests_fail", "review_rejected", "new_test_passes_on_old_code", "new_test_does_not_run",
+    "base_tests_fail", "secret_files_left_out", "tests_fail", "review_rejected", "new_test_passes_on_old_code", "new_test_does_not_run",
     "budget_reached", "no_submission", "refusal", "model_context_window_exceeded", "diff_too_large",
     "tester_unavailable", "tester_failed", "app_unknown", "command_differs", "code_too_large", "copy_unreadable",
 )

@@ -117,7 +117,7 @@ class Releases:
         """Act on a final verdict: only level 3 takes a worse change back without asking."""
         if verdict != Verdict.WORSE:
             return Result(self._last(commit))
-        if self._app.autonomy != 3:
+        if self._app.autonomy != 3 or not self._app.release.enabled:
             return Result(None, Code.ROLLBACK_PROPOSED)
         return self._take_back(commit, Code.WORSE)
 
@@ -138,7 +138,9 @@ class Releases:
         if last not in (None, Step.MERGING, Step.MERGED):
             return Result(last)
         if last and self._store.rejected(app_id, commit):
-            return self._stop(change)
+            return self._stop(change, Code.ASKED)
+        if last and not self._app.release.enabled:
+            return self._stop(change, Code.SWITCHED_OFF)
         if reason:
             return Result(None, reason)
         if any(other != commit for other in self._store.unfinished(app_id)):
@@ -180,7 +182,7 @@ class Releases:
             self._record(change, Step.MERGED)
 
         if self._store.rejected(app_id, commit):  # the owner said no in the meantime
-            return self._stop(change)
+            return self._stop(change, Code.ASKED)
         self._record(change, Step.DEPLOYED)
         try:
             self._connector.deploy(commit)
@@ -192,8 +194,10 @@ class Releases:
         self._record(change, Step.HEALTHY)
         return Result(Step.HEALTHY, None, told)
 
-    def _stop(self, change: ReadyChange) -> Result:
-        """The owner stopped it before the deploy: at most main has to go back."""
+    def _stop(self, change: ReadyChange, why: Code) -> Result:
+        """End it before the deploy, which is recorded before it is ordered: at most main has to go back."""
+        if self._connector.health().version == change.commit:
+            return self._undo(change, why)  # something else put it there, such as a job that follows main
         try:
             self._repository.take(change.commit)  # to know the new main
             main = self._repository.read_main()
@@ -204,7 +208,7 @@ class Releases:
         except GitError as error:
             log.warning("release_git_failed app=%s command=%s", change.app_id, error)
             return Result(None, Code.REPOSITORY)
-        return self._end(change, Step.ROLLED_BACK, Code.ASKED)
+        return self._end(change, Step.ROLLED_BACK, why)
 
     def _merge(self, change: ReadyChange) -> bool:
         """Say whether main is at the commit; False: main moved. Raises when it may be tried again."""
@@ -234,14 +238,14 @@ class Releases:
                 return Result(None, Code.NOT_RELEASED)
             if why == Code.WORSE and self._closed():
                 return Result(None, Code.OUTSIDE_WINDOW)
-            blocked = self._blocked(change)
+            blocked = self._blocked(change, why)
             if blocked:
                 told = why == Code.WORSE and self._tell(change, Event.ROLLBACK_BLOCKED, blocked)
                 return Result(None, blocked, told)
             self._record(change, Step.ROLLING_BACK)
             return self._undo(change, why)
 
-    def _blocked(self, change: ReadyChange) -> Code | None:
+    def _blocked(self, change: ReadyChange, why: Code) -> Code | None:
         """Taking back must not take newer work with it."""
         if self._store.unfinished(self._app.id):
             return Code.UNFINISHED
@@ -256,6 +260,11 @@ class Releases:
             if health.version not in (None, change.commit) and not self._is_before(health, change):
                 return Code.NEWER_CHANGES
         except GitError:
+            # An order of the owner does not wait for git while this version runs, or a sick one that
+            # cannot say its name: the server leaves any other alone. Main then stays as it is, and
+            # the owner is told so.
+            if why == Code.ASKED and self._connector.health().version in (None, change.commit):
+                return None
             return Code.REPOSITORY
         return None
 

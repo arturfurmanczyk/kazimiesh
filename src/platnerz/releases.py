@@ -55,9 +55,9 @@ class ReleasePart:
         for app in self._settings.apps:
             if not app.release.remote:
                 continue
-            # Switched off, nothing new begins; what is on its way is still brought to its end.
-            new = (self._judge, self._release_new) if app.release.enabled else ()
-            for step in (self._finish, self._take_back, *new, self._tell_cards):
+            # Switched off, nothing is deployed: what is on its way is stopped or taken back.
+            new = (self._release_new,) if app.release.enabled else ()
+            for step in (self._finish, self._take_back, self._judge, *new, self._tell_cards):
                 if stopping():
                     return
                 try:

@@ -310,3 +310,57 @@ def test_no_secret_reaches_a_model_through_the_tests_or_the_diff(shop, git, tmp_
     copy = WorkCopy.create(code, head(code), tmp_path / "work" / "code", "fix") if (tmp_path / "work").mkdir(exist_ok=True) is None else None
     copy.export(tmp_path / "stage")
     assert [p.name for p in (tmp_path / "stage").rglob("*") if p.is_file()] == ["a.py"]
+
+
+class Ending(LocalRunner):
+    """Gives one number for the runs from `first` on."""
+
+    def __init__(self, folder, first, code):
+        super().__init__(folder)
+        self.first, self.code = first, code
+
+    def run(self, folder, command):
+        result = super().run(folder, command)
+        return result if len(self.commands) < self.first else RunResult(self.code, "")
+
+
+@pytest.mark.parametrize("code", [125, 126, 127])
+def test_the_numbers_of_docker_mean_a_broken_tester_only_before_the_fix(shop, tmp_path, code):
+    shop.runner = Ending(tmp_path / "one", 1, code)
+    assert shop.repair([]).reason == "tester_failed" and shop.calls() == 0
+    shop.runner = Ending(tmp_path / "two", 2, code)
+    outcome = shop.repair([submit()] * 3)
+    assert (outcome.reason, outcome.attempts) == ("new_test_does_not_run", 3)
+
+
+def commit_all(shop, git, files):
+    for name, text in files.items():
+        (shop.source / name).write_text(text)
+    git(shop.source, "add", "-A", "-f")
+    git(shop.source, "commit", "-q", "-m", "More")
+    shop.base = git(shop.source, "rev-parse", "HEAD")
+
+
+def test_an_earlier_try_is_forgotten_when_a_later_one_is_refused(shop, git):
+    commit_all(shop, git, {"shop/keys.py": '"""-----BEGIN PRIVATE KEY-----\n' + "Ab1" * 30 + '\n"""\n'})
+    bad = submit(files={"shop/keys.py": "KEY = ''\n"})
+    outcome = shop.repair([submit(), bad, bad], [verdict(False, "No.")])
+    assert (outcome.reason, outcome.change, shop.store.saved) == ("hidden_path", None, [])
+
+
+def test_tests_that_miss_a_secret_file_say_so(shop, git):
+    commit_all(shop, git, {
+        "shop/credentials.py": "WORD = 1\n",
+        "tests/test_word.py": "from shop.credentials import WORD\n\n\ndef test_word():\n    assert WORD\n"})
+    assert shop.repair([]).reason == "secret_files_left_out" and shop.calls() == 0
+
+
+def test_a_link_with_a_secret_name_is_removed_as_a_link(shop, git, tmp_path):
+    from platnerz.workshop.repo import WorkCopy
+
+    (shop.source / ".aws").symlink_to("shop", target_is_directory=True)
+    commit_all(shop, git, {})
+    (tmp_path / "place").mkdir()
+    copy = WorkCopy.create(shop.source, shop.base, tmp_path / "place" / "code", "fix")
+    copy.export(tmp_path / "stage")
+    assert not (tmp_path / "stage" / ".aws").is_symlink() and (tmp_path / "stage" / "shop" / "cart.py").is_file()

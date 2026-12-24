@@ -441,3 +441,18 @@ def test_main_that_moved_before_a_cut_off_merge_ends_the_release(world, ids):
     result = world.releases().release(ids.COMMIT)
     failed(world, result, Code.STALE)
     assert result.back_to_workshop and world.deploys == 0
+
+
+def test_the_worse_verdict_waits_for_git_but_the_owner_does_not(new_world, ids):
+    world = released(new_world(autonomy=3), ids)
+    world.broken.add("read")
+    assert world.releases().judged(ids.COMMIT, Verdict.WORSE).code is Code.REPOSITORY and world.rollbacks == 0
+    world.broken.add("revert")
+    assert world.releases().roll_back(ids.COMMIT).code is Code.NOT_REVERTED and world.running == ids.BASE
+
+
+def test_without_git_an_order_leaves_a_newer_version_alone(world, ids):
+    released(world, ids)
+    world.broken.add("read")
+    world.running = ids.OTHER
+    assert world.releases().roll_back(ids.COMMIT).code is Code.REPOSITORY and world.rollbacks == 0

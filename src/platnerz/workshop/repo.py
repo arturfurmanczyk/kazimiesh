@@ -125,19 +125,26 @@ class WorkCopy:
         out = _git("diff", "--name-only", "-z", "--no-renames", self.base, commit, "--", cwd=self.path)
         return tuple(sorted(name.decode("utf-8", "surrogateescape") for name in out.split(b"\0") if name))
 
-    def export(self, stage: Path) -> None:
-        """Write the staged files, without secrets and nothing of git, to the new folder `stage`."""
+    def export(self, stage: Path) -> bool:
+        """Write the staged files, without secrets and nothing of git, to the new folder
+        `stage`. Say whether a secret was left out."""
+        left_out = False
         stage.mkdir(parents=True)
         _git("checkout-index", "-a", "-f", f"--prefix={stage.resolve().as_posix()}/", cwd=self.path)
         # What a test prints goes to the author, so the code under test does not get the secrets.
         for folder, folders, names in os.walk(stage):
             for name in [n for n in folders if is_secret_name(n)]:
                 folders.remove(name)
-                shutil.rmtree(os.path.join(folder, name))
+                left_out = True
+                if os.path.islink(os.path.join(folder, name)):
+                    os.unlink(os.path.join(folder, name))
+                else:
+                    shutil.rmtree(os.path.join(folder, name))
             for name in names:
                 file = Path(folder, name)
                 if is_secret_name(name) or (not file.is_symlink() and holds_private_key(file.read_bytes())):
                     file.unlink()
+                    left_out = True
         # The tests run as another user, whatever the umask of the service is.
         for folder, _, names in os.walk(stage):
             os.chmod(folder, 0o755)
@@ -145,6 +152,7 @@ class WorkCopy:
                 file = os.path.join(folder, name)
                 if not os.path.islink(file):
                     os.chmod(file, 0o755 if os.stat(file).st_mode & 0o100 else 0o644)
+        return left_out
 
     def check_unchanged(self, commit: str) -> None:
         """Raise unless the branch is still exactly at `commit`."""

@@ -118,9 +118,6 @@ class ContainerRunner:
         reader.join(10)
         process.stdout.close()
         text = bytes(tail).decode("utf-8", "replace")[-MAX_OUTPUT_BYTES:]
-        # Docker's own numbers: the engine, the image or the command is at fault, not the tests.
-        if not timed_out and process.returncode in (125, 126, 127):
-            raise RunnerError("tester_failed")
         return RunResult(process.returncode, text, timed_out)
 
     def _end(self, name: str, env: dict) -> None:

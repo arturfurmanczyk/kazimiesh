@@ -37,6 +37,7 @@ class Code(StrEnum):
     INTERRUPTED = "interrupted"
     WORSE = "worse"
     ASKED = "asked"
+    SWITCHED_OFF = "switched_off"  # releases were, before this one was deployed
     # Why the owner is needed.
     MIGRATION = "migration"
     ROLLBACK_FAILED = "rollback_failed"

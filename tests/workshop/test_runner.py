@@ -22,6 +22,8 @@ if mode == "sleep":
     time.sleep(30)
 if mode == "flood":
     sys.stdout.write("x" * 3_000_000 + "END")
+if mode.isdigit():
+    sys.exit(int(mode))
 print("from the tests")
 sys.exit(3 if mode == "fail" else 0)
 """
@@ -109,3 +111,9 @@ def test_a_container_that_cannot_be_killed_is_removed(stage, fake, tmp_path):
     result = ContainerRunner("demo-image:1", docker=fake, timeout_s=1).run(stage, ("sleep",))
     assert result.timed_out
     assert "['rm', '-f', 'platnerz-test-" in (tmp_path / "docker.log").read_text()
+
+
+@pytest.mark.parametrize("code", [125, 126, 127])
+def test_a_number_that_docker_uses_too_is_passed_on(stage, fake, code):
+    """The code under test may end with it, so only the workshop can say what it means."""
+    assert ContainerRunner("demo-image:1", docker=fake).run(stage, (str(code),)).exit_code == code

@@ -219,16 +219,26 @@ def test_the_owner_takes_a_released_change_back(world):
     assert steps == world.release(minutes=1)
 
 
-def test_an_order_waits_while_the_server_is_away(world, monkeypatch):
+def test_an_order_does_not_wait_for_the_shared_repository(world):
     world.repair()
     world.approve()
     world.release()
     world.store.ask_rollback("demo-shop", world.view.change.commit, world.now)
     shared = world.shop.shared
     shared.rename(shared.with_name("away"))
-    assert world.release()[-1] == Step.HEALTHY and world.view.rollback_asked
+    assert world.release()[-1] == Step.FAILED and world.server.running == world.base
+    assert world.told()[-1] == ("failed", "not_reverted")
     shared.with_name("away").rename(shared)
-    assert world.release()[-1] == Step.ROLLED_BACK
+    assert world.shop.main() == world.view.change.commit  # asked again, main goes back as well
+    world.store.ask_rollback("demo-shop", world.view.change.commit, world.now)
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK and world.shop.main() != world.view.change.commit
+
+
+def judged_worse(world):
+    with transaction(world.conn):
+        world.conn.execute("UPDATE cards SET status = 'closed'")
+        world.conn.execute("INSERT INTO verdicts (card_id, verdict, first_day, last_day, final, decided_at)"
+                           " VALUES (1, 'worse', '2026-01-06', '2026-01-20', 1, '2026-01-21T00:00:00Z')")
 
 
 @pytest.mark.parametrize("level, last", [(1, Step.HEALTHY), (3, Step.ROLLED_BACK)])
@@ -238,10 +248,7 @@ def test_a_change_that_made_it_worse(tmp_path, level, last):
     if level == 1:
         world.approve()
     world.release()
-    with transaction(world.conn):
-        world.conn.execute("UPDATE cards SET status = 'closed'")
-        world.conn.execute("INSERT INTO verdicts (card_id, verdict, first_day, last_day, final, decided_at)"
-                           " VALUES (1, 'worse', '2026-01-06', '2026-01-20', 1, '2026-01-21T00:00:00Z')")
+    judged_worse(world)
     assert world.release(days=16)[-1] == last
     events = [event for event, _ in world.told()]
     assert ("rollback_proposed" in events) == (level == 1)
@@ -348,9 +355,75 @@ def test_a_level_that_was_lowered_on_the_way_asks_again(tmp_path, monkeypatch):
     assert world.release(minutes=5)[-1] == Step.HEALTHY
 
 
-def test_switched_off_it_still_ends_what_began(world, monkeypatch):
-    stuck(world, monkeypatch)
+def switch_off(world):
     world.set_app(release=replace(world.settings.apps[0].release, enabled=False))
-    assert world.release(minutes=5)[-1] == Step.HEALTHY
+
+
+@pytest.mark.parametrize("died_at", [Step.MERGING, Step.MERGED])
+def test_switched_off_nothing_is_deployed_any_more(world, monkeypatch, died_at):
+    world.repair()
+    world.approve()
+    record = SqliteChanges.record_step
+
+    def then_die(self, app_id, commit, step, now):
+        record(self, app_id, commit, step, now)
+        if step == died_at:
+            raise Crash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(SqliteChanges, "record_step", then_die)
+        with pytest.raises(Crash):
+            world.release()
+    switch_off(world)
+    monkeypatch.setattr(world.server, "deploy", lambda commit: pytest.fail("deployed"))
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
+    assert world.told()[-1] == ("rolled_back", "switched_off") and world.view.code == "switched_off"
+    assert world.server.running == world.base
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_switched_off_a_deploy_that_may_have_begun_is_taken_back(world, monkeypatch, before):
+    world.repair()
+    world.approve()
+    deploy = world.server.deploy
+
+    def die(commit):
+        if not before:
+            deploy(commit)
+        raise Crash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(world.server, "deploy", die)
+        with pytest.raises(Crash):
+            world.release()
+    switch_off(world)
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK and world.server.running == world.base
+
+
+def test_switched_off_a_commit_that_runs_all_the_same_is_taken_back(world, monkeypatch):
+    """Something else put it into production, such as a job that follows main."""
+    stuck(world, monkeypatch)
+    world.server.deploy(world.view.change.commit)
+    switch_off(world)
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK and world.server.running == world.base
+
+
+def test_switched_off_a_released_change_can_be_taken_back(world):
+    world.repair()
+    world.approve()
+    world.release()
+    switch_off(world)
     world.store.ask_rollback("demo-shop", world.view.change.commit, world.now)
     assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
+
+
+@pytest.mark.parametrize("level", [1, 3])
+def test_switched_off_worse_numbers_are_still_told(tmp_path, level):
+    world = World(tmp_path, level=level)
+    world.repair()
+    world.approve()
+    world.release()
+    judged_worse(world)
+    switch_off(world)
+    assert world.release(days=16)[-1] == Step.HEALTHY  # only proposed, also on level 3
+    assert world.told()[-1][0] == "rollback_proposed"

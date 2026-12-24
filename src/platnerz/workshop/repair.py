@@ -40,6 +40,8 @@ MAX_DIFF_BYTES = 150_000
 _AUTHOR_TOKENS = 16_000
 _REVIEWER_TOKENS = 4000
 _OUTPUT_CHARS = 4000  # of a failed run, for the author
+# With these docker says that the engine, the image or the command is at fault.
+_DOCKER_FAILED = (125, 126, 127)
 _log = logging.getLogger(__name__)
 
 
@@ -67,6 +69,7 @@ class _Run:
     review_passed: bool = False
     review: str = ""  # the words of the reviewer
     stages: int = field(default=0)
+    left_out: bool = False  # the tests ran without some file, for it is a secret
 
 
 class Workshop:
@@ -144,8 +147,12 @@ class Workshop:
 
     def _attempts(self, run: _Run) -> str:
         # Before anything is paid: with red tests nothing could be shown.
-        if self._test(run).exit_code != 0:
-            return "base_tests_fail"
+        base = self._test(run)
+        # Later these numbers may come from the code of a model, which must not get a paid try again.
+        if base.exit_code in _DOCKER_FAILED and not base.timed_out:
+            return "tester_failed"
+        if base.exit_code != 0:
+            return "secret_files_left_out" if run.left_out else "base_tests_fail"
         tools = ReadingTools(CodeReader(run.copy.path))
         author = talk.Talk(
             self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
@@ -197,9 +204,9 @@ class Workshop:
         except Refused as error:
             return _refused(str(error), "Nothing was written.")
         run.copy.reset()
+        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
         if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, files) if place.is_file()):
             return _refused("hidden_path", "Nothing was written.")
-        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
         new_tests = tuple(tests)
 
         run.copy.write(tests)
@@ -223,7 +230,7 @@ class Workshop:
         run.stages += 1
         stage = run.folder / f"stage-{run.stages}"
         try:
-            run.copy.export(stage)
+            run.left_out = run.copy.export(stage)
             return self._runner.run(stage, (*run.rules.command, *selection))
         finally:
             remove(stage)

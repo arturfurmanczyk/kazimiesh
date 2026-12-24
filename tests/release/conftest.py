@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from platnerz.core.changes import ReadyChange
-from platnerz.core.settings import AppSettings, Source
+from platnerz.core.settings import AppSettings, ReleaseSettings, Source
 from platnerz.core.types import Risk
 from platnerz.release.connector import ConnectorError, Health
 from platnerz.release.flow import Releases
@@ -23,7 +23,8 @@ class Crash(BaseException):
 class World:
     def __init__(self, tmp_path, *, autonomy=1, sick=False, migration=False):
         self.locks = tmp_path
-        self.app = AppSettings("demo-shop", "Demo shop", Source("shop.invalid", "deployer"), "app", autonomy=autonomy)
+        self.app = AppSettings("demo-shop", "Demo shop", Source("shop.invalid", "deployer"), "app", autonomy=autonomy,
+                               release=ReleaseSettings(enabled=True, remote="shared"))
         path = "db/migrations/0002.py" if migration else "app/coupons.py"
         self.change = ReadyChange(
             card_id=1, app_id="demo-shop", base_commit=BASE, commit=COMMIT, files=(path,), tests_passed=True,

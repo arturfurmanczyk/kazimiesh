@@ -144,7 +144,7 @@ Off by default, for every application on its own. When it is on, an approved car
 
 1. **Workshop.** The service copies the code, a model writes the fix and a test, and the tester runs the tests: the new test must fail on the old code, and all must pass on the new. A second model, never the one that wrote it, reviews the change. The model has no shell and no network.
 2. **You.** The panel shows the diff, the tests, the review, the risk, and a warning for database migrations and sensitive files. Your yes holds for that one commit. When a newer change exists, it holds no more.
-3. **Release.** Only in the hours you allow. The change is joined with the main version, deployed and checked. When the check fails, the version from before returns by itself. In the panel you can take a released change back.
+3. **Release.** Only in the hours you allow. The change is joined with the main version, deployed and checked. When the check fails, the version from before returns by itself. In the panel you can take a released change back, also while the git server is away; the change then stays in the main version of the code, and you are told.
 4. **Measurement**, as for any other card.
 
 You choose the level for every application (`autonomy`):
@@ -184,7 +184,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build service releases
 ```
 
-A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart, but leave `remote` in place: a release that already began is still brought to its end, and you can still take a change back.
+A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart, but leave `remote` in place. Nothing is deployed any more: a change that was on its way is stopped, and taken out of the main version again; a deploy that was cut off is taken back. You get a message, still hear when the numbers got worse, and can still take a change back.
 
 ## Isolation
 
@@ -205,7 +205,7 @@ The service and the tester share only a folder. The service writes to `requests`
 
 You build that image with everything the tests need, because they have no network. `timeout_s` is at most 600. Without `command`, pytest starts in a way that lets no file of the application take the place of a part of pytest. When you set a command of your own, as `-m pytest` without `-I`, you lose that.
 
-What a test prints is shown to the model. So files that are secret by their name (`.env*`, `*.pem`, `credentials.*` and others) or hold a private key are left out of the tests, and no fix may touch them. Tests that need such a file have to do without it.
+What a test prints is shown to the model. So files that are secret by their name (`.env*`, `*.pem`, `credentials.*` and others) or hold a private key are left out of the tests, and no fix may touch them. Tests that need such a file, also a module named `credentials.py`, have to do without it; the panel says so when they fail.
 
 **Whoever may talk to an ordinary Docker engine is root on that server.** Therefore run the tester under a user of its own with [rootless Docker](https://docs.docker.com/engine/security/rootless/), or better on another machine that mounts the same folder:
 
