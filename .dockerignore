@@ -1,6 +1,7 @@
 # Only what the image is built from; settings, secrets and databases never reach it.
 *
 !requirements.lock
+!requirements-test.lock
 !src/platnerz
 **/__pycache__
 **/*.pyc
