@@ -9,6 +9,18 @@
   {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 </p>
 
+{% if waited %}<p class="notice" role="status">{{ t("reminder.text", days=waited) }}</p>{% endif %}
+{% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
+
+{% if record.result %}
+<section class="panel">
+  <h2>{{ t("result.title") }}: {{ t("verdict." ~ record.result.verdict) }}</h2>
+  <p><span class="line">{{ t("result." ~ unit, before=before, after=after) }}</span>
+  {% if record.result.before_calls is not none %}<span class="line">{{ t("result.calls", before=record.result.before_calls, after=record.result.after_calls) }}</span>{% endif %}
+  <span class="line">{{ t("result.period", first=record.result.first_day, last=record.result.last_day) }}</span></p>
+</section>
+{% endif %}
+
 <dl>
   <dt>{{ t("card.evidence") }}</dt>
   <dd class="text">{{ draft.evidence }}</dd>
@@ -89,6 +101,7 @@
 <section class="panel">
   <h2 id="cause-question">{{ t("cause.question") }}</h2>
   <p><small>{{ t("cause.hint") }}</small></p>
+  {% if record.cause_rating %}<p>{{ t("cause.answered", answer=t("cause." ~ record.cause_rating)) }}</p>{% endif %}
   <form method="post" action="/cards/{{ card.id }}/cause" class="row" aria-labelledby="cause-question">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     {% for rating in ratings %}

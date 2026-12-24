@@ -15,7 +15,8 @@ from urllib.parse import parse_qs
 from starlette.requests import Request
 
 SESSION_LIFE = timedelta(hours=12)
-WRONG_ATTEMPTS = 5
+WRONG_ATTEMPTS = 5  # from one address
+WRONG_ATTEMPTS_IN_TOTAL = 100
 ATTEMPT_WINDOW = timedelta(minutes=15)
 MAX_FORM_BYTES = 16_384
 
@@ -74,31 +75,39 @@ class Sessions:
 
 
 class Attempts:
-    """At most 5 wrong passwords in 15 minutes, counted for everybody: there is one owner."""
+    """Wrong passwords in 15 minutes: 5 from one address and 100 from all of them.
+
+    The limit of one address keeps a stranger from locking the owner out; the limit of all
+    keeps many addresses from guessing.
+    """
 
     def __init__(self) -> None:
-        self._times: list[datetime] = []
+        self._times: list[tuple[datetime, str]] = []
         self._lock = threading.Lock()
 
-    def reserve(self, now: datetime) -> int:
+    def reserve(self, now: datetime, address: str) -> int:
         """Count an attempt before the password is checked.
 
         Return 0 when it may be checked, otherwise the minutes to wait. Counting first
         means that attempts made at the same time cannot all pass.
         """
         with self._lock:
-            self._times = [t for t in self._times if now - t < ATTEMPT_WINDOW]
-            if len(self._times) >= WRONG_ATTEMPTS:
-                wait = self._times[0] + ATTEMPT_WINDOW - now
-                return math.ceil(wait.total_seconds() / 60)
-            self._times.append(now)
-            return 0
+            self._times = [(t, a) for t, a in self._times if now - t < ATTEMPT_WINDOW]
+            own = [t for t, a in self._times if a == address]
+            if len(own) >= WRONG_ATTEMPTS:
+                oldest = own[0]
+            elif len(self._times) >= WRONG_ATTEMPTS_IN_TOTAL:
+                oldest = self._times[0][0]
+            else:
+                self._times.append((now, address))
+                return 0
+            return math.ceil((oldest + ATTEMPT_WINDOW - now).total_seconds() / 60)
 
-    def forgive(self, moment: datetime) -> None:
+    def forgive(self, moment: datetime, address: str) -> None:
         """Take back the attempt made at `moment`: the password was right."""
         with self._lock:
-            if moment in self._times:
-                self._times.remove(moment)
+            if (moment, address) in self._times:
+                self._times.remove((moment, address))
 
 
 def new_cookie_value() -> str:

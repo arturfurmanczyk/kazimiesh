@@ -96,5 +96,17 @@
   "notice.day_too_old": "Ta data jest sprzed ponad 92 dni. Sprawdź rok. Nic się nie zmieniło.",
   "signin.lost": "Sesja się skończyła, więc odpowiedź nie została zapisana. Nic się nie zmieniło. Zaloguj się i spróbuj jeszcze raz.",
   "error.no_page": "Nie ma takiej strony.",
-  "error.method": "Z tej strony nie można korzystać w ten sposób."
+  "error.method": "Z tej strony nie można korzystać w ten sposób.",
+  "demo.banner": "Demo: zmyślone dane. Żadna prawdziwa aplikacja nie jest obserwowana i nic nie jest wysyłane.",
+  "reminder.text": "Zatwierdzono {days} dni temu, a wdrożenie nie zostało jeszcze zmierzone.",
+  "card.rejected_because": "Powód odrzucenia: {reason}",
+  "cause.answered": "Twoja odpowiedź: {answer}",
+  "result.title": "Efekt",
+  "result.error_rate": "Nieudane wywołania: {before} przed, {after} po.",
+  "result.error_volume": "Błędy w ciągu dnia: {before} przed, {after} po.",
+  "result.repeated_work": "Wywołania na jeden element: {before} przed, {after} po.",
+  "result.unknown": "Wartość: {before} przed, {after} po.",
+  "result.calls": "Liczba wywołań: {before} przed, {after} po.",
+  "result.period": "Oceniane dni po wdrożeniu: od {first} do {last}.",
+  "result.no_value": "brak danych"
 }

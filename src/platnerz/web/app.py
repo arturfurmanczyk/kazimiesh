@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -24,6 +26,7 @@ from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, R
 
 from platnerz.core.contracts import CardStore
 from platnerz.core.types import (
+    REMIND_DAYS,
     Card,
     CardStatus,
     CauseRating,
@@ -51,6 +54,9 @@ log = logging.getLogger(__name__)
 _HERE = Path(__file__).parent
 _LANGUAGE_COOKIE = "platnerz_lang"
 _MAX_PASSWORD = 1024
+# Each check takes much memory, so only this many run at once.
+_CHECKS_AT_ONCE = 2
+_DEMO_MARK = "DEMO: invented data / zmyślone dane"
 _MAX_VERSION = 100
 # An older release day is taken for a slip of the hand, such as a wrong year.
 _OLDEST_RELEASE = timedelta(days=92)
@@ -82,6 +88,8 @@ class WebConfig:
     password_hash: str = field(repr=False)  # Argon2, of the owner's password
     public_url: str                         # the address the owner opens
     secure_cookies: bool = True             # False only for http://localhost
+    demo: bool = False                      # every page says that the data are invented
+    trusted_proxy: str | None = None        # address or network whose X-Forwarded-For is believed
 
     def __post_init__(self) -> None:
         try:
@@ -93,6 +101,11 @@ class WebConfig:
             raise ValueError("public_url: expected an http or https address")
         if not self.secure_cookies and address.hostname != "localhost":
             raise ValueError("secure_cookies can be switched off only for localhost")
+        if self.trusted_proxy is not None:
+            try:
+                ip_network(self.trusted_proxy, strict=False)
+            except ValueError:
+                raise ValueError("trusted_proxy: expected an address or a network") from None
 
 
 def create_app(
@@ -112,6 +125,10 @@ def create_app(
     sessions = Sessions()
     attempts = Attempts()
     hasher = PasswordHasher()
+    checking = threading.Semaphore(_CHECKS_AT_ONCE)
+    proxy = None
+    if config.trusted_proxy is not None:
+        proxy = ip_network(config.trusted_proxy, strict=False)
     templates = Environment(
         loader=FileSystemLoader(_HERE / "templates"), autoescape=True, undefined=StrictUndefined
     )
@@ -121,6 +138,24 @@ def create_app(
     # Separate, so that showing the sign-in form never replaces a session.
     signin_cookie = f"{cookie_name}-signin"
     cookie_options = {"httponly": True, "secure": config.secure_cookies, "samesite": "strict"}
+
+    def address_of(request: Request) -> str:
+        """Who is asking, for the limit on wrong passwords."""
+        peer = request.client.host if request.client else ""
+        if proxy is None:
+            return peer
+        try:
+            if ip_address(peer) in proxy:
+                # The proxy adds the address it saw at the end; the rest is the visitor's word.
+                sent = ",".join(request.headers.getlist("x-forwarded-for"))
+                return str(ip_address(sent.rsplit(",", 1)[-1].strip()))
+        except ValueError:
+            pass
+        return peer
+
+    def check_password(password: str) -> None:
+        with checking:
+            hasher.verify(config.password_hash, password)
 
     def session_of(request: Request) -> Session | None:
         return sessions.get(request.cookies.get(cookie_name), clock())
@@ -148,6 +183,7 @@ def create_app(
         values.setdefault("csrf", csrf_of(request))
         values.setdefault("signed_in", session_of(request) is not None)
         values.setdefault("notice", None)
+        values["demo"] = config.demo
         html = templates.get_template(template).render(
             t=lambda key, **kwargs: text(language, key, **kwargs),
             language=language,
@@ -218,10 +254,28 @@ def create_app(
             text(language, "promise.when", days=promise.days),
         ]
 
+    def amount(language: str, value: float | None, problem: Problem | None) -> str:
+        if value is None:
+            return text(language, "result.no_value")
+        if problem is not None and problem.key.kind == ProblemKind.ERROR_RATE:
+            return number(language, value * 100) + "%"
+        return number(language, value)
+
     def view(language: str, card: Card) -> dict[str, object]:
         problem = problem_of(card.draft.problem_id) if problem_of else None
+        record = cards.record(card.id)
+        waited = None
+        if card.status == CardStatus.IN_REPAIR and record.approved_on is not None:
+            days = (clock().date() - record.approved_on).days
+            waited = days if days >= REMIND_DAYS else None
+        result = record.result
         return {
             "card": card,
+            "record": record,
+            "waited": waited,
+            "before": None if result is None else amount(language, result.before_value, problem),
+            "after": None if result is None else amount(language, result.after_value, problem),
+            "unit": "unknown" if problem is None else problem.key.kind,
             "draft": card.draft,
             "title": title_of(language, card, problem),
             "promise": promise_of(language, card, problem),
@@ -231,15 +285,16 @@ def create_app(
     async def guard(request: Request, call_next):
         # Without Secure, the cookie may only ever travel to this computer.
         local_only = not config.secure_cookies and request.url.path != "/health"
+        mark = f"{_DEMO_MARK}\n" if config.demo else ""
         if local_only and request.url.hostname != "localhost":
-            response: Response = PlainTextResponse("Open this panel as http://localhost", 403)
+            response: Response = PlainTextResponse(f"{mark}Open this panel as http://localhost", 403)
         else:
             try:
                 response = await call_next(request)
             except Exception as error:
                 # Only the class name: the message may quote a card.
                 log.error("web_error code=%s", type(error).__name__)
-                response = PlainTextResponse("Something went wrong. / Coś poszło nie tak.", 500)
+                response = PlainTextResponse(f"{mark}Something went wrong. / Coś poszło nie tak.", 500)
         response.headers.update(_HEADERS)
         if config.secure_cookies:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -294,7 +349,8 @@ def create_app(
         target = local_path(form.get("next"))
         language = language_of(request)
         now = clock()
-        minutes = attempts.reserve(now)
+        address = address_of(request)
+        minutes = attempts.reserve(now, address)
         if minutes:
             return login_page(request, target, 429,
                               text(language, "signin.paused", minutes=minutes))
@@ -302,11 +358,11 @@ def create_app(
         try:
             if len(password) > _MAX_PASSWORD:
                 raise VerificationError
-            await run_in_threadpool(hasher.verify, config.password_hash, password)
+            await run_in_threadpool(check_password, password)
         except VerificationError:
             log.warning("web_sign_in_failed")
             return login_page(request, target, 401, text(language, "signin.wrong"))
-        attempts.forgive(now)
+        attempts.forgive(now, address)
         sessions.end(request.cookies.get(cookie_name))
         response = redirect(target)
         set_cookie(response, cookie_name, sessions.start(now))
@@ -373,8 +429,11 @@ def create_app(
         card = find_card(card_id)
         if card.status not in _HAS_WORK_ORDER:
             raise Refused(404, "error.no_work_order")
+        order = cards.work_order(card.id)
+        if config.demo:
+            order = f"> {_DEMO_MARK}\n\n{order}"
         return Response(
-            cards.work_order(card.id),
+            order,
             media_type="text/markdown",
             headers={"Content-Disposition": f'attachment; filename="work-order-{card.id}.md"'},
         )

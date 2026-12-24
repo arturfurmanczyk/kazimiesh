@@ -96,5 +96,17 @@
   "notice.day_too_old": "This date is more than 92 days ago. Check the year. Nothing was changed.",
   "signin.lost": "Your session has ended, so your answer was not saved. Nothing was changed. Sign in and try again.",
   "error.no_page": "There is no such page.",
-  "error.method": "This page cannot be used this way."
+  "error.method": "This page cannot be used this way.",
+  "demo.banner": "Demo: invented data. No real application is watched and nothing is sent.",
+  "reminder.text": "You approved {days} days ago and no release has been measured yet.",
+  "card.rejected_because": "Why it was rejected: {reason}",
+  "cause.answered": "Your answer: {answer}",
+  "result.title": "Result",
+  "result.error_rate": "Failed calls: {before} before, {after} after.",
+  "result.error_volume": "Errors a day: {before} before, {after} after.",
+  "result.repeated_work": "Calls per item: {before} before, {after} after.",
+  "result.unknown": "Value: {before} before, {after} after.",
+  "result.calls": "Calls: {before} before, {after} after.",
+  "result.period": "Days judged after the release: {first} to {last}.",
+  "result.no_value": "no data"
 }
