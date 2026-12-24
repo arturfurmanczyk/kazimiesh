@@ -426,3 +426,18 @@ def test_a_later_rollback_that_dies_anywhere(new_world, ids):
                            lambda: world.recorded[-1] != "healthy")
             assert world.recorded[-1] == "rolled_back"
             settled(world, ids)
+
+
+def test_a_later_rollback_that_was_cut_off_is_listed_as_unfinished(new_world, ids):
+    world = released(new_world(), ids)
+    world.crash_at = {4}
+    with pytest.raises(ids.Crash):
+        world.releases().roll_back(ids.COMMIT)
+    assert world.log[-1] == "after rollback" and world.unfinished("demo-shop") == [ids.COMMIT]
+
+
+def test_main_that_moved_before_a_cut_off_merge_ends_the_release(world, ids):
+    world.set(main=ids.OTHER, recorded=["merging"])
+    result = world.releases().release(ids.COMMIT)
+    failed(world, result, Code.STALE)
+    assert result.back_to_workshop and world.deploys == 0
