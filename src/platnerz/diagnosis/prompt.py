@@ -2,9 +2,11 @@
 
 import json
 from collections.abc import Sequence
+from datetime import date
 
 from platnerz.core.contracts import DayTotal, PastFix
-from platnerz.core.types import Problem
+from platnerz.core.types import Problem, ProblemKey, ProblemKind, ProblemState
+from platnerz.core.version import fingerprint
 from platnerz.diagnosis.code import MAX_HITS, MAX_LINES, visible
 from platnerz.diagnosis.measure import UNITS, highest_promise
 
@@ -131,6 +133,10 @@ TOOLS = (
     ),
 )
 
+# What the model is told while the talk goes on.
+NUDGE = "Finish with a call of propose_fix or ask_for_data."
+TURNS_LEFT = "Turns left: {turns}. Give your answer."
+
 _MAX_HISTORY = 10
 _MAX_PAST_TEXT = 1000
 
@@ -168,3 +174,11 @@ def first_message(
         ],
     }
     return "Find the cause of this problem. The data:\n" + json.dumps(data, ensure_ascii=False)
+
+
+def prompt_version(language: str) -> str:
+    """A number made of everything the model is told, so it changes with any word of it."""
+    sample = Problem(0, "demo-shop", ProblemKey(ProblemKind.ERROR_VOLUME, level="error"), ProblemState.QUEUED, 0)
+    message = first_message(sample, [DayTotal(date(2000, 1, 1), 0, 0, None)], 0,
+                            [PastFix("", None, None, None, None)])
+    return fingerprint(system_prompt(language), json.dumps(TOOLS), message, NUDGE, TURNS_LEFT)

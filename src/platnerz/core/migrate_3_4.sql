@@ -1,0 +1,16 @@
+ALTER TABLE decisions ADD COLUMN note TEXT CHECK (note IS NULL OR (decision = 'no' AND length(note) <= 500));
+ALTER TABLE cause_ratings ADD COLUMN note TEXT CHECK (length(note) <= 500);
+ALTER TABLE model_calls ADD COLUMN diagnosis_id INTEGER;
+ALTER TABLE model_calls ADD COLUMN repair_id INTEGER;
+ALTER TABLE reservations ADD COLUMN diagnosis_id INTEGER;
+ALTER TABLE reservations ADD COLUMN repair_id INTEGER;
+ALTER TABLE diagnoses ADD COLUMN engine_version TEXT;
+ALTER TABLE diagnoses ADD COLUMN prompt_version TEXT;
+ALTER TABLE diagnoses ADD COLUMN model TEXT;
+ALTER TABLE diagnoses ADD COLUMN reason TEXT;
+ALTER TABLE diagnoses ADD COLUMN card_id INTEGER;
+ALTER TABLE repairs ADD COLUMN engine_version TEXT;
+ALTER TABLE repairs ADD COLUMN prompt_version TEXT;
+ALTER TABLE repairs ADD COLUMN model TEXT;
+ALTER TABLE repairs ADD COLUMN reviewer_model TEXT;
+ALTER TABLE repairs ADD COLUMN review_rejections INTEGER;

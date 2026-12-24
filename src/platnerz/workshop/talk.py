@@ -3,10 +3,11 @@
 import json
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
-from platnerz.core.types import Card
+from platnerz.core.types import Card, CardDraft, CardKind, CardStatus, Risk
+from platnerz.core.version import fingerprint
 from platnerz.diagnosis.budget import Budget
 from platnerz.diagnosis.model import Model, Reply, Request
 from platnerz.diagnosis.prompt import TOOLS
@@ -155,3 +156,10 @@ class Talk:
 
 def _size(content: object) -> int:
     return len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
+
+
+def prompt_version() -> str:
+    """A number made of everything the author and the reviewer are told."""
+    draft = CardDraft(0, CardKind.NEEDS_DATA, "e", None, None, None, "f", Risk.LOW, None, "en")
+    card = Card(0, "demo-shop", draft, CardStatus.IN_REPAIR, datetime(2000, 1, 1, tzinfo=UTC), None, None, None)
+    return fingerprint(AUTHOR, REVIEWER, json.dumps([*AUTHOR_TOOLS, VERDICT]), task(card, RepoRules()))

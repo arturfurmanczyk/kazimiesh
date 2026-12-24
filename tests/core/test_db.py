@@ -365,6 +365,6 @@ def test_a_database_of_the_first_schema_is_refused(tmp_path):
     other = sqlite3.connect(path)
     other.executescript("CREATE TABLE problems (id INTEGER PRIMARY KEY); PRAGMA user_version = 1")
     other.close()
-    assert SCHEMA_VERSION == 3
-    with pytest.raises(DatabaseError, match="schema version 1, expected 3.*no conversion"):
+    assert SCHEMA_VERSION == 4
+    with pytest.raises(DatabaseError, match="schema version 1, expected 4.*no conversion"):
         connect(path)

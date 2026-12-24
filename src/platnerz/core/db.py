@@ -1,5 +1,9 @@
-"""The SQLite database: one schema version, opened safely."""
+"""The SQLite database: one schema version, opened safely.
 
+A database of the version before is converted when it is opened, after a copy of it was made.
+"""
+
+import os
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -8,7 +12,8 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
+CONVERTIBLE = (3,)  # older versions that can be brought to this one
 
 
 class DatabaseError(RuntimeError):
@@ -25,12 +30,15 @@ def connect(path: str | Path) -> sqlite3.Connection:
         # Without this, INSERT OR REPLACE deletes a history row without firing its trigger.
         conn.execute("PRAGMA recursive_triggers = ON")
         # Checked before the journal mode is set, so that a refused file is not changed.
-        _is_empty(conn)
+        _version(conn)
         _use_wal(conn)
         with transaction(conn):
             # Asked again under the write lock: another process may have just created it.
-            if _is_empty(conn):
+            found = _version(conn)
+            if found is None:
                 _create_schema(conn)
+            elif found != SCHEMA_VERSION:
+                _convert(conn, Path(path))
     except BaseException:
         conn.close()
         raise
@@ -62,8 +70,8 @@ def transaction(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
         raise
 
 
-def _is_empty(conn: sqlite3.Connection) -> bool:
-    """True for a database still to be created; refuses any other unknown one."""
+def _version(conn: sqlite3.Connection) -> int | None:
+    """None for a database still to be created; refuses one that cannot be used."""
     # One statement, so that both numbers come from the same snapshot.
     version, tables = conn.execute(
         "SELECT user_version,"
@@ -71,13 +79,44 @@ def _is_empty(conn: sqlite3.Connection) -> bool:
         " FROM pragma_user_version"
     ).fetchone()
     if version == 0 and tables == 0:
-        return True
-    if version != SCHEMA_VERSION:
+        return None
+    if version != SCHEMA_VERSION and version not in CONVERTIBLE:
         raise DatabaseError(
             f"unsupported database: schema version {version}, expected {SCHEMA_VERSION}; there is no"
             " conversion, so give this version a new database file"
         )
-    return False
+    return version
+
+
+def _convert(conn: sqlite3.Connection, path: Path) -> None:
+    """Change the schema of version 3, inside the open transaction. The copy comes first."""
+    try:
+        _copy_before(path)
+    except (OSError, sqlite3.Error):
+        raise DatabaseError(
+            "the database has to be converted, and a copy of it cannot be made beside it first"
+        ) from None
+    _run_script(conn, _read_sql(f"migrate_3_{SCHEMA_VERSION}.sql"))
+
+
+def _copy_before(path: Path) -> None:
+    """Copy the database as it is, with SQLite's own backup; an older copy stays."""
+    name = f"{path.name}.before-v{SCHEMA_VERSION}"
+    kept, number = path.with_name(name), 1
+    while kept.exists():
+        number += 1
+        kept = path.with_name(f"{name}-{number}")
+    partial_copy = kept.with_name(kept.name + ".part")
+    partial_copy.unlink(missing_ok=True)
+    os.close(os.open(partial_copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+    # A second connection reads what is committed; the lock of the first keeps others from writing.
+    source, copy = sqlite3.connect(path), sqlite3.connect(partial_copy)
+    try:
+        source.backup(copy)
+    finally:
+        copy.close()
+        source.close()
+    os.replace(partial_copy, kept)
 
 
 def _use_wal(conn: sqlite3.Connection) -> None:
@@ -92,14 +131,18 @@ def _use_wal(conn: sqlite3.Connection) -> None:
             time.sleep(0.05)
 
 
+def _read_sql(name: str) -> str:
+    return resources.files(__package__).joinpath(name).read_text(encoding="utf-8")
+
+
 def _read_schema() -> str:
-    return resources.files(__package__).joinpath("schema.sql").read_text(encoding="utf-8")
+    return _read_sql("schema.sql")
 
 
-def _create_schema(conn: sqlite3.Connection) -> None:
+def _run_script(conn: sqlite3.Connection, script: str) -> None:
     # Not executescript: it commits the open transaction first.
     statement = ""
-    for line in _read_schema().splitlines(keepends=True):
+    for line in script.splitlines(keepends=True):
         statement += line
         if sqlite3.complete_statement(statement):
             conn.execute(statement)
@@ -107,3 +150,7 @@ def _create_schema(conn: sqlite3.Connection) -> None:
     if statement.strip():
         conn.execute(statement)
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+
+def _create_schema(conn: sqlite3.Connection) -> None:
+    _run_script(conn, _read_schema())

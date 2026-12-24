@@ -1,4 +1,5 @@
--- Schema version 3. Days are ISO text, times are UTC ISO text ending in Z.
+-- Schema version 4. A change here needs a script migrate_N_M.sql as well.
+-- Days are ISO text, times are UTC ISO text ending in Z.
 -- The CHECK lists repeat the values of the enums in types.py.
 
 CREATE TABLE fetches (
@@ -90,6 +91,7 @@ CREATE TABLE decisions (
     decision TEXT NOT NULL CHECK (decision IN ('yes', 'no', 'later')),
     reason TEXT CHECK (reason IN ('wrong_cause', 'not_a_problem', 'not_worth_it', 'already_fixed')),
     decided_at TEXT NOT NULL CHECK (decided_at GLOB '????-??-??T??:??:??*Z' AND datetime(decided_at) IS NOT NULL),
+    note TEXT CHECK (note IS NULL OR (decision = 'no' AND length(note) <= 500)),
     CHECK ((reason IS NOT NULL) = (decision = 'no'))
 ) STRICT;
 
@@ -97,7 +99,8 @@ CREATE TABLE cause_ratings (
     id INTEGER PRIMARY KEY,
     card_id INTEGER NOT NULL REFERENCES cards (id),
     rating TEXT NOT NULL CHECK (rating IN ('yes', 'no', 'unknown')),
-    rated_at TEXT NOT NULL CHECK (rated_at GLOB '????-??-??T??:??:??*Z' AND datetime(rated_at) IS NOT NULL)
+    rated_at TEXT NOT NULL CHECK (rated_at GLOB '????-??-??T??:??:??*Z' AND datetime(rated_at) IS NOT NULL),
+    note TEXT CHECK (length(note) <= 500)
 ) STRICT;
 
 CREATE TABLE verdicts (
@@ -122,7 +125,9 @@ CREATE TABLE model_calls (
     input_tokens INTEGER NOT NULL,
     output_tokens INTEGER NOT NULL,
     cost_microusd INTEGER NOT NULL CHECK (cost_microusd >= 0),
-    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
+    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL),
+    diagnosis_id INTEGER,
+    repair_id INTEGER
 ) STRICT;
 
 -- The scheduled jobs that have started. finished_at stays empty when the process died.
@@ -141,7 +146,9 @@ CREATE TABLE reservations (
     app_id TEXT NOT NULL,
     problem_id INTEGER,
     cost_microusd INTEGER NOT NULL CHECK (cost_microusd >= 0),
-    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
+    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL),
+    diagnosis_id INTEGER,
+    repair_id INTEGER
 ) STRICT;
 
 -- A diagnosis that was started. Without an end it was cut off, by a restart for one, and its
@@ -153,7 +160,12 @@ CREATE TABLE diagnoses (
     slot TEXT NOT NULL, -- the weekly time it belongs to
     calls INTEGER NOT NULL DEFAULT 0, -- paid ones, and those still under way
     started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
-    ended_at TEXT CHECK (ended_at IS NULL OR (ended_at GLOB '????-??-??T??:??:??*Z' AND datetime(ended_at) IS NOT NULL))
+    ended_at TEXT CHECK (ended_at IS NULL OR (ended_at GLOB '????-??-??T??:??:??*Z' AND datetime(ended_at) IS NOT NULL)),
+    engine_version TEXT,
+    prompt_version TEXT,
+    model TEXT,
+    reason TEXT, -- how it ended; empty while it runs or when the process died
+    card_id INTEGER
 ) STRICT;
 
 -- How the last try of a week went for an application. Without a failure it is not run again.
@@ -224,7 +236,12 @@ CREATE TABLE repairs (
     started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
     finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL)),
     reason TEXT,
-    attempts INTEGER NOT NULL DEFAULT 0
+    attempts INTEGER NOT NULL DEFAULT 0,
+    engine_version TEXT,
+    prompt_version TEXT,
+    model TEXT,
+    reviewer_model TEXT,
+    review_rejections INTEGER
 ) STRICT;
 
 -- Messages to the owner, each written down before it is sent and sent until it arrives.
