@@ -48,12 +48,17 @@ class SqliteQueue:
             found = [(key, _find(window, key, today, expected)) for key in window.keys()]
             # A fixed order, so that equal data give equal ids.
             for key, finding in sorted(found, key=lambda pair: pair[0].fingerprint()):
-                if not finding.qualifies:
-                    continue
                 row = stored.get(key.fingerprint())
-                if row is None:
+                if row is not None and row["state"] == ProblemState.SOLVED:
+                    returns = self._came_back(row, key, today)
+                elif not finding.qualifies:
+                    continue
+                elif row is None:
                     self._insert(app_id, key, finding.first_seen)
-                elif self._returns(row, finding.measure):
+                    continue
+                else:
+                    returns = self._grew(row, finding.measure)
+                if returns:
                     self._conn.execute(
                         "UPDATE problems SET state = 'queued', rejected_measure = NULL WHERE id = ?",
                         (row["id"],),
@@ -118,18 +123,26 @@ class SqliteQueue:
              key.code_location, key.level, first_seen.isoformat()),
         )
 
-    def _returns(self, row: sqlite3.Row, measure: float) -> bool:
-        """Whether a rejected or solved problem has grown enough to be queued again."""
-        if row["state"] == ProblemState.REJECTED:
-            return row["rejected_measure"] is not None and measure >= 2 * row["rejected_measure"]
-        if row["state"] == ProblemState.SOLVED:
-            helped = self._conn.execute(
-                "SELECT v.before_value FROM verdicts v JOIN cards c ON c.id = v.card_id"
-                " WHERE c.problem_id = ? AND v.verdict = 'helped' ORDER BY v.id DESC LIMIT 1",
-                (row["id"],),
-            ).fetchone()
-            return helped is not None and helped[0] is not None and measure >= helped[0]
-        return False
+    def _grew(self, row: sqlite3.Row, measure: float) -> bool:
+        """Whether a rejected problem has grown enough to be queued again."""
+        return (row["state"] == ProblemState.REJECTED and row["rejected_measure"] is not None
+                and measure >= 2 * row["rejected_measure"])
+
+    def _came_back(self, row: sqlite3.Row, key: ProblemKey, today: date) -> bool:
+        """Whether a solved problem is there again, judged only on days after its fix was judged."""
+        helped = self._conn.execute(
+            "SELECT v.before_value, v.last_day FROM verdicts v JOIN cards c ON c.id = v.card_id"
+            " WHERE c.problem_id = ? AND v.verdict = 'helped' ORDER BY v.id DESC LIMIT 1",
+            (row["id"],),
+        ).fetchone()
+        if helped is None or helped["before_value"] is None:
+            return False
+        # Older days still hold the bug that was fixed.
+        first = max(today - timedelta(days=_WINDOW_DAYS), date.fromisoformat(helped["last_day"]) + timedelta(days=1))
+        window = load_window(self._conn, row["app_id"], first, today - timedelta(days=1))
+        # No "clear rise" for an expected code: these days are too few, and before_value is the bar.
+        finding = _find(window, key, today, ())
+        return finding.qualifies and finding.measure >= helped["before_value"]
 
 
 def _problem(row: sqlite3.Row) -> Problem:

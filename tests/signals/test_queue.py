@@ -222,7 +222,7 @@ def test_a_rejected_problem_returns_at_twice_the_measure(conn, queue):
     assert one(conn, queue, 20)[1] == "queued"
 
 
-def verdict(conn, problem, kind, before_value):
+def verdict(conn, problem, kind, before_value, last_day="2026-01-14"):
     with transaction(conn):
         card = conn.execute(
             "INSERT INTO cards (app_id, problem_id, kind, evidence, fix, risk, status, created_at)"
@@ -230,23 +230,83 @@ def verdict(conn, problem, kind, before_value):
         ).lastrowid
         conn.execute(
             "INSERT INTO verdicts (card_id, verdict, before_value, first_day, last_day, final, decided_at)"
-            " VALUES (?, ?, ?, '2026-01-01', '2026-01-14', 1, '2026-01-15T00:00:00Z')", (card, kind, before_value))
+            " VALUES (?, ?, ?, '2026-01-01', ?, 1, '2026-01-15T00:00:00Z')", (card, kind, before_value, str(last_day)))
 
 
 def test_a_solved_problem_returns_at_the_value_before_the_fix(conn, queue):
     problem, _ = one(conn, queue, 10)
     verdict(conn, problem, "helped", 100.0)
-    verdict(conn, problem, "helped", 1.0)     # the last one counts: 28 errors in 28 days
+    verdict(conn, problem, "helped", 1.0)     # the last one counts: 16 errors in the 16 days after it
     verdict(conn, problem, "no_change", 0.0)
     queue.set_state(problem, ProblemState.SOLVED)
-    assert one(conn, queue, 27)[1] == "solved"
-    assert one(conn, queue, 28)[1] == "queued"
+    assert one(conn, queue, 15)[1] == "solved"
+    assert one(conn, queue, 16)[1] == "queued"
 
 
 def test_a_solved_problem_without_a_verdict_stays_solved(conn, queue):
     problem, _ = one(conn, queue, 10)
     queue.set_state(problem, ProblemState.SOLVED)
     assert one(conn, queue, 1000)[1] == "solved"
+
+
+def rate_days(bad):
+    return [calls(n, 90) for n in range(1, 29)] + [calls(n, 10 if n in bad else 0, error="boom") for n in bad]
+
+
+def volume_days(bad):
+    return [logged(n, 10) for n in bad]
+
+
+def work_days(bad):
+    return work(*bad)
+
+
+def solve(conn, queue, rows, before_value):
+    """A problem found in these rows, fixed, and judged up to the fourth day ago."""
+    save(conn, rows)
+    queue.refresh("demo-shop", TODAY)
+    (problem,) = queue.top("demo-shop", 10)
+    verdict(conn, problem.id, "helped", before_value, last_day=ago(4))
+    queue.set_state(problem.id, ProblemState.SOLVED)
+
+
+def state_after(conn, queue, rows):
+    save(conn, rows)
+    queue.refresh("demo-shop", TODAY)
+    return conn.execute("SELECT state FROM problems").fetchone()[0]
+
+
+KINDS = [
+    # rows with the bug on given days, and the value of a bug that ran `length` days of 28
+    pytest.param(rate_days, lambda length: length * 10 / (90 * 28 + 10 * length), id="error_rate"),
+    pytest.param(volume_days, lambda length: length * 10 / 28, id="error_volume"),
+    pytest.param(work_days, lambda length: 5.0, id="repeated_work"),
+]
+
+
+@pytest.mark.parametrize("length", [5, 10, 13])
+@pytest.mark.parametrize("rows, value", KINDS)
+def test_a_solved_problem_ignores_the_days_up_to_the_verdict(conn, queue, rows, value, length):
+    old = list(range(length + 3, 3, -1))  # ends on the last judged day
+    solve(conn, queue, rows(old), value(length))
+    assert state_after(conn, queue, rows(old)) == "solved"
+    assert state_after(conn, queue, rows(old + [3, 2, 1])) == "queued"
+
+
+@pytest.mark.parametrize("rows, too_little", [
+    (rate_days, [calls(n, 90) for n in (1, 2, 3)] + [calls(1, 4, error="boom")]),
+    (volume_days, [logged(1, 4)]),
+    (work_days, work(2, 1)),
+])
+def test_a_solved_problem_must_meet_the_entry_threshold_again(conn, queue, rows, too_little):
+    solve(conn, queue, rows([9, 8, 7]), 0.001)
+    assert state_after(conn, queue, too_little) == "solved"
+
+
+def test_a_solved_problem_looks_back_28_days_at_most(conn, queue):
+    solve(conn, queue, volume_days([10, 9, 8]), 1.0)
+    save(conn, [logged(n, 10) for n in (31, 30, 29)], first=40, last=29)
+    assert state_after(conn, queue, []) == "solved"
 
 
 @pytest.mark.parametrize("state", [ProblemState.HAS_CARD, ProblemState.MANUAL])
