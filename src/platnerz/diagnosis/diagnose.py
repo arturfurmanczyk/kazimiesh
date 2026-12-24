@@ -1,0 +1,208 @@
+"""Finds the cause of one problem with a model, and does so for the first problems in the queue."""
+
+import json
+import logging
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
+
+from platnerz.core.contracts import CardStore, PastFix, ProblemQueue, SignalStore
+from platnerz.core.settings import AppSettings, Settings
+from platnerz.core.types import CardDraft, CardStatus, Problem, ProblemState
+from platnerz.diagnosis.answer import ANSWER_TOOLS, WrongAnswer, card_from_answer, card_without_cause
+from platnerz.diagnosis.budget import Budget, BudgetReached
+from platnerz.diagnosis.code import CodeReader
+from platnerz.diagnosis.measure import describe, highest_promise, least_possible, measure
+from platnerz.diagnosis.model import Model, ModelError, Reply, Request
+from platnerz.diagnosis.prompt import SYSTEM, TOOLS, first_message
+from platnerz.diagnosis.tools import ReadingTools, ToolError
+
+MAX_TURNS = 25
+MAX_TOKENS = 8000
+MAX_CALLS_PER_TURN = 10
+DAYS = 28
+MAX_LOOKED_AT = 20  # problems in one run, also those that fail without a cost
+PAUSE_DAYS = 14  # after a diagnosis that gave no card
+
+_ACTIVE = (CardStatus.OPEN, CardStatus.LATER, CardStatus.IN_REPAIR, CardStatus.MEASURING)
+# Added to every estimate for the parts of a prompt that the service writes itself.
+_EXTRA_TOKENS = 1000
+
+_log = logging.getLogger(__name__)
+
+
+class DiagnosisError(RuntimeError):
+    """No card could be made; str() is a reason code."""
+
+
+def diagnose(
+    problem: Problem,
+    app: AppSettings,
+    signals: SignalStore,
+    history: Sequence[PastFix],
+    reader: CodeReader,
+    model: Model,
+    budget: Budget,
+    now: datetime,
+) -> CardDraft:
+    """Return a card. Raises BudgetReached, ModelError or DiagnosisError when there is none."""
+    if problem.app_id != app.id:
+        raise DiagnosisError("wrong_application")
+    today = now.astimezone(UTC).date()
+    totals = signals.totals(problem, today - timedelta(days=DAYS), today - timedelta(days=1))
+    kind = problem.key.kind
+    value = measure(kind, totals)
+    if not value:
+        raise DiagnosisError("no_data")
+    if highest_promise(value) < least_possible(kind):
+        raise DiagnosisError("too_small")  # no promise could be accepted, so do not pay for an answer
+    facts = describe(kind, totals)
+    tools = ReadingTools(reader)
+    talk = _Talk(model, budget, problem, now, first_message(problem, totals, value, history))
+
+    wrong_answers = missing_answers = 0
+    for turns_left in reversed(range(MAX_TURNS)):
+        reply = talk.ask()
+        if reply.stop in ("refusal", "model_context_window_exceeded"):
+            raise DiagnosisError(reply.stop)
+        if reply.stop not in ("tool_use", "end_turn"):
+            # Cut short or not in the agreed form: thrown away and asked once more.
+            missing_answers += 1
+        elif not reply.calls:
+            missing_answers += 1
+            talk.add(reply, "Finish with a call of propose_fix or ask_for_data.")
+        else:
+            # The answer is looked at before the other calls run: lines read in this same turn
+            # do not count, because the model has not seen them yet.
+            answer = next((call for call in reply.calls if call.name in ANSWER_TOOLS), None)
+            refusal = ""
+            if answer is not None:
+                try:
+                    return card_from_answer(
+                        answer.name, answer.input, problem=problem, app=app, value=value, facts=facts,
+                        reader=reader, tools=tools,
+                    )
+                except WrongAnswer as error:
+                    wrong_answers += 1
+                    refusal = str(error)
+            results = []
+            for number, call in enumerate(reply.calls):
+                failed = True
+                if call is answer:
+                    text = refusal
+                elif call.name in ANSWER_TOOLS:
+                    text = "only_one_answer"
+                elif number >= MAX_CALLS_PER_TURN:
+                    text = "too_many_calls_at_once"
+                else:
+                    try:
+                        text, failed = tools.run(call.name, call.input), False
+                    except ToolError as error:
+                        text = str(error)
+                results.append(
+                    {"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": failed}
+                )
+            if turns_left <= 3:
+                results[-1]["content"] += f"\n\nTurns left: {turns_left}. Give your answer."
+            talk.add(reply, results)
+        if wrong_answers > 1 or missing_answers > 1:
+            break
+    return card_without_cause(problem, app, facts, reader)
+
+
+def run(
+    app: AppSettings,
+    queue: ProblemQueue,
+    cards: CardStore,
+    signals: SignalStore,
+    reader: CodeReader,
+    model: Model,
+    budget: Budget,
+    settings: Settings,
+    now: datetime,
+) -> int:
+    """Diagnose the first problems of one application and return the number of new cards.
+
+    Only one `run` may work on a database at a time; the caller holds the lock. Two at once could
+    pass the monthly limit and pay twice for the same problem.
+
+    A problem whose last diagnosis gave no card rests for PAUSE_DAYS, and the next takes its place.
+    A failure that cost nothing takes no place either. The run ends when the model service is down."""
+    free = settings.max_open_cards - cards.open_count()
+    if free <= 0:
+        return 0
+    queue.refresh(app.id, now.astimezone(UTC).date())
+    known_cards = cards.list()
+    with_card = {card.draft.problem_id for card in known_cards if card.status in _ACTIVE}
+    resting = {
+        problem_id
+        for problem_id, called_at in budget.last_calls(app.id, now - timedelta(days=PAUSE_DAYS)).items()
+        if not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
+    }
+    places = min(free, settings.problems_per_diagnosis)
+    made = paid = looked_at = 0
+    # Resting problems and those with a card are passed over and not counted.
+    for problem in queue.top(app.id, MAX_LOOKED_AT + len(with_card | resting)):
+        # Asked again each time: a diagnosis takes minutes and costs money.
+        if paid == places or looked_at == MAX_LOOKED_AT or cards.open_count() >= settings.max_open_cards:
+            break
+        if problem.id in resting and problem.id not in with_card:
+            continue
+        spent = budget.spent(now)
+        try:
+            if problem.id not in with_card:
+                looked_at += 1
+                draft = diagnose(
+                    problem, app, signals, cards.history(problem.id), reader, model, budget, now
+                )
+                cards.create(app.id, draft, now)
+                made += 1
+            # Also for a card whose problem was left in the queue by an interrupted run.
+            queue.set_state(problem.id, ProblemState.HAS_CARD)
+        except BudgetReached as error:
+            _log.warning("diagnosis stopped: %s", error)
+            break
+        except (DiagnosisError, ModelError) as error:
+            if isinstance(error, ModelError) and error.service_down:
+                _log.warning("diagnosis stopped: %s", error)
+                break
+            _log.warning("diagnosis failed: problem %d, %s", problem.id, error)
+        except Exception as error:
+            # Only the type: the message of an unknown error may contain anything.
+            _log.error("diagnosis failed: problem %d, %s", problem.id, type(error).__name__)
+        paid += budget.spent(now) > spent
+    return made
+
+
+class _Talk:
+    """The conversation with the model. It only grows, and knows an upper bound of its size in tokens."""
+
+    def __init__(self, model: Model, budget: Budget, problem: Problem, now: datetime, message: str):
+        self._model = model
+        self._budget = budget
+        self._problem = problem
+        self._now = now
+        self._messages: list[dict] = [{"role": "user", "content": message}]
+        # A token is at least one byte of UTF-8, so the number of bytes is never too low.
+        self._most_tokens = _size([SYSTEM, TOOLS, message]) + _EXTRA_TOKENS
+
+    def ask(self) -> Reply:
+        return self._budget.call(
+            self._model,
+            Request(SYSTEM, TOOLS, tuple(self._messages), MAX_TOKENS),
+            prompt_tokens=self._most_tokens,
+            app_id=self._problem.app_id,
+            problem_id=self._problem.id,
+            now=self._now,
+        )
+
+    def add(self, reply: Reply, content: str | list[dict]) -> None:
+        if reply.content:
+            self._messages.append({"role": "assistant", "content": reply.content})
+        self._messages.append({"role": "user", "content": content})
+        # From here on the service has counted all but the newest message.
+        usage = reply.usage
+        self._most_tokens = usage.prompt_tokens + usage.output_tokens + _size(content) + _EXTRA_TOKENS
+
+
+def _size(content: object) -> int:
+    return len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
