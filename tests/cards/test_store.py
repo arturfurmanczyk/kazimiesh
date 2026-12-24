@@ -249,3 +249,46 @@ def test_history_is_newest_last(cards, conn):
         PastFix(first.draft.fix, cause, Decision.NO, RejectReason.WRONG_CAUSE, None),
         PastFix("second try", cause, Decision.YES, None, Verdict.HELPED),
     ]
+
+
+# --- the owner's note ----------------------------------------------------------------------------
+
+
+def test_a_note_is_kept_with_a_no_and_with_a_rating(cards):
+    card = make(cards, 1)
+    cards.rate_cause(card.id, CauseRating.NO, NOW, "  the cache, not the search \r\n really ")
+    cards.decide(card.id, Decision.NO, NOW, RejectReason.WRONG_CAUSE, "see the cache")
+    record = cards.record(card.id)
+    assert record.cause_note == "the cache, not the search \n really"
+    assert record.reject_note == "see the cache"
+
+
+def test_an_empty_note_is_no_note_and_the_newest_rating_counts(cards):
+    card = make(cards, 1)
+    cards.rate_cause(card.id, CauseRating.NO, NOW, "first")
+    cards.rate_cause(card.id, CauseRating.YES, NOW, "   ")
+    assert cards.record(card.id).cause_note is None
+
+
+@pytest.mark.parametrize("length,kept", [(500, True), (501, False)])
+def test_a_note_has_a_limit(cards, length, kept):
+    card = make(cards, 1)
+    if kept:
+        cards.rate_cause(card.id, CauseRating.NO, NOW, "x" * length)
+    else:
+        with pytest.raises(ValueError, match="note"):
+            cards.decide(card.id, Decision.NO, NOW, RejectReason.WRONG_CAUSE, "x" * length)
+        assert cards.get(card.id).status == CardStatus.OPEN  # nothing was saved
+
+
+def test_a_note_belongs_to_a_no(cards):
+    card = make(cards, 1)
+    with pytest.raises(ValueError, match="note"):
+        cards.decide(card.id, Decision.YES, NOW, None, "text")
+
+
+def test_a_note_never_reaches_what_the_model_is_given(cards):
+    card = make(cards, 1)
+    cards.rate_cause(card.id, CauseRating.NO, NOW, "SECRET-NOTE")
+    cards.decide(card.id, Decision.NO, NOW, RejectReason.WRONG_CAUSE, "SECRET-NOTE")
+    assert "SECRET-NOTE" not in repr(cards.history(1)) + cards.work_order(card.id)

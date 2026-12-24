@@ -224,5 +224,8 @@
   "repair.own_fault": "Zawiódł sam warsztat.",
   "status.change": "Gotowe zmiany czekające na Twoją decyzję",
   "change.waits": "Gotowa zmiana czeka na Twoją decyzję",
-  "change.quote": "„{text}”"
+  "change.quote": "„{text}”",
+  "note.label": "Twoja uwaga (nieobowiązkowa). Widzisz ją tylko Ty.",
+  "note.yours": "Twoja uwaga: {note}",
+  "notice.note_too_long": "Uwaga jest za długa, więc nic nie zapisano."
 }

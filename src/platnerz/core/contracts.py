@@ -59,6 +59,8 @@ class CardRecord:
     reject_reason: RejectReason | None
     approved_on: date | None  # the day of the yes
     result: CardResult | None
+    cause_note: str | None = None  # the owner's words with the newest rating
+    reject_note: str | None = None  # and with the no
 
 
 @runtime_checkable
@@ -119,11 +121,12 @@ class CardStore(Protocol):
         decision: Decision,
         now: datetime,
         reason: RejectReason | None = None,
+        note: str | None = None,
     ) -> Card:
         """Written by S4, called by S2 and S3: record yes, no with a reason, or later."""
         ...
 
-    def rate_cause(self, card_id: int, rating: CauseRating, now: datetime) -> None:
+    def rate_cause(self, card_id: int, rating: CauseRating, now: datetime, note: str | None = None) -> None:
         """Written by S4, called by S2 and S3: record whether the named cause was right."""
         ...
 

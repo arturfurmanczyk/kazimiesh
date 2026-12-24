@@ -22,6 +22,7 @@ from platnerz.core.types import (
     RejectReason,
     Risk,
     move,
+    owner_note,
 )
 
 START = datetime.fromisoformat("2026-03-01T08:00:00Z")
@@ -34,6 +35,8 @@ class FakeCards:
         self.cards: dict[int, Card] = {}
         self.decisions: list[tuple[int, Decision, RejectReason | None]] = []
         self.ratings: list[tuple[int, CauseRating]] = []
+        self.notes: list[str] = []
+        self.said: dict[tuple[str, int], str | None] = {}
         self.releases: list[tuple[int, str | None, date | None]] = []
         self.past: dict[int, list[PastFix]] = {}
         self.records: dict[int, CardRecord] = {}
@@ -52,7 +55,10 @@ class FakeCards:
     def list(self, status: CardStatus | None = None):
         return [c for c in self.cards.values() if status is None or c.status == status]
 
-    def decide(self, card_id, decision, now, reason=None) -> Card:
+    def decide(self, card_id, decision, now, reason=None, note=None) -> Card:
+        if owner_note(note):
+            self.notes.append(owner_note(note))
+            self.said["reject", card_id] = owner_note(note)
         if (reason is not None) != (decision == Decision.NO):
             raise ValueError("a reason belongs to no, and only to no")
         card = self.cards[card_id]
@@ -67,7 +73,10 @@ class FakeCards:
         self.decisions.append((card_id, decision, reason))
         return card
 
-    def rate_cause(self, card_id, rating, now) -> None:
+    def rate_cause(self, card_id, rating, now, note=None) -> None:
+        if owner_note(note):
+            self.notes.append(owner_note(note))
+        self.said["cause", card_id] = owner_note(note)
         self.ratings.append((card_id, rating))
 
     def set_release(self, card_id, *, version=None, day=None) -> Card:
@@ -89,7 +98,8 @@ class FakeCards:
             return self.records[card_id]
         rating = next((r for c, r in reversed(self.ratings) if c == card_id), None)
         reason = next((r for c, _, r in reversed(self.decisions) if c == card_id and r), None)
-        return CardRecord(rating, reason, None, None)
+        return CardRecord(rating, reason, None, None, self.said.get(("cause", card_id)),
+                          self.said.get(("reject", card_id)))
 
     def history(self, problem_id: int, *, before_card: int | None = None):
         return self.past.get(problem_id, [])

@@ -172,6 +172,17 @@ class Card:
     release_day: date | None
 
 
+NOTE_LIMIT = 500  # characters of the owner's note
+
+
+def owner_note(text: str | None) -> str | None:
+    """The owner's own words about a card: trimmed, or None. They never go to a model or a log."""
+    note = (text or "").replace("\r\n", "\n").strip()
+    if len(note) > NOTE_LIMIT:
+        raise ValueError("note_too_long")
+    return note or None
+
+
 class NotAllowed(ValueError):
     """A card cannot move between these two states."""
 

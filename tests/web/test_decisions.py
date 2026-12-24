@@ -122,3 +122,23 @@ def test_a_release_the_store_refuses(panel):
     panel.cards.set_release = refuse
     answer = panel.post("/cards/3/release", version="1.0")
     assert "could not be saved" in answer.text and "internal words" not in answer.text
+
+
+def test_a_note_is_saved_with_a_no_and_with_a_rating_and_shown_on_the_card(panel):
+    panel.post("/cards/1/cause", rating="no", note="Look at the cache <b>")
+    page = panel.post("/cards/1/decision", decision="no", reason="wrong_cause", note="Not the search").text
+    assert "Look at the cache &lt;b&gt;" in page and "Not the search" in page
+    assert panel.cards.notes == ["Look at the cache <b>", "Not the search"]
+
+
+def test_a_note_that_is_too_long_saves_nothing(panel):
+    page = panel.post("/cards/1/cause", rating="no", note="x" * 501).text
+    assert "too long" in page
+    assert panel.cards.ratings == []
+
+
+def test_the_note_does_not_reach_the_logs(panel, caplog):
+    caplog.set_level("DEBUG")
+    panel.post("/cards/1/cause", rating="no", note="SECRET-NOTE")
+    panel.post("/cards/1/decision", decision="no", reason="wrong_cause", note="SECRET-NOTE")
+    assert "SECRET-NOTE" not in caplog.text

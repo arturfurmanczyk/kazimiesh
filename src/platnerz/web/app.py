@@ -33,10 +33,12 @@ from platnerz.core.types import (
     CardStatus,
     CauseRating,
     Decision,
+    NOTE_LIMIT,
     NotAllowed,
     Problem,
     ProblemKind,
     RejectReason,
+    owner_note,
 )
 from platnerz.core.words import day as written_day
 from platnerz.web.diff import parse, visible_text
@@ -110,6 +112,14 @@ class WebConfig:
                 ip_network(self.trusted_proxy, strict=False)
             except ValueError:
                 raise ValueError("trusted_proxy: expected an address or a network") from None
+
+
+def _too_long(note: str | None) -> bool:
+    try:
+        owner_note(note)
+    except ValueError:
+        return True
+    return False
 
 
 def create_app(
@@ -449,6 +459,7 @@ def create_app(
             today=clock().date().isoformat(),
             reasons=list(RejectReason),
             ratings=list(CauseRating),
+            note_limit=NOTE_LIMIT,
             work=desk.work(card) if desk else None,
             takes=bool(desk and desk.workshop_takes(card)),
             **view(language_of(request), card),
@@ -494,8 +505,11 @@ def create_app(
                 reason = RejectReason(form.get("reason", ""))
             except ValueError:
                 return answer(session, card, "notice.need_reason")
+        note = form.get("note") if decision == Decision.NO else None
+        if _too_long(note):
+            return answer(session, card, "notice.note_too_long")
         try:
-            decided = cards.decide(card.id, decision, clock(), reason)
+            decided = cards.decide(card.id, decision, clock(), reason, note)
         except NotAllowed:
             return answer(session, card, "notice.already_decided")
         except ValueError:
@@ -580,8 +594,10 @@ def create_app(
             return answer(session, card, "notice.bad_input")
         if card.draft.cause is None:
             return answer(session, card, "notice.bad_input")
+        if _too_long(form.get("note")):
+            return answer(session, card, "notice.note_too_long")
         try:
-            cards.rate_cause(card.id, rating, clock())
+            cards.rate_cause(card.id, rating, clock(), form.get("note"))
         except ValueError:
             return answer(session, card, "notice.not_saved")
         return answer(session, card, "notice.cause_saved")

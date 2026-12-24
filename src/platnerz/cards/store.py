@@ -31,6 +31,7 @@ from platnerz.core.types import (
     Risk,
     Verdict,
     move,
+    owner_note,
 )
 
 LATER_DAYS = 30
@@ -139,7 +140,11 @@ class SqliteCards:
         decision: Decision,
         now: datetime,
         reason: RejectReason | None = None,
+        note: str | None = None,
     ) -> Card:
+        note = owner_note(note)
+        if note is not None and decision != Decision.NO:
+            raise ValueError("a note belongs only to a no")
         if (reason is not None) != (decision == Decision.NO):
             raise ValueError("a reason is needed for no, and only for no")
         target = {
@@ -163,20 +168,21 @@ class SqliteCards:
                 (status, hidden, card_id),
             )
             self._conn.execute(
-                "INSERT INTO decisions (card_id, decision, reason, decided_at) VALUES (?, ?, ?, ?)",
-                (card_id, decision, reason, decided_at),
+                "INSERT INTO decisions (card_id, decision, reason, decided_at, note) VALUES (?, ?, ?, ?, ?)",
+                (card_id, decision, reason, decided_at, note),
             )
             if decision == Decision.NO:
                 # In the same transaction: the card and its problem change together or not at all.
                 reject()
         return self._card(card_id)
 
-    def rate_cause(self, card_id: int, rating: CauseRating, now: datetime) -> None:
+    def rate_cause(self, card_id: int, rating: CauseRating, now: datetime, note: str | None = None) -> None:
+        note = owner_note(note)
         with transaction(self._conn):
             self._card(card_id)
             self._conn.execute(
-                "INSERT INTO cause_ratings (card_id, rating, rated_at) VALUES (?, ?, ?)",
-                (card_id, rating, utc_text(now)),
+                "INSERT INTO cause_ratings (card_id, rating, rated_at, note) VALUES (?, ?, ?, ?)",
+                (card_id, rating, utc_text(now), note),
             )
 
     def set_release(
@@ -253,6 +259,8 @@ class SqliteCards:
             _optional(RejectReason, reason),
             None if approved is None else read_utc(approved).date(),
             result,
+            self._newest("SELECT note FROM cause_ratings WHERE card_id = ?", card_id),
+            self._newest("SELECT note FROM decisions WHERE card_id = ? AND decision = 'no'", card_id),
         )
 
     def _newest(self, query: str, card_id: int) -> str | None:

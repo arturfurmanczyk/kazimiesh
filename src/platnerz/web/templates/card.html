@@ -12,6 +12,7 @@
 
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
+{% if record.reject_note %}<p class="text">{{ t("note.yours", note=record.reject_note) }}</p>{% endif %}
 
 {% if record.result %}
 <section class="panel">
@@ -67,6 +68,8 @@
         <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required> {{ t("reason." ~ reason) }}</label>
         {% endfor %}
       </fieldset>
+      <label for="no-note">{{ t("note.label") }}</label>
+      <textarea id="no-note" name="note" maxlength="{{ note_limit }}" rows="2"></textarea>
       <button name="decision" value="no">{{ t("decide.confirm_no") }}</button>
     </form>
   </details>
@@ -121,8 +124,11 @@
   <h2 id="cause-question">{{ t("cause.question") }}</h2>
   <p><small>{{ t("cause.hint") }}</small></p>
   {% if record.cause_rating %}<p>{{ t("cause.answered", answer=t("cause." ~ record.cause_rating)) }}</p>{% endif %}
+  {% if record.cause_note %}<p class="text">{{ t("note.yours", note=record.cause_note) }}</p>{% endif %}
   <form method="post" action="/cards/{{ card.id }}/cause" class="row" aria-labelledby="cause-question">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="cause-note">{{ t("note.label") }}</label>
+    <textarea id="cause-note" name="note" maxlength="{{ note_limit }}" rows="2"></textarea>
     {% for rating in ratings %}
     <button name="rating" value="{{ rating }}">{{ t("cause." ~ rating) }}</button>
     {% endfor %}
