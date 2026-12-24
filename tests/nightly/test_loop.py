@@ -181,3 +181,11 @@ def test_the_message_about_new_cards_is_not_lost_with_an_interrupted_run(tmp_pat
     assert again(2).made == 0 and messages.sent == [("cards", 1, URL)]
     again(4)
     assert messages.sent == [("cards", 1, URL)]  # told once
+
+
+def test_the_night_compares_an_export_with_the_time_after_the_fetch(tmp_path):
+    calendar = Calendar(tmp_path)
+    started = calendar.at(2, 30) - timedelta(days=1, hours=2, minutes=30, seconds=10)
+    report = night(calendar.settings, calendar.conn, calendar.fetch_of, started,
+                   clock=lambda: calendar.at(0, 0))
+    assert report.failed == ()

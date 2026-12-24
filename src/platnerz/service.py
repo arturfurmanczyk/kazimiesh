@@ -218,7 +218,7 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
                     try:
                         if job == "night":
                             night(config.settings, conn, _fetcher(*files), clock(),
-                                  notifier=telegram, panel_url=address)
+                                  notifier=telegram, panel_url=address, clock=clock)
                         else:
                             failure = week(config.settings, conn, model, clock(),
                                            notifier=telegram, panel_url=address).failure

@@ -61,6 +61,7 @@ def night(
     *,
     notifier: Notifier | None = None,
     panel_url: str = "",
+    clock: Callable[[], datetime] | None = None,
 ) -> NightReport:
     """Collect the export of every application, rank its problems and measure its releases."""
     today = now.astimezone(UTC).date()
@@ -70,7 +71,7 @@ def night(
     failed, measured = [], 0
     for app in settings.apps:
         try:
-            collected = collect(conn, app, signals, fetch_of(app), now)
+            collected = collect(conn, app, signals, fetch_of(app), now, clock=clock)
             if collected.error:
                 _log.warning("collect failed: app %s, %s", app.id, collected.error)
                 failed.append(app.id)

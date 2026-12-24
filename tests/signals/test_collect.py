@@ -185,3 +185,11 @@ def test_an_export_of_days_that_are_not_over_is_refused(conn, today):
     """A day in the future would move the window of the queue past all real days."""
     assert run(conn, lambda: demo_export(today, days=1)) == CollectResult("future_period")
     assert covered(conn) == 0
+
+
+def test_a_fetch_that_ends_after_midnight_is_not_from_the_future(conn):
+    started = datetime(2026, 1, 30, 23, 59, 50, tzinfo=UTC)
+    printed = lambda: demo_export(date(2026, 1, 31), days=2)  # its last day is 30 January
+    assert collect(conn, APP, SqliteSignals(conn), printed, started).error == "future_period"
+    after = lambda: datetime(2026, 1, 31, 0, 0, 5, tzinfo=UTC)
+    assert collect(conn, APP, SqliteSignals(conn), printed, started, clock=after).error is None

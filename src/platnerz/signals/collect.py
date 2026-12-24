@@ -134,6 +134,8 @@ def collect(
     store: SignalStore,
     fetch: Callable[[], str],
     now: datetime,
+    *,
+    clock: Callable[[], datetime] | None = None,
 ) -> CollectResult:
     """Download and store one export. A failure is recorded too."""
     try:
@@ -145,7 +147,9 @@ def collect(
     if export.header.service_name != app.id:
         return _failed(conn, app, now, "wrong_application")
     # Only full past days: a day ahead would move the window of the queue past every real day.
-    if export.header.last_day >= now.astimezone(UTC).date():
+    # Against the time after the fetch: it may have begun before midnight and ended after it.
+    fetched = now if clock is None else clock()
+    if export.header.last_day >= fetched.astimezone(UTC).date():
         return _failed(conn, app, now, "future_period")
     # A broken export would replace good days with quiet ones. One without any row is quiet.
     if export.rejected and not export.rows:
