@@ -49,7 +49,7 @@ class ReadingTools:
         except CodeError as error:
             raise ToolError(str(error)) from None
         if more:
-            text += "\nThere is more. Use a narrower pattern."
+            text += "\nThis result is incomplete: a limit was reached. Use a narrower pattern."
         size = len(text.encode("utf-8"))
         if size > MAX_RESULT_BYTES:
             raise ToolError("result_too_large")

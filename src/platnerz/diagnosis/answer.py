@@ -1,12 +1,10 @@
 """Checks the final answer of the model and turns it into a card."""
 
-import math
-import re
 from typing import Any
 
 from platnerz.core.settings import AppSettings
 from platnerz.core.types import CardDraft, CardKind, Confidence, Problem, ProblemKind, Promise, Risk
-from platnerz.diagnosis.code import CodeError, CodeReader, canonical, visible
+from platnerz.diagnosis.code import CodeError, CodeReader, canonical, visible, without_line
 from platnerz.diagnosis.measure import highest_promise, least_possible
 from platnerz.diagnosis.risk import decide_risk
 from platnerz.diagnosis.tools import ReadingTools
@@ -17,7 +15,6 @@ MAX_TEXT = 4000
 MAX_FILES = 30
 MAX_PATH = 300
 
-_LINE_NUMBER = re.compile(r":[0-9]+\Z")
 _COMMON = {"evidence": str, "files": list, "changes_existing_test": bool, "risk": str}
 _FIELDS = {
     "propose_fix": _COMMON | {"cause": str, "cause_path": str, "cause_line": int, "confidence": str,
@@ -35,6 +32,12 @@ _RECORD = {
 }
 
 
+_WRONG_FILE = (
+    "Each entry of files must be the exact path of one existing file, or a plain path of a new file in an"
+    " existing folder. No folders and no patterns."
+)
+
+
 class WrongAnswer(ValueError):
     """The answer is refused; str() tells the model what to correct."""
 
@@ -46,12 +49,15 @@ def card_from_answer(
     """Return the card, or raise WrongAnswer. `value` and `facts` are measured by code."""
     fields = _checked(given, _FIELDS[name])
     evidence = f"{facts}\n\n{_text(fields, 'evidence')}"
-    files = _files(fields["files"])
+    places = _files(fields["files"], reader)
+    files = list(places)
     opinion = _choice(fields, "risk", Risk)
     if name == "ask_for_data":
         record = _text(fields, "record")
         risk = _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion)
-        return CardDraft(problem.id, CardKind.NEEDS_DATA, evidence, None, None, None, record, risk, None)
+        return CardDraft(
+            problem.id, CardKind.NEEDS_DATA, evidence, None, None, None, _with_files(record, places), risk, None
+        )
 
     cause, fix = _text(fields, "cause"), _text(fields, "fix")
     path, line = _cause(fields["cause_path"], fields["cause_line"], reader, tools)
@@ -61,7 +67,7 @@ def card_from_answer(
     )
     return CardDraft(
         problem.id, CardKind.FIX, evidence, cause, f"{path}:{line}",
-        _choice(fields, "confidence", Confidence), fix, risk, promise,
+        _choice(fields, "confidence", Confidence), _with_files(fix, places), risk, promise,
     )
 
 
@@ -82,7 +88,8 @@ def card_without_cause(problem: Problem, app: AppSettings, facts: str, reader: C
 
 def _risk(problem, app, reader, files, texts, changes_test, opinion) -> Risk:
     if problem.key.code_location:
-        files = [*files, _LINE_NUMBER.sub("", problem.key.code_location)]
+        # Written by the application, so it may lie outside the code: read it as a text.
+        texts = [*texts, problem.key.code_location]
     return decide_risk(app, reader, files, texts, changes_existing_test=changes_test, opinion=opinion)
 
 
@@ -113,16 +120,27 @@ def _choice(fields: dict, name: str, kind):
         raise WrongAnswer(f"{name} must be low, medium or high.") from None
 
 
-def _files(files: list) -> list[str]:
+def _files(files: list, reader: CodeReader) -> dict[str, str]:
+    """Give the plain name of every file and what it is, as CodeReader.place says."""
     if not files or len(files) > MAX_FILES:
         raise WrongAnswer(f"files must name from 1 to {MAX_FILES} files.")
+    places: dict[str, str] = {}
     for path in files:
-        if (
-            not isinstance(path, str) or not path.strip() or len(path) > MAX_PATH or not path.isprintable()
-            or path.startswith(("/", "\\")) or ".." in canonical(path).split("/")
-        ):
-            raise WrongAnswer("files must be plain paths from the root of the code.")
-    return files
+        if not isinstance(path, str) or len(path) > MAX_PATH or not path.isprintable():
+            raise WrongAnswer(_WRONG_FILE)
+        path = without_line(path)
+        try:
+            places[canonical(path)] = reader.place(path)
+        except CodeError:
+            raise WrongAnswer(_WRONG_FILE) from None
+    return places
+
+
+def _with_files(text: str, places: dict[str, str]) -> str:
+    """Add the list of files, so that the person who decides sees it."""
+    notes = {"file": "", "new": " (new)", "hidden": " (not shown to the model)"}
+    lines = [f"- {path}{notes[place]}" for path, place in places.items()]
+    return "\n".join([f"{text}\n\nFiles named for this change:", *lines])
 
 
 def _cause(path: str, line: int, reader: CodeReader, tools: ReadingTools) -> tuple[str, int]:
@@ -141,6 +159,7 @@ def _cause(path: str, line: int, reader: CodeReader, tools: ReadingTools) -> tup
 
 def _promise(target: int | float, value: float, kind: ProblemKind) -> Promise:
     least = least_possible(kind)
-    if not math.isfinite(target) or not least <= target <= highest_promise(value):
+    # Also false for NaN; a comparison takes numbers of any size.
+    if not least <= target <= highest_promise(value):
         raise WrongAnswer(f"promise must be at least {least} and at most highest_promise.")
     return Promise(target=float(target))

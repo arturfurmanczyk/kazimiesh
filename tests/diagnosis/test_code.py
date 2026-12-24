@@ -78,7 +78,6 @@ def test_refuses_junctions(root, monkeypatch):
     monkeypatch.setattr(code.os.path, "isjunction", lambda path: str(path).endswith("shop"))
     reader = CodeReader(root)
     assert refused(reader.read, "shop/cart.py", 1, 1) == "link"
-    assert reader.list_files("*").paths == ("main.py",)
 
 
 @pytest.mark.skipif(os.name != "nt", reason="junctions exist only on Windows")
@@ -91,16 +90,43 @@ def test_refuses_a_real_junction(root, tmp_path):
     assert reader.list_files("*").paths == ("main.py", "shop/cart.py")
 
 
-def test_refuses_a_file_replaced_by_a_link_after_the_check(root, tmp_path, monkeypatch):
-    real_open = os.open
+def replace_by_link(place: Path, target: Path):
+    """Swap a file or folder for a link, or on Windows a folder for a junction."""
+    place.rename(place.with_name("old"))
+    if os.name == "nt" and target.is_dir():
+        import _winapi
 
-    def swap(path, flags, *args, **kwargs):
-        os.unlink(path)
-        link(tmp_path / "outside.txt", Path(path))
-        return real_open(path, flags, *args, **kwargs)
+        _winapi.CreateJunction(str(target), str(place))
+    else:
+        link(target, place)
 
-    monkeypatch.setattr(code.os, "open", swap)
-    assert refused(CodeReader(root).read, "main.py", 1, 1) in ("link", "unreadable")
+
+@pytest.mark.parametrize("swapped", ["shop/cart.py", "shop"])
+def test_a_link_put_in_place_after_the_check_is_not_followed(root, tmp_path, monkeypatch, swapped):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "cart.py").write_text("OUTSIDE\n", encoding="utf-8")
+    real = code._read_bytes
+
+    def late(*args):
+        monkeypatch.setattr(code, "_read_bytes", real)
+        replace_by_link(root / swapped, outside / "cart.py" if swapped.endswith(".py") else outside)
+        return real(*args)
+
+    monkeypatch.setattr(code, "_read_bytes", late)
+    assert refused(CodeReader(root).read, "shop/cart.py", 1, 1) in ("link", "unreadable")
+
+
+def test_a_folder_swapped_for_a_link_is_not_listed(root, tmp_path, monkeypatch):
+    real = code._list_folder
+
+    def late(start, parts):
+        if parts == ["shop"]:
+            replace_by_link(root / "shop", tmp_path)
+        return real(start, parts)
+
+    monkeypatch.setattr(code, "_list_folder", late)
+    assert "shop/outside.txt" not in CodeReader(root).list_files("*").paths
 
 
 @pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
@@ -113,6 +139,7 @@ def test_a_named_pipe_does_not_block(root):
     ".git/config", ".GIT/config", "sub/.git", ".env", ".env.local", ".ENV", "sub/.envrc", "prod.env",
     "server.key", "server.PEM", "cert.crt", "store.p12", "id_rsa", "id_ed25519.pub", ".ssh/config",
     ".npmrc", ".git-credentials", "credentials.json", "secrets.yaml",
+    "prod.env.local", "app.env.production",
 ])
 def test_hides_secrets(root, path):
     file = root / path
@@ -124,12 +151,31 @@ def test_hides_secrets(root, path):
     assert path not in {hit.path for hit in reader.search("needle", "*").hits}
 
 
-@pytest.mark.parametrize("text", [KEY, 'KEY = "' + KEY.replace("\n", "\\n") + '"\n'])
+BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7"
+
+
+@pytest.mark.parametrize("text", [
+    KEY.replace("A" * 64, BODY),
+    'KEY = "' + KEY.replace("A" * 64, BODY).replace("\n", "\\n") + '"\n',
+    f"key: |\n{' ' * 40}-----BEGIN PRIVATE KEY-----\n{' ' * 40}{BODY}\n",
+    f'K = (\n    "-----BEGIN RSA PRIVATE KEY-----\\n"\n    "{BODY[:26]}"\n    "{BODY[26:]}\\n"\n)\n',
+    f"K = '-----BEGIN EC PRIVATE KEY-----\\n' +\n  '{BODY}'\n",
+    f"-----BEGIN PGP PRIVATE KEY BLOCK-----\nVersion: GnuPG v2\n\n{BODY}\n",
+    f"-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-128-CBC,AB01\n\n{BODY}\n",
+    f'"-----BEGIN RSA PRIVATE KEY-----\\nProc-Type: 4,ENCRYPTED\\nDEK-Info: AES-128-CBC,AB\\n\\n{BODY}"',
+])
 def test_hides_a_file_with_a_private_key_inside(root, text):
     (root / "notes.txt").write_text(text + "needle", encoding="utf-8")
     reader = CodeReader(root)
     assert refused(reader.read, "notes.txt", 1, 1) == "hidden"
     assert "notes.txt" not in {hit.path for hit in reader.search("needle", "*").hits}
+
+
+def test_code_that_only_mentions_a_key_is_shown(root):
+    (root / "pem.py").write_text(
+        'HEAD = "-----BEGIN PRIVATE KEY-----"\nif not text.startswith(HEAD): raise ValueError("no key in file 1")\n',
+        encoding="utf-8")
+    assert CodeReader(root).read("pem.py", 1, 2).total == 2
 
 
 def test_hides_large_and_binary_files(root):
@@ -201,6 +247,45 @@ def test_a_loose_path_means_every_file_that_fits(root):
         assert reader.files_meant([path]) == {path: ["shop/cart.py"]}
     assert reader.files_meant(["cart.py", "shop/new.py", "", "sub/.env"]) == {
         "cart.py": ["main/cart.py", "shop/cart.py"], "shop/new.py": [], "": [], "sub/.env": None}
+
+
+def test_a_loose_path_may_be_a_folder_or_a_pattern(root):
+    (root / "shop" / "billing").mkdir()
+    (root / "shop" / "billing" / "core.py").touch()
+    billing = ["shop/billing/core.py"]
+    shop = ["shop/billing/core.py", "shop/cart.py"]
+    for path, files in {
+        "shop": shop, "shop/": shop, "app/shop": shop, "billing": billing, "shop/billing/*.py": billing,
+        "billing/*": billing, "shop/cart.py:3": shop[1:], " `shop/cart.py:3:7` ": shop[1:], "*.none": [],
+    }.items():
+        assert CodeReader(root).files_meant([path]) == {path: files}, path
+
+
+def test_the_place_of_a_change(root):
+    reader = CodeReader(root)
+    for path, place in {"shop/cart.py": "file", "shop/new.py": "new", "new.py": "new", ".env": "hidden"}.items():
+        assert reader.place(path) == place
+    for path in ("shop", "none/new.py", "shop/*.py", "Shop/new.py", "shop/Cart.py", "shop/\u0430uth.py", "shop/a b.py",
+                 "shop/new.py.", "../x.py", "/x.py", "C:x.py", "main.py/x.py", "", "shop/.env*"):
+        refused(reader.place, path)
+
+
+def test_a_search_lists_each_folder_once(root, monkeypatch):
+    for number in range(50):
+        (root / "shop" / f"f{number}.py").touch()
+    listed = []
+    real = code._list_folder
+    monkeypatch.setattr(code, "_list_folder", lambda *args: listed.append(1) or real(*args))
+    monkeypatch.setattr(code.os, "listdir", lambda *args: listed.append(1) or [])
+    assert len(CodeReader(root).search("needle", "*").hits) == 2
+    assert len(listed) == 2
+
+
+def test_a_search_stops_after_its_time(root, monkeypatch):
+    ticks = iter(range(0, 1000, 4))
+    monkeypatch.setattr(code.time, "monotonic", lambda: next(ticks))
+    result = CodeReader(root).search("needle", "*")
+    assert result.more and len(result.hits) < 2
 
 
 def test_a_cut_list_of_files_leaves_a_doubt(root, monkeypatch):

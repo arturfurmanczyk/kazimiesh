@@ -37,7 +37,8 @@ _TEXT = {"type": "string"}
 _FILES = {
     "type": "array",
     "items": _TEXT,
-    "description": "Every file that would be changed or added, also tests, as paths from the root of the code.",
+    "description": "Every file that would be changed or added, also tests, as paths from the root of the code."
+    " One file for each entry, no folders or patterns; a new file must be in an existing folder.",
 }
 _CHANGES_TEST = {
     "type": "boolean",

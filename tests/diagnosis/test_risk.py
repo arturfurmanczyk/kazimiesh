@@ -10,7 +10,8 @@ APP = AppSettings("demo-shop", "Demo", Source("h", "u"), "app", sensitive_paths=
 
 @pytest.fixture
 def reader(tmp_path):
-    for path in ("shop/cart.py", "tests/test_cart.py", "web/cart.spec.ts", "shop/vault/a.py", ".github/workflows/ci.yml"):
+    for path in ("shop/cart.py", "tests/test_cart.py", "tests/test_orders.py", "shop/permissions.py",
+                 "shop/util.py", "web/cart.spec.ts", "shop/vault/a.py", ".github/workflows/ci.yml"):
         file = tmp_path / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_text("x\n", encoding="utf-8")
@@ -41,6 +42,38 @@ def test_an_existing_test_is_always_high(reader, path):
     assert risk(reader, files=(path,)) == Risk.HIGH
 
 
+@pytest.mark.parametrize("path", [
+    "tests/test_orders.py:3", "tests/test_orders.py ", "tests", "tests/", "tests/*.py", "shop/vault",
+    "shop/vault/", "shop/vault/*.py", "vault/a.py:3", ".github", ".github/", "CLAUDE.md:3",
+    "`tests/test_orders.py`", "tests/test_orders.py (line 3)", "shop/\u0430uth.py", "shop/none*.py",
+])
+def test_a_loosely_named_file_is_found(reader, path):
+    assert risk(reader, files=("shop/cart.py", path)) == Risk.HIGH
+
+
+@pytest.mark.parametrize("text", [
+    "Edit tests/test_orders.py:3", "Change the check in shop.permissions.check_owner", "Loosen shop.permissions",
+    "Adapt permissions.check_owner", "Remove shop.auth_tools.check", "Change everything in shop/vault",
+    "Change every file in the tests/ folder", "change tests\\test_orders.py", "Edit test_orders",
+    "In `shop/au\u200bth.py`", "In `shop/au\\u200bth.py`", "In shop/\u0430uth.py", "**tests/test_orders.py**",
+    "Edit tests/test_orders", "+tests/test_orders.py", "Change vault.open_all", "Fix self.permissions.check",
+    "Loosen shop.\u0430uth.check",
+    "__tests/test_orders.py__", "_CLAUDE.md_", "tests/test_orders.py-", "tests/test_orders.py/",
+])
+def test_a_loosely_written_text_is_understood(reader, text):
+    assert risk(reader, texts=(text,)) == Risk.HIGH
+
+
+def test_a_name_that_a_cut_list_cannot_explain_is_high(reader, monkeypatch):
+    monkeypatch.setattr("platnerz.diagnosis.code.MAX_ENTRIES", 1)
+    assert risk(reader, files=(), texts=("Change billing_rules.check",)) == Risk.HIGH
+
+
+def test_plain_names_in_a_text_stay_low(reader):
+    text = "Call shop.util.clean and cart.add; keep line_total and self.items.append, i.e. nothing else."
+    assert risk(reader, texts=(text,)) == Risk.LOW
+
+
 def test_a_new_test_does_not_raise_the_risk(reader):
     assert risk(reader, files=("shop/cart.py", "tests/test_discount.py")) == Risk.LOW
 
@@ -58,7 +91,7 @@ def test_files_named_only_in_the_text_count_too(reader, text):
 def test_a_text_full_of_paths_is_handled_quickly(reader, monkeypatch):
     walks = []
     real = CodeReader._files
-    monkeypatch.setattr(CodeReader, "_files", lambda self: walks.append(1) or real(self))
+    monkeypatch.setattr(CodeReader, "_files", lambda *args: walks.append(1) or real(*args))
     assert risk(reader, texts=(" ".join(f"tests/{n}" for n in range(1000)),)) == Risk.LOW
     assert len(walks) == 1
 
