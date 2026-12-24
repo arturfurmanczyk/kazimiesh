@@ -84,7 +84,7 @@ def render(card: Card, problem: Problem) -> str:
             f"{_MEASURE[key.kind]} The 28 days before the release are compared with the days"
             " after it; the day of the release counts in neither. At least 7 days after it are needed."
             " The fix counts as helping only if the value was above the promise in each of the"
-            " last two weeks before the release.",
+            " last two weeks before the release, on days that span at least 5 days.",
         ]
     parts += ["## Prohibitions", "\n".join(f"- {line}" for line in PROHIBITIONS)]
     return "\n\n".join(parts) + "\n"

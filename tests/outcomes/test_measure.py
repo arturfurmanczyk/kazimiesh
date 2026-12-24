@@ -264,8 +264,22 @@ def test_an_honest_fix_is_helped(kind, before_day, after_day, target):
     assert first_verdict(kind, before_day, after_day, target) == Verdict.HELPED
 
 
-@pytest.mark.parametrize("length", [2, 3])
-@pytest.mark.parametrize("start", [3, 10, 15, 22, 25])
+@pytest.mark.parametrize("length", [2, 3, 4])
+@pytest.mark.parametrize("start", [3, 10, 15, 18, 19, 20, 22, 24])
+@pytest.mark.parametrize("last, expected", [(22, Verdict.NOT_ENOUGH_DATA), (23, Verdict.HELPED)])
+def test_the_days_above_the_promise_must_span_5_days(last, expected):
+    # Day 19 is in the first week before the release, days 22 and 23 are in the second.
+    above = (19, last)
+    cases = [
+        (RATE, lambda i: (100, 100 if i in above else 1, None), lambda i: (100, 1, None), 0.02),
+        (WORK, lambda i: (320 if i in above else 20, 0, 10), lambda i: (20, 0, 10), 3),
+        (VOLUME, lambda i: (None, 500 if i in above else int(i % 3 == 0), None),
+         lambda i: (None, int(i % 3 == 0), None), 1),
+    ]
+    for kind, before_day, after_day, target in cases:
+        assert first_verdict(kind, before_day, after_day, target) == expected, kind
+
+
 def test_an_incident_that_ended_by_itself_is_never_helped(start, length):
     incident = range(start, start + length)
     cases = [

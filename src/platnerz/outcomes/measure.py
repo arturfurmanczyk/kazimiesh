@@ -15,13 +15,16 @@ Enough data, without which there is no verdict:
 
 Helped: the value after is within the promise and below the value before, and
 - the problem was alive right before the release: in each of the last two weeks before it the
-  value was above the promise (for error_volume the mean per day);
+  value was above the promise (for error_volume the mean per day), and the days above it in
+  those two weeks span at least 5 days, from the first to the last;
 - error_rate: no day after has errors with unknown calls;
 - error_volume with a median: the mean per day after, without its worst day, is within the
   promise too.
 Worse: the value after is 1.5 times the value before or more.
 Otherwise no change. But when the problem was not alive, or errors after have unknown calls,
 the result is not enough data: the fix cannot be blamed.
+
+The numbers cannot tell a fix from an application that is switched off or unused.
 """
 
 from collections.abc import Callable, Sequence
@@ -40,6 +43,7 @@ MIN_ERRORS = 5
 MIN_VOLUME_DAYS = 14  # in each period
 MIN_EXPECTED_ERROR_DAYS = 5  # for errors that come on less than every other day
 MIN_WORK_DAYS = 3
+MIN_ALIVE_SPAN = 5  # days; a short incident is not a lasting problem
 
 _WORSE = Fraction(3, 2)
 
@@ -119,7 +123,13 @@ def _alive(
         found = value([d for d in before if first <= d.day < first + timedelta(days=7)])
         if found is None or found <= target:
             return False
-    return True
+    # Each day alone, so that an incident across the border of the two weeks does not count twice.
+    above = [
+        d.day
+        for d in before
+        if d.day >= release_day - timedelta(days=14) and (value([d]) or 0) > target
+    ]
+    return (max(above) - min(above)).days + 1 >= MIN_ALIVE_SPAN
 
 
 def _ratio(part: int, whole: int) -> Fraction | None:
