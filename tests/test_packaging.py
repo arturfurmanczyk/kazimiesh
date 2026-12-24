@@ -58,3 +58,27 @@ def test_the_demo_gets_the_language():
     services = yaml.safe_load(read("compose.yaml"))["services"]
     for name in ("demo", "service"):
         assert services[name]["environment"]["PLATNERZ_LANGUAGE"] == "${PLATNERZ_LANGUAGE:-en}"
+
+
+def test_only_the_tester_reaches_docker_and_it_holds_nothing_else():
+    main, loop, tester = (yaml.safe_load(read(name)) for name in ("compose.yaml", "compose.loop.yaml", "compose.tester.yaml"))
+    for name in ("compose.yaml", "compose.loop.yaml"):
+        assert "docker.sock" not in read(name) and "DOCKER_HOST" not in read(name)
+    (service,) = tester["services"].values()
+    assert service["network_mode"] == "none" and "secrets" not in service and "secrets" not in tester
+    text = read("compose.tester.yaml")
+    assert "/data" not in text and "KEY" not in text and "/config:" not in text
+    dockerfile = read("Dockerfile")
+    stage = dockerfile[dockerfile.index("AS tester"):dockerfile.index("AS runtime")]
+    assert "docker-cli" in stage and "requirements" not in stage
+    assert dockerfile.count("docker-cli") == 1 and dockerfile.rindex("FROM ") < dockerfile.index("AS runtime")
+    # The keys to production and the key of the model are never in one container.
+    live = main["services"]["service"]["secrets"]
+    release = loop["services"]["releases"]["secrets"]
+    assert set(live) & set(release) == {"known_hosts"} and "ports" not in loop["services"]["releases"]
+    assert "secrets" not in loop["services"]["service"]
+
+
+def test_git_is_in_the_images_that_need_it():
+    dockerfile = read("Dockerfile")
+    assert "FROM with-git AS test" in dockerfile and "FROM with-git AS runtime" in dockerfile

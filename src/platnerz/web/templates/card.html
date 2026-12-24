@@ -54,7 +54,7 @@
   <form method="post" action="/cards/{{ card.id }}/decision">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <button class="primary" name="decision" value="yes">{{ t("decide.yes") }}</button>
-    <small>{{ t("decide.yes_hint") }}</small>
+    <small>{{ t("decide.yes_hint_workshop" if takes else "decide.yes_hint") }}</small>
   </form>
   <details>
     <summary>{{ t("decide.no") }}</summary>
@@ -77,16 +77,34 @@
 </section>
 {% endif %}
 
+{% if work %}
+<section class="panel" id="workshop">
+  <h2>{{ t("work.title") }}</h2>
+  {% if work.state != "off" %}<p>{{ t("work." ~ work.state) }}</p>{% endif %}
+  {% if work.reason and work.state in ("later", "stopped") %}<p class="notice">{{ t("repair." ~ work.reason) }}<small>{{ t("work.code", code=work.code, attempts=work.attempts) }}</small></p>{% endif %}
+  {% for item in work.changes %}
+  <p><a class="button{% if item.decidable and not item.answer and card.status == 'in_repair' %} primary{% endif %}" href="/cards/{{ card.id }}/changes/{{ item.change.commit }}">{{ t("change.title") }} {{ item.change.commit[:8] }} · {{ t("change.state." ~ (item.last_step or ("outdated" if item.outdated else ("replaced" if not item.newest else ("unfit" if not item.change.releasable else (item.answer or "waiting")))))) }}</a></p>
+  {% endfor %}
+  {% if work.can_ask_again %}
+  <form method="post" action="/cards/{{ card.id }}/again">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>{{ t("work.again") }}</button>
+    <small>{{ t("work.again_hint") }}</small>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 {% if has_work_order %}
 <section class="panel">
   <h2>{{ t("order.title") }}</h2>
-  <p><a class="button{% if card.status == 'in_repair' %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
+  <p><a class="button{% if card.status == 'in_repair' and (not work or work.state == "off") %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
   {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
   {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
   {% if card.status == "in_repair" %}
   <form method="post" action="/cards/{{ card.id }}/release">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p>{{ t("release.help") }}</p>
+    <p>{{ t("release.help_workshop" if work and work.state != "off" else "release.help") }}</p>
     <label for="version">{{ t("release.version") }}</label>
     <input id="version" name="version" maxlength="100" autocomplete="off">
     <label for="day">{{ t("release.day") }}</label>

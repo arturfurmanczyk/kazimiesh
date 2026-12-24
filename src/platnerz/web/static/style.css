@@ -10,6 +10,8 @@
   --on-accent: #ffffff;
   --warn: #9b1c1c;
   --note: #e7f0fb;
+  --added: #dff3e4;
+  --removed: #fbe3e3;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -23,6 +25,8 @@
     --on-accent: #08200f;
     --warn: #ffa8a8;
     --note: #1b2a3d;
+    --added: #143822;
+    --removed: #47201f;
   }
 }
 * { box-sizing: border-box; }
@@ -134,3 +138,33 @@ fieldset { border: 1px solid var(--line); border-radius: .5rem; margin: 0; }
   text-align: center;
 }
 .cards a .reminder { color: var(--warn); font-weight: 600; }
+.warning {
+  background: var(--surface);
+  border: 2px solid var(--warn);
+  border-radius: .5rem;
+  color: var(--warn);
+  font-weight: 600;
+  padding: .5rem 1rem;
+}
+.warning p, .warning ul { margin: .25rem 0; }
+.steps { margin: 0; padding-left: 1.5rem; }
+.steps li { margin-bottom: .5rem; }
+.step-failed strong, .step-rolled_back strong { color: var(--warn); }
+.file { margin-bottom: 1rem; }
+.file summary { text-align: left; margin: 0; }
+.file summary code { display: inline; }
+.count { color: var(--muted); font-weight: 400; white-space: nowrap; }
+.diff {
+  margin: 0;
+  padding: .5rem 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 0;
+  font: .85rem/1.45 ui-monospace, Consolas, Menlo, monospace;
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.diff span { display: block; padding: 0 .5rem 0 1.75rem; text-indent: -1.25rem; }
+.diff .hunk { color: var(--muted); border-top: 1px solid var(--line); }
+.diff .add { background: var(--added); }
+.diff .del { background: var(--removed); }

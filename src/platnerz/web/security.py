@@ -24,7 +24,7 @@ MAX_FORM_BYTES = 16_384
 
 _COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 # The only places a redirect may lead to. Anything else becomes "/".
-_LOCAL_PATH = re.compile(r"/|/cards/[0-9]{1,18}")
+_LOCAL_PATH = re.compile(r"/|/cards/[0-9]{1,18}(/changes/[0-9a-f]{40})?")
 
 
 class Refused(Exception):

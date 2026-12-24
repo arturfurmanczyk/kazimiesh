@@ -15,6 +15,19 @@ RUN pip install --no-cache-dir --require-hashes -r requirements-test.lock
 ENV PYTHONPATH=/app/src
 USER app
 
+# The only part that reaches a Docker engine. It has no package beside the Docker client, no key and
+# no database; see "Isolation" in README.md.
+FROM base AS tester
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends docker-cli \
+    && rm -rf /var/lib/apt/lists/*
+COPY src/platnerz/__init__.py /app/src/platnerz/__init__.py
+COPY src/platnerz/workshop /app/src/platnerz/workshop
+ENV PYTHONPATH=/app/src
+USER app
+ENTRYPOINT ["python", "-m", "platnerz.workshop.tester"]
+
+# The last stage: what a build without a target gives.
 FROM with-git AS runtime
 # Only what the service needs; the test packages stay out.
 COPY requirements.lock ./
@@ -26,7 +39,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY src/platnerz /app/src/platnerz
 # A new named volume takes the owner of the folder in the image.
-RUN mkdir /data && chown app:app /data && python -m compileall -q /app/src
+RUN mkdir /data /release && chown app:app /data /release && python -m compileall -q /app/src
 ENV PYTHONPATH=/app/src PLATNERZ_BIND=0.0.0.0
 USER app
 EXPOSE 8000

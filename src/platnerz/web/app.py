@@ -11,7 +11,7 @@ import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -24,6 +24,8 @@ from starlette.exceptions import HTTPException
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
+from platnerz.changes.desk import ChangeDesk
+from platnerz.changes.store import ChangeView
 from platnerz.core.contracts import CardStore
 from platnerz.core.types import (
     REMIND_DAYS,
@@ -37,6 +39,7 @@ from platnerz.core.types import (
     RejectReason,
 )
 from platnerz.core.words import day as written_day
+from platnerz.web.diff import parse
 from platnerz.web.security import (
     SESSION_LIFE,
     Attempts,
@@ -115,8 +118,9 @@ def create_app(
     clock: Callable[[], datetime],
     *,
     problem_of: Callable[[int], Problem | None] | None = None,
+    desk: ChangeDesk | None = None,
 ) -> FastAPI:
-    """Build the panel.
+    """Build the panel. `desk` gives the changes of the workshop; without it there are none.
 
     `problem_of` gives the problem of a card by its id. With it a card is named after
     the operation and error, and its promise is written in the right unit.
@@ -224,6 +228,18 @@ def create_app(
     def lost(card_id: str) -> RedirectResponse:
         """Ask to sign in again, say that nothing was saved, then return to the card."""
         return redirect(f"/login?next={local_path(f'/cards/{card_id}')}&lost=1")
+
+    def find_change(card_id: str, commit: str) -> tuple[Card, ChangeView]:
+        """Give a change only at the address of its own card and its exact commit."""
+        card = find_card(card_id)
+        view = desk.change(card, commit) if desk and re.fullmatch(r"[0-9a-f]{40}", commit) else None
+        if view is None:
+            raise Refused(404, "error.no_change")
+        return card, view
+
+    def moment_of(language: str, moment: datetime) -> str:
+        utc = moment.astimezone(UTC)
+        return f"{written_day(language, utc.date())}, {utc:%H:%M} UTC"
 
     def find_card(card_id: str) -> Card:
         # At most 18 digits, so that the number fits in the database.
@@ -429,6 +445,8 @@ def create_app(
             today=clock().date().isoformat(),
             reasons=list(RejectReason),
             ratings=list(CauseRating),
+            work=desk.work(card) if desk else None,
+            takes=bool(desk and desk.workshop_takes(card)),
             **view(language_of(request), card),
         )
 
@@ -481,7 +499,67 @@ def create_app(
         if decision == Decision.LATER and decided.hidden_until:
             day = written_day(language_of(request), decided.hidden_until)
             return answer(session, card, "notice.later", day=day)
+        if decision == Decision.YES and desk and desk.workshop_takes(decided):
+            return answer(session, card, "notice.yes_workshop")
         return answer(session, card, f"notice.{decision}")
+
+    @app.get("/cards/{card_id}/changes/{commit}")
+    async def change_page(request: Request, card_id: str, commit: str):
+        if session_of(request) is None:
+            wanted = local_path(request.url.path)
+            return redirect("/login" if wanted == "/" else f"/login?next={wanted}")
+        card, shown = find_change(card_id, commit)
+        language = language_of(request)
+        return page(
+            request, "change.html", notice=take_notice(request), change=shown, files=parse(shown.material.diff),
+            sensitive=desk.sensitive_files(shown), releases_on=desk.releases_on(card.app_id),
+            can_decide=desk.can_decide(card, shown), saved=moment_of(language, shown.saved_at),
+            steps=[(step, moment_of(language, moment)) for step, moment in shown.steps], **view(language, card),
+        )
+
+    @app.get("/cards/{card_id}/changes/{commit}/patch")
+    async def patch(request: Request, card_id: str, commit: str):
+        if session_of(request) is None:
+            return redirect("/login")
+        card, shown = find_change(card_id, commit)
+        return Response(
+            shown.material.diff, media_type="text/plain",
+            headers={"Content-Disposition": f'attachment; filename="card-{card.id}-{commit[:12]}.patch"'})
+
+    @app.post("/cards/{card_id}/changes/{commit}/decision")
+    async def decide_change(request: Request, card_id: str, commit: str):
+        """The commit stands in the address of the form, so a yes can only mean the diff that was shown."""
+        changed = await change(request)
+        if changed is None:
+            return lost(card_id)
+        session, form = changed
+        card, shown = find_change(card_id, commit)
+        acts = {"approve": desk.approve, "reject": desk.reject, "roll_back": desk.roll_back}
+        decision = form.get("decision", "")
+        if decision not in acts:
+            session.notice = ("notice.bad_input", {})
+        else:
+            try:
+                acts[decision](card, shown, clock())
+                session.notice = (f"notice.change_{decision}", {})
+            except NotAllowed:
+                session.notice = ("notice.change_moved_on", {})
+        return redirect(f"/cards/{card.id}/changes/{commit}")
+
+    @app.post("/cards/{card_id}/again")
+    async def write_again(request: Request, card_id: str):
+        changed = await change(request)
+        if changed is None:
+            return lost(card_id)
+        session, _ = changed
+        card = find_card(card_id)
+        try:
+            if desk is None:
+                raise NotAllowed
+            desk.again(card, clock())
+        except NotAllowed:
+            return answer(session, card, "notice.not_again")
+        return answer(session, card, "notice.again")
 
     @app.post("/cards/{card_id}/cause")
     async def rate_cause(request: Request, card_id: str):

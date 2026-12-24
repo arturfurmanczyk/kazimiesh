@@ -11,21 +11,29 @@ import pytest
 
 from platnerz import service
 from platnerz.cards.store import SqliteCards
-from platnerz.core.types import CardKind, CardStatus, Verdict
+from platnerz.changes.store import SqliteChanges
+from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
 from platnerz.demo.run import build, demo
 from platnerz.signals.queue import SqliteQueue
 
 
 @pytest.mark.parametrize("now", ["2026-03-10T09:00:00Z", "2027-01-01T00:00:00Z", "2026-12-24T23:59:59Z"])
 def test_the_demo_shows_every_state(tmp_path, now):
-    conn, settings = build(tmp_path, datetime.fromisoformat(now))
+    conn, settings, _ = build(tmp_path, datetime.fromisoformat(now))
     cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
     status = {card.id: card for card in cards.list()}
-    assert len(status) == 5
+    assert len(status) == 6
     waiting = {card.draft.kind for card in cards.list(CardStatus.OPEN)}
     assert waiting == {CardKind.FIX, CardKind.NEEDS_DATA}
-    (in_repair,) = cards.list(CardStatus.IN_REPAIR)
-    assert (datetime.fromisoformat(now).date() - cards.record(in_repair.id).approved_on).days >= 60
+    taken_back, ready = cards.list(CardStatus.IN_REPAIR)
+    assert (datetime.fromisoformat(now).date() - cards.record(taken_back.id).approved_on).days >= 60
+    changes = SqliteChanges(conn)
+    ((view,), (waits,)) = changes.of_card(taken_back.id), changes.of_card(ready.id)
+    assert [str(step) for step, _ in view.steps] == ["merging", "merged", "deployed", "rolled_back"]
+    assert view.code == "health_failed" and waits.decidable and waits.answer is None
+    helped = next(c for c in cards.list(CardStatus.CLOSED) if cards.record(c.id).result.verdict == Verdict.HELPED)
+    (view,) = changes.of_card(helped.id)
+    assert [str(step) for step, _ in view.steps] == ["merging", "merged", "deployed", "healthy"]
     verdicts = sorted(cards.record(card.id).result.verdict for card in cards.list(CardStatus.CLOSED))
     assert verdicts == [Verdict.HELPED, Verdict.NOT_ENOUGH_DATA]
     conn.close()
@@ -64,7 +72,7 @@ def test_the_demo_runs_as_a_command(tmp_path):
             token = page.text.split('name="csrf" value="')[1].split('"')[0]
             browser.post("/login", data={"csrf": token, "password": password})
             listed = browser.get("/").text
-            assert listed.count('href="/cards/') == 5
+            assert listed.count('href="/cards/') == 6
             for word in ("Helped", "Not enough data", "In repair", "Cause not known yet", "days ago"):
                 assert word in listed
         process.send_signal(signal.SIGTERM)
@@ -76,13 +84,32 @@ def test_the_demo_runs_as_a_command(tmp_path):
 
 
 def test_the_demo_in_polish(tmp_path):
-    conn, settings = build(tmp_path, datetime.fromisoformat("2026-12-24T12:00:00Z"), "pl")
+    conn, settings, _ = build(tmp_path, datetime.fromisoformat("2026-12-24T12:00:00Z"), "pl")
     cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
-    assert len(cards.list()) == 5
+    assert len(cards.list()) == 6
     for card in cards.list():
         draft = card.draft
         assert draft.language == "pl"
         assert draft.evidence.startswith("Pomiar od ") and "Pliki wskazane do tej zmiany:" in draft.fix
         for english in ("Measured", "Files named", "test for it", "Record "):
             assert english not in draft.evidence + draft.fix + (draft.cause or "")
+    conn.close()
+
+
+def test_a_yes_in_the_demo_goes_all_the_way(tmp_path):
+    now = datetime.fromisoformat("2026-12-24T12:00:00Z")
+    conn, settings, shop = build(tmp_path, now)
+    cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
+    changes = SqliteChanges(conn)
+    search = next(c for c in cards.list(CardStatus.OPEN) if c.draft.kind == CardKind.FIX)
+    cards.decide(search.id, Decision.YES, now)
+    shop.repair(settings, conn, lambda: now)
+    (view,) = changes.of_card(search.id)
+    before = shop.server.running
+    shop.release(settings, conn, lambda: now)
+    assert shop.server.running == before  # nothing goes out without the second yes
+    changes.approve("demo-shop", view.change.commit, now)
+    shop.release(settings, conn, lambda: now)
+    assert shop.server.running == view.change.commit == shop.main()
+    assert cards.get(search.id).release_day == now.date()
     conn.close()

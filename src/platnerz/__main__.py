@@ -1,10 +1,12 @@
-"""python -m platnerz serve | night | week | hash-password | backup PATH | restore < PATH | demo"""
+"""python -m platnerz serve | releases | night | week | repair | hash-password | backup PATH | restore < PATH | demo"""
 
 import argparse
 import getpass
 import logging
 import os
+import signal
 import sys
+import threading
 import warnings
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,8 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("serve", help="run the panel and the schedule")
     commands.add_parser("night", help="collect and measure once")
     commands.add_parser("week", help="diagnose once")
+    commands.add_parser("repair", help="let the workshop work on one approved card")
+    commands.add_parser("releases", help="run the release part, which holds the keys to production")
     commands.add_parser("hash-password", help="make the password file of the panel")
     commands.add_parser("backup", help="copy the database").add_argument("path", type=Path)
     commands.add_parser("restore", help="put a backup, given on standard input, in place of the database")
@@ -48,13 +52,19 @@ def _clock() -> datetime:
 
 def _run(arguments: argparse.Namespace) -> int:
     command = arguments.command
-    if command in ("night", "week"):
+    if command in service.JOBS:
         # A job runs here, in the main thread, where a signal interrupts even a waiting call.
         service.stop_on_signals()
         try:
             return service.run_job(command, os.environ, _clock)
         except service.Interrupted:
             return service.OK
+    if command == "releases":
+        # A release under way is finished first; what a hard stop cuts off is taken up after the start.
+        stopping = threading.Event()
+        for name in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(name, lambda signum, frame: stopping.set())
+        return service.run_releases(os.environ, _clock, stopping)
     if command == "serve":
         return service.serve(os.environ, _clock)
     if command == "backup":

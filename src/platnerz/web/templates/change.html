@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}{{ t("change.title") }}: {{ title }}{% endblock %}
+{% block content %}
+{% set c = change.change %}
+<p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>
+<h1>{{ t("change.title") }}: {{ title }}</h1>
+<p class="status">{{ t("change.state." ~ (change.last_step or ("outdated" if change.outdated else ("replaced" if not change.newest else ("unfit" if not c.releasable else (change.answer or "waiting")))))) }}
+  {% if can_decide and not change.answer %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}</p>
+
+{% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
+{% if change.rollback_asked and change.last_step != "rolled_back" %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
+
+{% if c.has_migration %}<p class="warning">{{ t("change.migration") }}</p>{% endif %}
+{% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
+
+<dl>
+  <dt>{{ t("card.fix") }}</dt>
+  <dd class="text">{{ draft.fix }}</dd>
+  <dt>{{ t("change.tests") }}</dt>
+  <dd>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</dd>
+  <dt>{{ t("change.review") }}</dt>
+  <dd>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}
+    {% if change.material.review %}<span class="text">„{{ change.material.review }}”</span>{% endif %}
+    <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small></dd>
+  <dt>{{ t("card.risk") }}</dt>
+  <dd class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</dd>
+  <dt>{{ t("change.commit") }}</dt>
+  <dd><code>{{ c.commit }}</code><small>{{ t("change.saved", moment=saved) }}</small></dd>
+</dl>
+
+{% if steps %}
+<section>
+  <h2>{{ t("change.progress") }}</h2>
+  <ol class="steps">
+    {% for step, moment in steps %}<li class="step-{{ step }}"><strong>{{ t("step." ~ step) }}</strong><small>{{ moment }}</small></li>{% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+<section>
+  <h2>{{ t("change.files", count=files|length) }}</h2>
+  {% for file in files %}
+  <details class="file"{% if files|length <= 4 and file.lines|length <= 200 %} open{% endif %}>
+    <summary><code>{{ file.name }}</code> <span class="count">+{{ file.added }} −{{ file.removed }}</span></summary>
+    <pre class="diff" tabindex="0">{% for kind, line in file.lines %}<span class="{{ kind }}">{{ line }}</span>{% endfor %}</pre>
+  </details>
+  {% endfor %}
+  <p><a href="/cards/{{ card.id }}/changes/{{ c.commit }}/patch">{{ t("change.patch") }}</a></p>
+</section>
+
+{% if can_decide and change.answer != "reject" %}
+<section class="panel" id="decision">
+  {% if change.answer == "approve" %}<h2>{{ t("change.approved") }}</h2>
+  {% elif releases_on %}<h2>{{ t("change.question") }}</h2>
+  <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="primary" name="decision" value="approve">{{ t("change.approve") }}</button>
+    <small>{{ t("change.approve_hint", commit=c.commit[:12]) }}</small>
+  </form>
+  {% else %}<h2>{{ t("change.releases_off") }}</h2><p>{{ t("change.releases_off_hint") }}</p>{% endif %}
+  <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="decision" value="reject">{{ t("change.stop" if change.answer == "approve" else "change.reject") }}</button>
+    <small>{{ t("change.reject_hint") }}</small>
+  </form>
+</section>
+{% endif %}
+
+{% if change.can_roll_back and releases_on %}
+<section class="panel" id="rollback">
+  <h2>{{ t("change.rollback_question") }}</h2>
+  <details>
+    <summary>{{ t("change.rollback") }}</summary>
+    <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <p>{{ t("change.rollback_hint") }}</p>
+      {% if c.has_migration %}<p class="warning">{{ t("code.migration") }}</p>{% endif %}
+      <button name="decision" value="roll_back">{{ t("change.rollback_confirm") }}</button>
+    </form>
+  </details>
+</section>
+{% endif %}
+{% endblock %}

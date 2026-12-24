@@ -41,6 +41,11 @@ def ssh_command(source: Source, key_file: Path, known_hosts: Path) -> list[str]:
     for name in (source.host, source.user):
         if name.startswith("-"):
             raise ValueError("a host or user cannot start with -")
+    return [*ssh_options(key_file, known_hosts), "-p", str(source.port), "--", f"{source.user}@{source.host}"]
+
+
+def ssh_options(key_file: Path, known_hosts: Path) -> list[str]:
+    """ssh with this one key, and only to hosts that are known."""
     return [
         "ssh", "-T",
         "-o", "BatchMode=yes",
@@ -49,8 +54,6 @@ def ssh_command(source: Source, key_file: Path, known_hosts: Path) -> list[str]:
         "-o", f'UserKnownHostsFile="{_ssh_path(known_hosts)}"',
         "-o", "ConnectTimeout=20",
         "-i", _ssh_path(key_file),
-        "-p", str(source.port),
-        "--", f"{source.user}@{source.host}",
     ]
 
 

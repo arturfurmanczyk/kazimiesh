@@ -6,6 +6,7 @@ named by `PLATNERZ_*_FILE` variables; no message ever repeats what is in them.
 
 import logging
 import os
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -27,6 +28,8 @@ import httpx
 import uvicorn
 
 from platnerz.cards.store import SqliteCards, load_problem
+from platnerz.changes.desk import ChangeDesk
+from platnerz.changes.messages import Messages
 from platnerz.core.db import (
     SCHEMA_VERSION,
     DatabaseError,
@@ -35,21 +38,30 @@ from platnerz.core.db import (
     transaction,
     utc_text,
 )
-from platnerz.core.settings import Settings, SettingsError, load_settings
+from platnerz.core.settings import AppSettings, Settings, SettingsError, load_settings
+from platnerz.core.types import ConnectorCommand
 from platnerz.core.words import LANGUAGES
 from platnerz.diagnosis.model import ClaudeModel, UnknownModel
 from platnerz.nightly import BUDGET_STOPS, latest_slot, night, week
 from platnerz.notify.telegram import Telegram
-from platnerz.signals.collect import fetch, ssh_command
+from platnerz.release.connector import SshConnector
+from platnerz.release.repository import GitRepository
+from platnerz.releases import ReleasePart
+from platnerz.repairs import next_card, repair_next
+from platnerz.signals.collect import fetch, ssh_command, ssh_options
 from platnerz.signals.queue import SqliteQueue
 from platnerz.web.app import WebConfig, create_app
+from platnerz.workshop import spool
 
 _log = logging.getLogger(__name__)
 
-JOBS = ("night", "week")  # in the order in which they run when both are due
+JOBS = ("night", "week", "repair")  # in the order in which they run when several are due
 OK, FAILED, WRONG_CONFIGURATION, BUSY = 0, 1, 2, 3
 
 _TICK_S = 30
+_MESSAGES_S = 60
+_MOST_WAIT_S = 3600  # between two tries to send a message
+_RELEASES_S = 60
 _AFTER_FAILURE = timedelta(hours=1)
 MOST_TRIES = 24  # of one job for one slot
 _STOP_WAIT_S = 45  # less than the stop_grace_period of compose.yaml
@@ -84,6 +96,15 @@ def load_config(env: Mapping[str, str]) -> Config:
         replace(app, code_path=str(path.parent / app.code_path)) for app in settings.apps
     )
     return Config(replace(settings, apps=apps, language=language(env)), database_path(env))
+
+
+def work_root(env: Mapping[str, str]) -> Path:
+    """Where the clones of the workshop are; the release part reads them at the same path."""
+    return Path(env.get("PLATNERZ_WORK_DIR") or database_path(env).parent / "work").absolute()
+
+
+def spool_root(env: Mapping[str, str]) -> Path:
+    return Path(env.get("PLATNERZ_SPOOL_DIR") or "/spool")
 
 
 def language(env: Mapping[str, str]) -> str:
@@ -139,17 +160,19 @@ def notifier(env: Mapping[str, str]) -> Telegram | None:
 
 
 @contextmanager
-def ssh_files(env: Mapping[str, str]) -> Iterator[tuple[Path, Path]]:
-    """Give the key and known_hosts. The key is copied so that only this user may read it:
+def ssh_files(env: Mapping[str, str], *names: str) -> Iterator[tuple[Path, ...]]:
+    """Give the keys and known_hosts. A key is copied so that only this user may read it:
     ssh refuses other keys, and a mounted secret keeps the rights it has on the host."""
-    key = secret(env, "SSH_KEY")
+    keys = {name: secret(env, name) for name in names or ("SSH_KEY",)}
     secret(env, "KNOWN_HOSTS")
     with tempfile.TemporaryDirectory(prefix="platnerz-") as folder:
-        copy = Path(folder) / "key"
-        with os.fdopen(os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
-                       encoding="utf-8", newline="\n") as file:
-            file.write(key.replace("\r\n", "\n") + "\n")  # ssh needs the last line end
-        yield copy, Path(env["PLATNERZ_KNOWN_HOSTS_FILE"]).absolute()
+        copies = []
+        for name, key in keys.items():
+            copies.append(Path(folder) / name.lower())
+            with os.fdopen(os.open(copies[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
+                           encoding="utf-8", newline="\n") as file:
+                file.write(key.replace("\r\n", "\n") + "\n")  # ssh needs the last line end
+        yield (*copies, Path(env["PLATNERZ_KNOWN_HOSTS_FILE"]).absolute())
 
 
 def run_lock(database: Path):
@@ -160,6 +183,11 @@ def run_lock(database: Path):
 def serving_lock(database: Path):
     """Held by the service as long as it runs."""
     return _lock(f"{database}.serving")
+
+
+def releasing_lock(database: Path):
+    """Held by the release part as long as it runs."""
+    return _lock(f"{database}.releasing")
 
 
 @contextmanager
@@ -200,14 +228,12 @@ def stop_on_signals() -> None:
 def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     """Run `night` or `week` once, under the lock, and write down that it ran."""
     config = load_config(env)
+    if job == "repair":
+        return _run_repair(config, env, clock)
     telegram = notifier(env)
     address = public_url(env) if telegram else ""
     if job == "week":
-        key = secret(env, "MODEL_KEY")
-        try:
-            model = ClaudeModel(config.settings.model, anthropic.Anthropic(api_key=key))
-        except UnknownModel:
-            raise ConfigError("model: this model has no known price") from None
+        (model,) = _models(secret(env, "MODEL_KEY"), model=config.settings.model)
     with ssh_files(env) if job == "night" else nullcontext() as files:
         try:
             with run_lock(config.database):
@@ -236,6 +262,91 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
             return BUSY
         except Interrupted:
             _log.warning("%s stopped", job)
+    return OK
+
+
+def _models(key: str, **names: str) -> tuple[ClaudeModel, ...]:
+    client = anthropic.Anthropic(api_key=key)
+    models = []
+    for setting, name in names.items():
+        try:
+            models.append(ClaudeModel(name, client))
+        except UnknownModel:
+            raise ConfigError(f"{setting}: this model has no known price") from None
+    return tuple(models)
+
+
+def _workshop_models(settings: Settings, key: str) -> tuple[ClaudeModel, ...]:
+    return _models(key, model=settings.model, reviewer_model=settings.reviewer_model)
+
+
+def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
+    """Let the workshop work on one card, under the same lock and limit as the diagnosis."""
+    settings, folder = config.settings, spool_root(env)
+    if not any(app.workshop.enabled for app in settings.apps):
+        _log.info("repair: the workshop is switched off")
+        return OK
+    author, reviewer = _workshop_models(settings, secret(env, "MODEL_KEY"))
+    try:
+        with run_lock(config.database):
+            spool.clear(folder)
+            conn = connect(config.database)
+            try:
+                repair_next(settings, conn, author, reviewer, lambda app: spool.SpoolRunner(folder, app.id),
+                            work_root(env), clock)
+            finally:
+                conn.close()
+    except Busy:
+        _log.warning("repair not started: another run is working")
+        return BUSY
+    except Interrupted:
+        _log.warning("repair stopped")
+    return OK
+
+
+_RELEASE_KEYS = ("DEPLOY_KEY", "HEALTH_KEY", "ROLLBACK_KEY", "PUSH_KEY")
+
+
+def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping: threading.Event,
+                 *, tick_s: float = _RELEASES_S) -> int:
+    """The release part: a process of its own, the only one that holds the keys to production.
+
+    A pass is never cut short by a request to stop: `stopping` is asked between two changes."""
+    config = load_config(env)
+    if not any(app.release.enabled for app in config.settings.apps):
+        raise ConfigError("release: it is not enabled for any application")
+    values = [secret(env, name) for name in _RELEASE_KEYS]
+    if len(set(values)) != len(values):
+        raise ConfigError("the keys for deploy, health, rollback and push must be four different ones")
+    home = Path(env.get("PLATNERZ_RELEASE_DIR") or "/release").absolute()
+    try:
+        (home / "locks").mkdir(parents=True, exist_ok=True)
+    except OSError:
+        raise ConfigError("PLATNERZ_RELEASE_DIR: the folder cannot be written") from None
+    with ssh_files(env, *_RELEASE_KEYS) as files:
+        deploy, health, rollback, push, known_hosts = files
+        keys = {ConnectorCommand.DEPLOY: deploy, ConnectorCommand.HEALTH: health, ConnectorCommand.ROLLBACK: rollback}
+        ssh = shlex.join(ssh_options(push, known_hosts))  # git adds the address
+
+        def repository_of(app: AppSettings, clone: Path) -> GitRepository:
+            return GitRepository.create(home / f"{app.id}.git", remote=app.release.remote, workshop=clone,
+                                        branch=app.release.branch, ssh=ssh)
+
+        def connector_of(app: AppSettings) -> SshConnector:
+            return SshConnector(app.release.server or app.source, keys, known_hosts)
+
+        try:
+            with releasing_lock(config.database):
+                conn = connect(config.database)
+                try:
+                    part = ReleasePart(config.settings, conn, repository_of, connector_of, home / "locks", clock)
+                    while not stopping.is_set():
+                        part.run(stopping.is_set)
+                        stopping.wait(tick_s)
+                finally:
+                    conn.close()
+        except Busy:
+            raise ConfigError("PLATNERZ_DATABASE: another release part is working on this database") from None
     return OK
 
 
@@ -282,8 +393,11 @@ def _tries(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime
 
 
 def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime) -> bool:
-    """Whether the job is not done for its last slot. However many slots were missed, one run makes
+    """Whether the job has something to do. The workshop looks at the cards; the others are due when
+    they are not done for their last slot. However many slots were missed, one run makes
     them up. A run that was killed or could not do its work is tried again after an hour."""
+    if job == "repair":
+        return next_card(conn, settings, now) is not None
     tries = _tries(conn, job, settings, now)
     if not tries:
         return True
@@ -361,6 +475,42 @@ class Scheduler:
                 self._paused[job] = self._clock() + _AFTER_FAILURE
 
 
+class Sender:
+    """Sends the stored messages, beside the jobs, which may take hours."""
+
+    def __init__(self, database: Path, telegram: Telegram | None, address: str, clock: Callable[[], datetime],
+                 *, tick_s: float = _MESSAGES_S) -> None:
+        self._database = database
+        self._telegram = telegram
+        self._address = address
+        self._clock = clock
+        self._tick_s = tick_s
+        self._stopping = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="messages", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopping.set()
+
+    def _loop(self) -> None:
+        wait = self._tick_s
+        while not self._stopping.is_set():
+            sent = False
+            try:
+                conn = connect(self._database)
+                try:
+                    sent = Messages(conn, self._clock).send(self._telegram, self._address)
+                finally:
+                    conn.close()
+            except Exception as error:
+                _log.error("messages failed: %s", type(error).__name__)
+            # A service that is down is asked less and less often.
+            wait = self._tick_s if sent else min(2 * wait, _MOST_WAIT_S)
+            self._stopping.wait(wait)
+
+
 class _Server(uvicorn.Server):
     def __init__(self, config: uvicorn.Config, scheduler: Scheduler) -> None:
         super().__init__(config)
@@ -380,11 +530,13 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     secret(env, "MODEL_KEY")
     secret(env, "SSH_KEY")
     secret(env, "KNOWN_HOSTS")
-    notifier(env)
-    try:
-        ClaudeModel(config.settings.model, anthropic.Anthropic(api_key="not-used"))
-    except UnknownModel:
-        raise ConfigError("model: this model has no known price") from None
+    telegram = notifier(env)
+    if any(app.workshop.enabled for app in config.settings.apps):
+        _workshop_models(config.settings, "not-used")
+        if not (spool_root(env) / "requests").is_dir():
+            raise ConfigError("PLATNERZ_SPOOL_DIR: the workshop is on, and this folder has no folder requests")
+    else:
+        _models("not-used", model=config.settings.model)
     try:
         web = WebConfig(
             password_hash,
@@ -400,25 +552,30 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
 
     try:
         with serving_lock(config.database):
-            _serve(config, env, web, clock)
+            _serve(config, env, web, clock, telegram)
     except Busy:
         raise ConfigError("PLATNERZ_DATABASE: another service is working on this database") from None
     return OK
 
 
-def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callable[[], datetime]) -> None:
+def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callable[[], datetime],
+           telegram: Telegram | None) -> None:
     conn = connect(config.database)  # in this thread, which also runs the event loop
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)
-    app = create_app(cards, web, clock, problem_of=partial(load_problem, conn))
+    app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
+                     desk=ChangeDesk(conn, config.settings))
+    sender = Sender(config.database, telegram, web.public_url, clock)
     scheduler = Scheduler(config, lambda job: [sys.executable, "-m", "platnerz", job], clock)
     # Also after the server has given the signals back, which it raises once more.
     signal.signal(signal.SIGTERM, lambda signum, frame: scheduler.stop())
     scheduler.start()
+    sender.start()
     try:
         run_server(app, env, scheduler)
     except KeyboardInterrupt:
         pass
     finally:
+        sender.stop()
         scheduler.stop()
         scheduler.join()
         conn.close()
@@ -470,7 +627,7 @@ def restore(database: Path, source: BinaryIO, now: datetime) -> Path | None:
     Raise Busy while the service or a job works on the database. Nothing is changed until the
     new file is written and checked.
     """
-    with serving_lock(database), run_lock(database):
+    with serving_lock(database), releasing_lock(database), run_lock(database):
         new = database.with_name(database.name + ".restore")
         _remove(new)  # left by a restore that was cut off
         try:

@@ -110,6 +110,9 @@ class Workshop:
             # Only the type: the message may name anything.
             _log.error("repair of card %d failed: %s", card.id, type(error).__name__)
             reason = "workshop_failed"
+        except BaseException:
+            remove(folder)  # told to stop, or a fault of our own
+            raise
         try:
             change, sensitive = self._save(run) if run is not None else (None, ())
             keep = change is not None

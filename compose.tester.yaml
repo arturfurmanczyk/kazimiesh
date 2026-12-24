@@ -1,0 +1,33 @@
+# The tester, the only part that may start containers. Run it as a user of its own with rootless
+# Docker, never beside the service on the main Docker engine; see "Isolation" in README.md.
+# docker compose -f compose.tester.yaml up -d --build
+
+name: platnerz-tester
+
+services:
+  tester:
+    build: {context: ., target: tester}
+    image: platnerz-tester:local
+    restart: unless-stopped
+    init: true
+    # With rootless Docker this is the user who runs Docker, and nobody on the host has more rights by it.
+    user: "0:0"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    network_mode: none
+    mem_limit: 512m
+    pids_limit: 100
+    environment:
+      DOCKER_HOST: unix:///run/docker.sock
+      PLATNERZ_SPOOL_DIR: /spool
+      PLATNERZ_TESTER_DIR: ${PLATNERZ_TESTER_DIR:?an empty folder of this user, as an absolute path}
+      PLATNERZ_TESTER_SETTINGS: /config/tester.json
+    volumes:
+      - ${PLATNERZ_TESTER_SOCKET:?the socket of the rootless Docker of this user}:/run/docker.sock
+      - ${PLATNERZ_SPOOL_DIR:?the folder shared with the service}/requests:/spool/requests:ro
+      - ${PLATNERZ_SPOOL_DIR}/results:/spool/results
+      # Docker looks for the code at this path of the host, so it is the same on both sides.
+      - ${PLATNERZ_TESTER_DIR}:${PLATNERZ_TESTER_DIR}
+      - ${PLATNERZ_TESTER_SETTINGS:-./tester.json}:/config/tester.json:ro

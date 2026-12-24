@@ -69,7 +69,7 @@ def test_the_ssh_key_is_copied_for_this_user_only(tmp_path):
 def test_a_second_run_leaves_without_changes(tmp_path):
     env = environment(tmp_path)
     with service.run_lock(tmp_path / "platnerz.db"):
-        for job in service.JOBS:
+        for job in ("night", "week"):
             assert service.run_job(job, env, clock) == service.BUSY
     assert not (tmp_path / "platnerz.db").exists()
     assert service.run_job("night", env, clock) == service.OK
@@ -176,7 +176,7 @@ def test_a_start_with_a_wrong_clock_does_not_stop_the_schedule(tmp_path):
     config = settings(tmp_path)
     conn = connect(tmp_path / "platnerz.db")
     real = at("2026-03-02T06:00")
-    for job in service.JOBS:
+    for job in ("night", "week"):
         wrong = real + timedelta(days=365)
         service._finish(conn, service._start(conn, job, wrong), wrong)
         assert service.is_due(conn, job, config, real + timedelta(days=1))

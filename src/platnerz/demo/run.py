@@ -22,6 +22,7 @@ from argon2 import PasswordHasher
 
 from platnerz import service
 from platnerz.cards.store import SqliteCards, load_problem
+from platnerz.changes.desk import ChangeDesk
 from platnerz.changes.store import SqliteChanges
 from platnerz.core.db import connect
 from platnerz.core.export import parse_export
