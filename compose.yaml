@@ -1,0 +1,55 @@
+# `docker compose up` starts the demo: invented data, no key, no file of yours.
+# `docker compose --profile live up -d service` starts the real service; see README.md.
+
+x-hardened: &hardened
+  build: .
+  image: platnerz:local
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  # A diagnosis that is stopped in a paid call writes its cost down first.
+  stop_grace_period: 60s
+
+services:
+  demo:
+    <<: *hardened
+    command: [demo]
+    environment:
+      PLATNERZ_PUBLIC_URL: "http://localhost:${PLATNERZ_DEMO_PORT:-8000}"
+    ports: ["127.0.0.1:${PLATNERZ_DEMO_PORT:-8000}:8000"]
+
+  service:
+    <<: *hardened
+    profiles: [live]
+    restart: unless-stopped
+    environment:
+      PLATNERZ_PUBLIC_URL: "${PLATNERZ_PUBLIC_URL:-}"
+      PLATNERZ_LANGUAGE: "${PLATNERZ_LANGUAGE:-en}"
+      PLATNERZ_TELEGRAM_CHAT_ID: "${PLATNERZ_TELEGRAM_CHAT_ID:-}"
+      TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
+      PLATNERZ_MODEL_KEY_FILE: /run/secrets/model_key
+      PLATNERZ_PASSWORD_HASH_FILE: /run/secrets/password_hash
+      PLATNERZ_SSH_KEY_FILE: /run/secrets/ssh_key
+      PLATNERZ_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
+      PLATNERZ_TELEGRAM_TOKEN_FILE: /run/secrets/telegram_token
+    secrets: [model_key, password_hash, ssh_key, known_hosts, telegram_token]
+    # Only this computer: the proxy with HTTPS in front of it is what others reach.
+    ports: ["127.0.0.1:${PLATNERZ_PORT_ON_HOST:-8000}:8000"]
+    volumes:
+      - data:/data
+      - ${PLATNERZ_CONFIG_DIR:-./config}:/config:ro
+      # One read-only line for each watched application, where its code_path points:
+      # - /path/to/my-app:/config/code/my-app:ro
+
+volumes:
+  data:
+
+secrets:
+  model_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/model_key"}
+  password_hash: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/password_hash"}
+  ssh_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/ssh_key"}
+  known_hosts: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/known_hosts"}
+  # An empty file when you do not use Telegram.
+  telegram_token: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/telegram_token"}
