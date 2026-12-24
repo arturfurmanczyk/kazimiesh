@@ -1,11 +1,13 @@
 """Download the export of an application over SSH and store it."""
 
+import json
 import os
 import signal
 import sqlite3
 import subprocess
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -142,14 +144,21 @@ def collect(
         return _failed(conn, app, now, str(error))
     if export.header.service_name != app.id:
         return _failed(conn, app, now, "wrong_application")
+    # A broken export would replace good days with quiet ones. One without any row is quiet.
+    if export.rejected and not export.rows:
+        reasons = Counter(rejected.reason for rejected in export.rejected)
+        return _failed(conn, app, now, "all_rows_rejected", reasons)
     store.save(app.id, export, now)
     return CollectResult(None, len(export.rows), len(export.rejected))
 
 
-def _failed(conn: sqlite3.Connection, app: AppSettings, now: datetime, code: str) -> CollectResult:
+def _failed(
+    conn: sqlite3.Connection, app: AppSettings, now: datetime, code: str, reasons: Counter | None = None
+) -> CollectResult:
+    """Record the failure; `reasons` counts the reason codes of rejected rows."""
     with transaction(conn):
         conn.execute(
-            "INSERT INTO fetches (app_id, fetched_at, row_count, rejected, error) VALUES (?, ?, 0, '[]', ?)",
-            (app.id, utc_text(now), code),
+            "INSERT INTO fetches (app_id, fetched_at, row_count, rejected, error) VALUES (?, ?, 0, ?, ?)",
+            (app.id, utc_text(now), json.dumps(reasons, sort_keys=True) if reasons else "[]", code),
         )
-    return CollectResult(code)
+    return CollectResult(code, rejected=reasons.total() if reasons else 0)

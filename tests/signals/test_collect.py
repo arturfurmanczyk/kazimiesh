@@ -1,3 +1,4 @@
+import json
 import sys
 import time
 from datetime import UTC, date, datetime
@@ -135,6 +136,24 @@ def test_collect_counts_rejected_rows(conn):
     result = run(conn, lambda: demo_export(date(2026, 1, 31), days=1) + "secret row\n")
     assert result.rejected == 1 and result.error is None
     assert "secret" not in repr(tuple(conn.execute("SELECT * FROM fetches").fetchone()))
+
+
+def test_an_export_with_only_rejected_rows_is_not_saved(conn):
+    run(conn, lambda: demo_export(date(2026, 1, 31), days=2))
+    header = demo_export(date(2026, 1, 31), days=2).split("\n")[0]
+    broken = header + '\nsecret\nsecret\n{"kind": "secret"}\n'
+    assert run(conn, lambda: broken) == CollectResult("all_rows_rejected", 0, 3)
+    row = conn.execute("SELECT * FROM fetches ORDER BY id DESC").fetchone()
+    assert (row["error"], row["row_count"]) == ("all_rows_rejected", 0)
+    assert json.loads(row["rejected"]) == {"not_json": 2, "unknown_kind": 1}
+    assert covered(conn) == 2
+    assert conn.execute("SELECT count(*) FROM signals").fetchone()[0] > 0
+
+
+def test_an_export_without_rows_means_quiet_days(conn):
+    header = demo_export(date(2026, 1, 31), days=2).split("\n")[0]
+    assert run(conn, lambda: header) == CollectResult(None)
+    assert covered(conn) == 2
 
 
 def failing(code):

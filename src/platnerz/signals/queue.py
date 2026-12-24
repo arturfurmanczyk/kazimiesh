@@ -1,8 +1,10 @@
 """Which stored signals are problems, and which of them come first."""
 
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
+from statistics import mean, median
 
 from platnerz.core.contracts import DayTotal
 from platnerz.core.settings import Settings
@@ -18,9 +20,14 @@ class _Finding:
     """What the window says about one possible problem."""
 
     qualifies: bool  # it meets the thresholds of its kind
-    measure: float | None  # error rate, errors per covered day, or calls per distinct item
+    measure: float | None  # error rate, errors per day (volume_measure), or calls per distinct item
     affected: int  # errors, or calls that repeated work
     first_seen: date | None = None
+
+
+def volume_measure(errors: Sequence[int]) -> float:
+    """Errors per covered day: the median, so that one bad day does not decide; the mean if it is 0."""
+    return float(median(errors) or mean(errors))
 
 
 class SqliteQueue:
@@ -140,14 +147,17 @@ def _find(window: Window, key: ProblemKey, today: date, expected: tuple[str, ...
     if rate:
         totals = [total for total in totals if total.calls is not None]
     errors = sum(total.errors for total in totals)
-    # What the errors are divided by: calls for a rate, covered days for a volume.
-    size = sum(total.calls for total in totals) if rate else len(totals)
-    qualifies = errors >= 5 and (not rate or size >= 30)
+    calls = sum(total.calls for total in totals) if rate else 0
+    qualifies = errors >= 5 and (not rate or calls >= 30)
+    if rate:
+        measure = errors / calls if calls else None
+    else:
+        measure = volume_measure([total.errors for total in totals]) if totals else None
     if qualifies and key.error_type in expected:
         qualifies = _clear_rise(totals, today, rate)
     return _Finding(
         qualifies,
-        errors / size if size else None,
+        measure,
         errors,
         next((total.day for total in totals if total.errors), None),
     )

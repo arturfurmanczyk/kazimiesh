@@ -9,7 +9,7 @@ from platnerz.core.export import SCHEMA, parse_export
 from platnerz.core.settings import AppSettings, Settings, Source
 from platnerz.core.types import ProblemKind, ProblemState
 from platnerz.demo.data import demo_export
-from platnerz.signals.queue import SqliteQueue
+from platnerz.signals.queue import SqliteQueue, volume_measure
 from platnerz.signals.store import SqliteSignals
 
 TODAY = date(2026, 1, 31)
@@ -163,6 +163,35 @@ def test_missing_days_are_not_days_without_errors(conn, queue):
     (problem,) = queue.top("demo-shop", 10)
     queue.set_state(problem.id, ProblemState.REJECTED)
     assert conn.execute("SELECT rejected_measure FROM problems").fetchone()[0] == 5
+
+
+@pytest.mark.parametrize("errors, expected", [
+    ([3, 3, 500], 3),
+    ([2, 4], 3),
+    ([0, 0, 9], 3),       # the median is 0: the mean
+    ([0, 0], 0),
+])
+def test_volume_measure(errors, expected):
+    assert volume_measure(errors) == expected
+
+
+def test_a_flood_on_one_day_does_not_change_the_volume(conn, queue):
+    """The same median is used to reject, to return and to compare with before_value."""
+    def flooded(per_day):
+        save(conn, [logged(1, 900)] + [logged(n, per_day) for n in range(2, 29)])
+        queue.refresh("demo-shop", TODAY)
+        return conn.execute("SELECT state FROM problems").fetchone()[0]
+
+    flooded(3)
+    (problem,) = queue.top("demo-shop", 10)
+    queue.set_state(problem.id, ProblemState.REJECTED)
+    assert conn.execute("SELECT rejected_measure FROM problems").fetchone()[0] == 3
+    assert flooded(5) == "rejected"
+    assert flooded(6) == "queued"
+    verdict(conn, problem.id, "helped", 4.0)
+    queue.set_state(problem.id, ProblemState.SOLVED)
+    assert flooded(3) == "solved"
+    assert flooded(4) == "queued"
 
 
 def test_most_affected_calls_first_then_the_lower_id(conn, queue):
