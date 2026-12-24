@@ -1,0 +1,70 @@
+"""A Telegram message that says how many cards wait, and nothing about them."""
+
+from __future__ import annotations
+
+import logging
+import re
+
+import httpx
+
+log = logging.getLogger(__name__)
+
+_TEXTS = {
+    "en": "Cards waiting for your decision: {count}",
+    "pl": "Karty czekające na Twoją decyzję: {count}",
+}
+# The token is part of the address, so it may hold nothing that changes the address.
+_TOKEN = re.compile(r"[A-Za-z0-9_:-]+")
+
+
+class _HideTokens(logging.Filter):
+    """The HTTP library logs request addresses, and ours contain the token."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tokens: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        return not any(token in message for token in self.tokens)
+
+
+_hide = _HideTokens()
+# A filter on a parent logger does not see the records of its children, so each is named.
+for _name in ("httpx", "httpcore.connection", "httpcore.http11", "httpcore.http2",
+              "httpcore.proxy", "httpcore.socks"):
+    logging.getLogger(_name).addFilter(_hide)
+
+
+class Telegram:
+    """Implements `Notifier`."""
+
+    def __init__(self, token: str, chat_id: str, http: httpx.Client, *, language: str = "en") -> None:
+        if not _TOKEN.fullmatch(token):
+            raise ValueError("the Telegram token has an unexpected form")
+        _hide.tokens.add(token)
+        self._token = token
+        self._chat_id = chat_id
+        self._http = http
+        self._text = _TEXTS[language]
+
+    def cards_waiting(self, count: int, panel_url: str) -> None:
+        if count < 1:
+            return
+        try:
+            response = self._http.post(
+                f"https://api.telegram.org/bot{self._token}/sendMessage",
+                json={
+                    "chat_id": self._chat_id,
+                    "text": f"{self._text.format(count=count)}\n{panel_url}",
+                    "link_preview_options": {"is_disabled": True},
+                },
+                timeout=20,
+                follow_redirects=False,
+            )
+        except Exception as error:  # a message that cannot be sent must not stop the run
+            # Only the class name: the message of an HTTP error quotes the address.
+            log.warning("telegram_failed code=%s", type(error).__name__)
+            return
+        if response.status_code != 200:
+            log.warning("telegram_failed code=http_%d", response.status_code)

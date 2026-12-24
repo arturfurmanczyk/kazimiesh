@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p class="back"><a href="/">{{ t("back") }}</a></p>
+<h1>{{ title }}</h1>
+<p class="status">
+  {{ t("status." ~ card.status) }}
+  {% if card.status == "later" and card.hidden_until %} · {{ t("card.hidden_until", day=card.hidden_until) }}{% endif %}
+  {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
+</p>
+
+<dl>
+  <dt>{{ t("card.evidence") }}</dt>
+  <dd class="text">{{ draft.evidence }}</dd>
+
+  <dt>{{ t("card.cause") }}</dt>
+  {% if draft.cause %}
+  <dd>
+    <span class="text">{{ draft.cause }}</span>
+    {% if draft.cause_location %}<code>{{ draft.cause_location }}</code>{% endif %}
+    <small>{{ t("card.confidence") }}: {{ t("confidence." ~ draft.confidence) }}</small>
+  </dd>
+  {% else %}
+  <dd>{{ t("card.needs_data") }}</dd>
+  {% endif %}
+
+  <dt>{% if draft.kind == "needs_data" %}{{ t("card.record") }}{% else %}{{ t("card.fix") }}{% endif %}</dt>
+  <dd class="text">{{ draft.fix }}</dd>
+
+  <dt>{{ t("card.risk") }}</dt>
+  <dd class="risk-{{ draft.risk }}">{{ t("level." ~ draft.risk) }}</dd>
+
+  {% if promise %}
+  <dt>{{ t("card.promise") }}</dt>
+  <dd>{% for line in promise %}<span class="line">{{ line }}</span>{% endfor %}</dd>
+  {% endif %}
+</dl>
+
+{% if card.status == "open" %}
+<section class="panel" id="decision">
+  <h2>{% if draft.kind == "needs_data" %}{{ t("decide.question_record") }}{% else %}{{ t("decide.question") }}{% endif %}</h2>
+  <form method="post" action="/cards/{{ card.id }}/decision">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button class="primary" name="decision" value="yes">{{ t("decide.yes") }}</button>
+    <small>{{ t("decide.yes_hint") }}</small>
+  </form>
+  <details>
+    <summary>{{ t("decide.no") }}</summary>
+    <form method="post" action="/cards/{{ card.id }}/decision">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <fieldset>
+        <legend>{{ t("decide.why") }}</legend>
+        {% for reason in reasons %}
+        <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required> {{ t("reason." ~ reason) }}</label>
+        {% endfor %}
+      </fieldset>
+      <button name="decision" value="no">{{ t("decide.confirm_no") }}</button>
+    </form>
+  </details>
+  <form method="post" action="/cards/{{ card.id }}/decision">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="decision" value="later">{{ t("decide.later") }}</button>
+    <small>{{ t("decide.later_hint") }}</small>
+  </form>
+</section>
+{% endif %}
+
+{% if has_work_order %}
+<section class="panel">
+  <h2>{{ t("order.title") }}</h2>
+  <p><a class="button{% if card.status == 'in_repair' %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
+  {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
+  {% if card.release_day %}<p>{{ t("release.recorded_day", day=card.release_day) }}</p>{% endif %}
+  {% if card.status == "in_repair" %}
+  <form method="post" action="/cards/{{ card.id }}/release">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>{{ t("release.help") }}</p>
+    <label for="version">{{ t("release.version") }}</label>
+    <input id="version" name="version" maxlength="100" autocomplete="off">
+    <label for="day">{{ t("release.day") }}</label>
+    <input id="day" type="date" name="day" max="{{ today }}">
+    <button>{{ t("release.save") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if draft.cause %}
+<section class="panel">
+  <h2 id="cause-question">{{ t("cause.question") }}</h2>
+  <p><small>{{ t("cause.hint") }}</small></p>
+  <form method="post" action="/cards/{{ card.id }}/cause" class="row" aria-labelledby="cause-question">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    {% for rating in ratings %}
+    <button name="rating" value="{{ rating }}">{{ t("cause." ~ rating) }}</button>
+    {% endfor %}
+  </form>
+</section>
+{% endif %}
+
+{% if history %}
+<section>
+  <h2>{{ t("history.title") }}</h2>
+  <ul class="history">
+    {% for past in history %}
+    <li>
+      <p class="text">{{ past.fix }}</p>
+      {% if past.cause %}<p class="text"><small>{{ t("card.cause") }}: {{ past.cause }}</small></p>{% endif %}
+      <small>
+        {% if past.decision %}{{ t("history." ~ past.decision) }}{% else %}{{ t("history.undecided") }}{% endif %}
+        {% if past.reject_reason %} · {{ t("reason." ~ past.reject_reason) }}{% endif %}
+        {% if past.verdict %} · {{ t("history.result") }}: {{ t("verdict." ~ past.verdict) }}{% endif %}
+      </small>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+{% endblock %}

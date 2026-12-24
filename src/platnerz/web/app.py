@@ -1,0 +1,469 @@
+"""The web panel. Pages are made on the server and work without JavaScript.
+
+Every route is `async`, so the card store is only ever called from the thread of the
+event loop: an SQLite connection refuses to be used from another one.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from argon2 import PasswordHasher, extract_parameters
+from argon2.exceptions import InvalidHashError, VerificationError
+from fastapi import FastAPI, Request
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from starlette.exceptions import HTTPException
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+
+from platnerz.core.contracts import CardStore
+from platnerz.core.types import (
+    Card,
+    CardStatus,
+    CauseRating,
+    Decision,
+    NotAllowed,
+    Problem,
+    ProblemKind,
+    RejectReason,
+)
+from platnerz.web.security import (
+    SESSION_LIFE,
+    Attempts,
+    Refused,
+    Session,
+    Sessions,
+    checked_form,
+    is_cookie_value,
+    local_path,
+    new_cookie_value,
+)
+from platnerz.web.texts import LANGUAGES, choose_language, number, text
+
+log = logging.getLogger(__name__)
+
+_HERE = Path(__file__).parent
+_LANGUAGE_COOKIE = "platnerz_lang"
+_MAX_PASSWORD = 1024
+_MAX_VERSION = 100
+# An older release day is taken for a slip of the hand, such as a wrong year.
+_OLDEST_RELEASE = timedelta(days=92)
+_ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_HAS_WORK_ORDER = (CardStatus.IN_REPAIR, CardStatus.MEASURING, CardStatus.CLOSED)
+_LIST_ORDER = (
+    CardStatus.OPEN,
+    CardStatus.IN_REPAIR,
+    CardStatus.MEASURING,
+    CardStatus.LATER,
+    CardStatus.REJECTED,
+    CardStatus.CLOSED,
+)
+_HEADERS = {
+    # No scripts at all: default-src 'none' refuses them, also ones slipped into a text.
+    "Content-Security-Policy": (
+        "default-src 'none'; style-src 'self'; form-action 'self'; "
+        "frame-ancestors 'none'; base-uri 'none'"
+    ),
+    "X-Frame-Options": "DENY",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    password_hash: str = field(repr=False)  # Argon2, of the owner's password
+    public_url: str                         # the address the owner opens
+    secure_cookies: bool = True             # False only for http://localhost
+
+    def __post_init__(self) -> None:
+        try:
+            extract_parameters(self.password_hash)
+        except InvalidHashError:
+            raise ValueError("password_hash: expected an Argon2 hash") from None
+        address = urlsplit(self.public_url)
+        if address.scheme not in ("http", "https") or not address.hostname:
+            raise ValueError("public_url: expected an http or https address")
+        if not self.secure_cookies and address.hostname != "localhost":
+            raise ValueError("secure_cookies can be switched off only for localhost")
+
+
+def create_app(
+    cards: CardStore,
+    config: WebConfig,
+    clock: Callable[[], datetime],
+    *,
+    problem_of: Callable[[int], Problem | None] | None = None,
+) -> FastAPI:
+    """Build the panel.
+
+    `problem_of` gives the problem of a card by its id. With it a card is named after
+    the operation and error, and its promise is written in the right unit.
+    """
+    # A slash redirect would take its address from the Host header, which anybody can set.
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
+    sessions = Sessions()
+    attempts = Attempts()
+    hasher = PasswordHasher()
+    templates = Environment(
+        loader=FileSystemLoader(_HERE / "templates"), autoescape=True, undefined=StrictUndefined
+    )
+    stylesheet = (_HERE / "static" / "style.css").read_text(encoding="utf-8")
+    # __Host- makes the browser refuse a cookie set by a neighbouring subdomain.
+    cookie_name = "__Host-platnerz" if config.secure_cookies else "platnerz"
+    # Separate, so that showing the sign-in form never replaces a session.
+    signin_cookie = f"{cookie_name}-signin"
+    cookie_options = {"httponly": True, "secure": config.secure_cookies, "samesite": "strict"}
+
+    def session_of(request: Request) -> Session | None:
+        return sessions.get(request.cookies.get(cookie_name), clock())
+
+    def signin_csrf(request: Request) -> str | None:
+        value = request.cookies.get(signin_cookie)
+        return sessions.anonymous_csrf(value) if is_cookie_value(value) else None
+
+    def csrf_of(request: Request) -> str | None:
+        session = session_of(request)
+        return session.csrf if session is not None else signin_csrf(request)
+
+    async def public_form(request: Request) -> dict[str, str]:
+        """The form of a change anybody may make: signing in and picking a language."""
+        session = session_of(request)
+        return await checked_form(request, session and session.csrf, signin_csrf(request))
+
+    def language_of(request: Request) -> str:
+        return choose_language(
+            request.cookies.get(_LANGUAGE_COOKIE), request.headers.get("accept-language", "")
+        )
+
+    def page(request: Request, template: str, status: int = 200, **values: object) -> HTMLResponse:
+        language = language_of(request)
+        values.setdefault("csrf", csrf_of(request))
+        values.setdefault("signed_in", session_of(request) is not None)
+        values.setdefault("notice", None)
+        html = templates.get_template(template).render(
+            t=lambda key, **kwargs: text(language, key, **kwargs),
+            language=language,
+            other_language=next(other for other in LANGUAGES if other != language),
+            here=local_path(request.url.path),
+            **values,
+        )
+        return HTMLResponse(html, status)
+
+    def redirect(path: str) -> RedirectResponse:
+        return RedirectResponse(path, status_code=303)
+
+    def set_cookie(response: Response, name: str, value: str) -> None:
+        response.set_cookie(
+            name, value, max_age=int(SESSION_LIFE.total_seconds()), **cookie_options
+        )
+
+    def take_notice(request: Request) -> str | None:
+        session = session_of(request)
+        if session is None or session.notice is None:
+            return None
+        key, values = session.notice
+        session.notice = None
+        return text(language_of(request), key, **values)
+
+    async def change(request: Request) -> tuple[Session, dict[str, str]] | None:
+        """The session and form of a change, or None when the visitor must sign in."""
+        session = session_of(request)
+        if session is None:
+            return None
+        form = await checked_form(request, session.csrf)
+        # The body may arrive slowly: the session must still be there when it is all in.
+        if session_of(request) is not session:
+            return None
+        return session, form
+
+    def lost(card_id: str) -> RedirectResponse:
+        """Ask to sign in again, say that nothing was saved, then return to the card."""
+        return redirect(f"/login?next={local_path(f'/cards/{card_id}')}&lost=1")
+
+    def find_card(card_id: str) -> Card:
+        # At most 18 digits, so that the number fits in the database.
+        card = None
+        if re.fullmatch(r"[0-9]{1,18}", card_id):
+            card = cards.get(int(card_id))
+        if card is None:
+            raise Refused(404, "error.no_card")
+        return card
+
+    def title_of(language: str, card: Card, problem: Problem | None) -> str:
+        if problem is None:
+            return f"{card.app_id} · {text(language, 'card.number', id=card.id)}"
+        key = problem.key
+        parts = [card.app_id, key.operation, key.error_type, key.module,
+                 key.code_location, key.level]
+        if key.kind == ProblemKind.REPEATED_WORK:
+            parts.append(text(language, "kind.repeated_work"))
+        return " · ".join(part for part in parts if part)
+
+    def promise_of(language: str, card: Card, problem: Problem | None) -> list[str]:
+        promise = card.draft.promise
+        if promise is None:
+            return []
+        kind = "unknown" if problem is None else problem.key.kind
+        value = promise.target * 100 if kind == ProblemKind.ERROR_RATE else promise.target
+        return [
+            text(language, f"promise.{kind}", value=number(language, value)),
+            text(language, "promise.when", days=promise.days),
+        ]
+
+    def view(language: str, card: Card) -> dict[str, object]:
+        problem = problem_of(card.draft.problem_id) if problem_of else None
+        return {
+            "card": card,
+            "draft": card.draft,
+            "title": title_of(language, card, problem),
+            "promise": promise_of(language, card, problem),
+        }
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        # Without Secure, the cookie may only ever travel to this computer.
+        local_only = not config.secure_cookies and request.url.path != "/health"
+        if local_only and request.url.hostname != "localhost":
+            response: Response = PlainTextResponse("Open this panel as http://localhost", 403)
+        else:
+            try:
+                response = await call_next(request)
+            except Exception as error:
+                # Only the class name: the message may quote a card.
+                log.error("web_error code=%s", type(error).__name__)
+                response = PlainTextResponse("Something went wrong. / Coś poszło nie tak.", 500)
+        response.headers.update(_HEADERS)
+        if config.secure_cookies:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
+    @app.exception_handler(Refused)
+    async def refused(request: Request, error: Refused):
+        return page(request, "message.html", error.status,
+                    message=text(language_of(request), error.key), csrf=None)
+
+    @app.exception_handler(HTTPException)
+    async def wrong_request(request: Request, error: HTTPException):
+        """An unknown address or method, decided before any card is looked up."""
+        key = {404: "error.no_page", 405: "error.method"}.get(error.status_code, "error.bad_form")
+        response = page(request, "message.html", error.status_code,
+                        message=text(language_of(request), key), csrf=None)
+        response.headers.update(error.headers or {})
+        return response
+
+    @app.get("/health")
+    async def health():
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/static/style.css")
+    async def style():
+        return Response(stylesheet, media_type="text/css",
+                        headers={"Cache-Control": "max-age=300"})
+
+    def login_page(request: Request, target: str, status: int = 200,
+                   error: str | None = None) -> HTMLResponse:
+        value = request.cookies.get(signin_cookie)
+        if not is_cookie_value(value):
+            value = new_cookie_value()
+        response = page(request, "login.html", status, target=target, error=error,
+                        csrf=sessions.anonymous_csrf(value), signed_in=False)
+        set_cookie(response, signin_cookie, value)
+        return response
+
+    @app.get("/login")
+    async def login_form(request: Request):
+        if session_of(request) is not None:
+            return redirect("/")
+        error = None
+        if request.query_params.get("lost"):
+            error = text(language_of(request), "signin.lost")
+        return login_page(request, local_path(request.query_params.get("next")), error=error)
+
+    @app.post("/login")
+    async def login(request: Request):
+        form = await public_form(request)
+        target = local_path(form.get("next"))
+        language = language_of(request)
+        now = clock()
+        minutes = attempts.reserve(now)
+        if minutes:
+            return login_page(request, target, 429,
+                              text(language, "signin.paused", minutes=minutes))
+        password = form.get("password", "")
+        try:
+            if len(password) > _MAX_PASSWORD:
+                raise VerificationError
+            await run_in_threadpool(hasher.verify, config.password_hash, password)
+        except VerificationError:
+            log.warning("web_sign_in_failed")
+            return login_page(request, target, 401, text(language, "signin.wrong"))
+        attempts.forgive(now)
+        sessions.end(request.cookies.get(cookie_name))
+        response = redirect(target)
+        set_cookie(response, cookie_name, sessions.start(now))
+        response.delete_cookie(signin_cookie, **cookie_options)
+        return response
+
+    @app.post("/logout")
+    async def logout(request: Request):
+        if await change(request) is None:
+            return redirect("/login")
+        sessions.end(request.cookies.get(cookie_name))
+        response = redirect("/login")
+        response.delete_cookie(cookie_name, **cookie_options)
+        return response
+
+    @app.post("/language")
+    async def set_language(request: Request):
+        form = await public_form(request)
+        response = redirect(local_path(form.get("next")))
+        if form.get("lang") in LANGUAGES:
+            response.set_cookie(_LANGUAGE_COOKIE, form["lang"], max_age=365 * 24 * 3600,
+                                **cookie_options)
+        return response
+
+    @app.get("/")
+    async def card_list(request: Request):
+        if session_of(request) is None:
+            return redirect("/login")
+        language = language_of(request)
+        every = sorted(cards.list(), key=lambda card: (card.created_at, card.id))
+        groups = []
+        for status in _LIST_ORDER:
+            group = [view(language, card) for card in every if card.status == status]
+            # Waiting cards: the oldest first. The rest: the newest first.
+            if status != CardStatus.OPEN:
+                group.reverse()
+            if group:
+                groups.append((status, group))
+        return page(request, "list.html", groups=groups, notice=take_notice(request),
+                    nothing_waits=all(card.status != CardStatus.OPEN for card in every))
+
+    @app.get("/cards/{card_id}")
+    async def card_page(request: Request, card_id: str):
+        if session_of(request) is None:
+            wanted = local_path(request.url.path)
+            return redirect("/login" if wanted == "/" else f"/login?next={wanted}")
+        card = find_card(card_id)
+        return page(
+            request,
+            "card.html",
+            notice=take_notice(request),
+            history=list(reversed(cards.history(card.draft.problem_id))),
+            has_work_order=card.status in _HAS_WORK_ORDER,
+            today=clock().date().isoformat(),
+            reasons=list(RejectReason),
+            ratings=list(CauseRating),
+            **view(language_of(request), card),
+        )
+
+    @app.get("/cards/{card_id}/work-order")
+    async def work_order(request: Request, card_id: str):
+        if session_of(request) is None:
+            return redirect("/login")
+        card = find_card(card_id)
+        if card.status not in _HAS_WORK_ORDER:
+            raise Refused(404, "error.no_work_order")
+        return Response(
+            cards.work_order(card.id),
+            media_type="text/markdown",
+            headers={"Content-Disposition": f'attachment; filename="work-order-{card.id}.md"'},
+        )
+
+    def answer(session: Session, card: Card, key: str, **values: str) -> RedirectResponse:
+        # Redirecting after a change means that reloading the page does not repeat it.
+        session.notice = (key, values)
+        return redirect(f"/cards/{card.id}")
+
+    @app.post("/cards/{card_id}/decision")
+    async def decide(request: Request, card_id: str):
+        changed = await change(request)
+        if changed is None:
+            return lost(card_id)
+        session, form = changed
+        card = find_card(card_id)
+        if card.status != CardStatus.OPEN:
+            return answer(session, card, "notice.already_decided")
+        try:
+            decision = Decision(form.get("decision", ""))
+        except ValueError:
+            return answer(session, card, "notice.bad_input")
+        reason = None
+        if decision == Decision.NO:
+            try:
+                reason = RejectReason(form.get("reason", ""))
+            except ValueError:
+                return answer(session, card, "notice.need_reason")
+        try:
+            decided = cards.decide(card.id, decision, clock(), reason)
+        except NotAllowed:
+            return answer(session, card, "notice.already_decided")
+        except ValueError:
+            return answer(session, card, "notice.not_saved")
+        if decision == Decision.LATER and decided.hidden_until:
+            return answer(session, card, "notice.later", day=decided.hidden_until.isoformat())
+        return answer(session, card, f"notice.{decision}")
+
+    @app.post("/cards/{card_id}/cause")
+    async def rate_cause(request: Request, card_id: str):
+        changed = await change(request)
+        if changed is None:
+            return lost(card_id)
+        session, form = changed
+        card = find_card(card_id)
+        try:
+            rating = CauseRating(form.get("rating", ""))
+        except ValueError:
+            return answer(session, card, "notice.bad_input")
+        if card.draft.cause is None:
+            return answer(session, card, "notice.bad_input")
+        try:
+            cards.rate_cause(card.id, rating, clock())
+        except ValueError:
+            return answer(session, card, "notice.not_saved")
+        return answer(session, card, "notice.cause_saved")
+
+    @app.post("/cards/{card_id}/release")
+    async def set_release(request: Request, card_id: str):
+        changed = await change(request)
+        if changed is None:
+            return lost(card_id)
+        session, form = changed
+        card = find_card(card_id)
+        if card.status != CardStatus.IN_REPAIR:
+            return answer(session, card, "notice.not_in_repair")
+        version = form.get("version", "").strip()
+        written = form.get("day", "").strip()
+        if bool(version) == bool(written):
+            return answer(session, card, "notice.version_or_day")
+        if len(version) > _MAX_VERSION:
+            return answer(session, card, "notice.version_too_long")
+        day = None
+        if written:
+            try:
+                if not _ISO_DAY.fullmatch(written):
+                    raise ValueError
+                day = date.fromisoformat(written)
+            except ValueError:
+                return answer(session, card, "notice.not_a_date")
+            today = clock().date()
+            if day > today:
+                return answer(session, card, "notice.future_day")
+            if today - day > _OLDEST_RELEASE:
+                return answer(session, card, "notice.day_too_old")
+        try:
+            cards.set_release(card.id, version=version or None, day=day)
+        except ValueError:
+            return answer(session, card, "notice.not_saved")
+        return answer(session, card, "notice.release_saved")
+
+    return app
