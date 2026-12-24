@@ -16,7 +16,7 @@ def test_the_work_order_in_polish(cards):
     text = cards.work_order(card.id)
     for part in ("# Zlecenie dla karty 1", "## Co widać", "## Przyczyna i miejsce", "## Obietnica",
                  "## Zakazy", "Nie usuwaj i nie osłabiaj testów.", "Nie scalaj i nie wdrażaj bez właściciela.",
-                 "Udział błędów 1% lub mniej", "aplikacja: demo-shop", "search.query", "shop/search.py:12"):
+                 "Cel: udział błędów 1% lub mniej. Ocena po co najmniej 14 dniach od wdrożenia.", "aplikacja: demo-shop", "search.query", "shop/search.py:12"):
         assert part in text, part
     for english in ("Work order", "Do not ", "Evidence", "Promise"):
         assert english not in text

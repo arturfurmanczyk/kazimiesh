@@ -99,3 +99,10 @@ def test_a_text_full_of_paths_is_handled_quickly(reader, monkeypatch):
 def test_ordinary_words_do_not_raise_the_risk(reader):
     text = "The author reads product.price and the access time, e.g. in shop/cart.py; add tests/test_new.py."
     assert risk(reader, texts=(text,)) == Risk.LOW
+
+
+@pytest.mark.parametrize("name", [".env-ie", ".env-em", ".env-a"])
+def test_a_polish_ending_does_not_hide_a_dot_file(reader, name):
+    risk = decide_risk(APP, reader, ["shop/cart.py"], [f"Dopisz klucz w pliku {name}."],
+                       changes_existing_test=False, opinion=Risk.LOW, language="pl")
+    assert risk == Risk.HIGH

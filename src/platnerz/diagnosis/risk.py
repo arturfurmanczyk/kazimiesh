@@ -20,7 +20,7 @@ _FILE_END = re.compile(
     re.IGNORECASE,
 )
 # Polish text puts an ending on a file name, as in "checkout.py-owym".
-_ENDING = re.compile(r"(.+\.[A-Za-z0-9]+)-[a-ząćęłńóśźż]+")
+_ENDING = re.compile(r"(.*\.[A-Za-z0-9]+)-[a-ząćęłńóśźż]+")
 # Taken away before a word of Polish text is checked for being plain: what is left must still be
 # ordinary characters, so a letter of another alphabet is still found.
 _POLISH = str.maketrans("", "", "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
