@@ -1,0 +1,254 @@
+"""From an approved card to a tested and reviewed commit. Nothing is merged or sent anywhere.
+
+The model hands in files as data. Code checks the paths, a new test must fail on the old code, all
+tests must pass with the fix, and another model must say yes to the exact diff. Every result comes
+from exit codes and git, never from what a model says about them.
+
+`tests_passed` is no proof against hostile code: it runs in the same process as the tests and can end
+it with success. The reviewer and the owner are the barrier against that.
+
+Like the diagnosis, this spends from the monthly limit: the two must not run at the same time on
+one database.
+"""
+
+import logging
+import os
+import shutil
+import stat
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+
+from platnerz.core.changes import ChangeStore, ReadyChange
+from platnerz.core.settings import AppSettings, is_sensitive
+from platnerz.core.types import Card, CardKind, CardStatus
+from platnerz.diagnosis.budget import Budget, BudgetReached
+from platnerz.diagnosis.code import CodeReader
+from platnerz.diagnosis.model import Model, ModelError, Reply
+from platnerz.diagnosis.tools import ReadingTools, ToolError
+from platnerz.workshop import talk
+from platnerz.workshop.paths import RepoRules, Refused, check, is_migration
+from platnerz.workshop.repo import RepoError, WorkCopy
+from platnerz.workshop.runner import Runner, RunResult
+
+MOST_ATTEMPTS = 3
+MAX_TURNS = 30  # of the author, over all attempts
+MAX_DIFF_BYTES = 150_000
+_AUTHOR_TOKENS = 16_000
+_REVIEWER_TOKENS = 4000
+_OUTPUT_CHARS = 4000  # of a failed run, for the author
+_log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Outcome:
+    reason: str  # "ready", or why there is no releasable change
+    attempts: int
+    change: ReadyChange | None  # as saved
+    path: Path | None  # the clone that holds the change; None when there is none
+    sensitive_files: tuple[str, ...] = ()
+
+
+@dataclass
+class _Run:
+    card: Card
+    app: AppSettings
+    rules: RepoRules
+    copy: WorkCopy
+    folder: Path
+    now: datetime
+    attempts: int = 0
+    # The commit on the branch now, with what it passed.
+    commit: str | None = None
+    tests_passed: bool = False
+    review_passed: bool = False
+    stages: int = field(default=0)
+
+
+class Workshop:
+    def __init__(
+        self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path
+    ):
+        if author.name == reviewer.name:
+            raise ValueError("the reviewer must be another model than the author")
+        self._budget = budget
+        self._author = author
+        self._reviewer = reviewer
+        self._runner = runner
+        self._store = store
+        self._root = Path(work_root).resolve()
+
+    def repair(
+        self, card: Card, app: AppSettings, source: Path, base_commit: str, now: datetime,
+        rules: RepoRules = RepoRules(),
+    ) -> Outcome:
+        """Write, test and review a fix of `card` on a clone of `source` at `base_commit`.
+
+        A change that reached a commit is saved, releasable or not."""
+        if card.status != CardStatus.IN_REPAIR or card.draft.kind != CardKind.FIX:
+            raise ValueError("only an approved fix is repaired")
+        if card.app_id != app.id:
+            raise ValueError("the card is of another application")
+        folder = self._root / app.id / f"card-{card.id}-{uuid.uuid4().hex[:8]}"
+        folder.mkdir(parents=True)
+        run = None
+        keep = False
+        try:
+            copy = WorkCopy.create(source, base_commit, folder / "code", f"platnerz/card-{card.id}")
+            run = _Run(card, app, rules, copy, folder, now)
+            reason = self._attempts(run)
+        except BudgetReached as error:
+            reason = str(error)
+        except ModelError as error:
+            reason = f"model_{error}"
+        except RepoError as error:
+            reason = str(error)
+        except OSError as error:
+            # Only the type: the message may name anything.
+            _log.error("repair of card %d failed: %s", card.id, type(error).__name__)
+            reason = "workshop_failed"
+        try:
+            change, sensitive = self._save(run) if run is not None else (None, ())
+            keep = change is not None
+        except RepoError as error:
+            change, sensitive, reason = None, (), str(error)
+        finally:
+            if not keep:
+                _remove(folder)
+        return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive)
+
+    def _save(self, run: _Run) -> tuple[ReadyChange | None, tuple[str, ...]]:
+        if run.commit is None:
+            return None, ()
+        run.copy.check_unchanged(run.commit)
+        files = run.copy.files(run.commit)
+        change = ReadyChange(
+            card_id=run.card.id, app_id=run.app.id, base_commit=run.copy.base, commit=run.commit,
+            files=files, tests_passed=run.tests_passed, review_passed=run.review_passed,
+            author_model=self._author.name, reviewer_model=self._reviewer.name,
+            has_migration=any(map(is_migration, files)),
+        )
+        self._store.save(change, self._budget.moment(run.now))
+        return change, tuple(path for path in files if is_sensitive(path, run.app))
+
+    def _attempts(self, run: _Run) -> str:
+        # Before anything is paid: with red tests nothing could be shown.
+        if self._test(run).exit_code != 0:
+            return "base_tests_fail"
+        tools = ReadingTools(CodeReader(run.copy.path))
+        author = talk.Talk(
+            self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
+            talk.task(run.card, run.rules), _AUTHOR_TOKENS,
+        )
+        reason, silent = "no_submission", 0
+        for _ in range(MAX_TURNS):
+            reply = author.ask()
+            if reply.stop in ("refusal", "model_context_window_exceeded"):
+                return reply.stop
+            if reply.stop != "tool_use" or not reply.calls:
+                silent += 1
+                if silent > 1:
+                    return reason
+                author.add(reply, _not_run(reply) or "Finish with a call of submit_change.")
+                continue
+            results = []
+            submitted = False
+            for call in reply.calls:
+                failed = True
+                if call.name == talk.SUBMIT["name"] and not submitted:
+                    submitted = True
+                    run.attempts += 1
+                    reason, text = self._attempt(run, call.input)
+                    if reason == "ready" or run.attempts == MOST_ATTEMPTS:
+                        return reason
+                else:
+                    try:
+                        # The reader sees the old code: the clone is reset first.
+                        if submitted:
+                            raise ToolError("after_the_submission")
+                        text, failed = tools.run(call.name, call.input), False
+                    except ToolError as error:
+                        text = str(error)
+                results.append(
+                    {"type": "tool_result", "tool_use_id": call.id, "content": text, "is_error": failed}
+                )
+            author.add(reply, results)
+        return reason
+
+    def _attempt(self, run: _Run, given: object) -> tuple[str, str]:
+        """Try one submission. Give the reason code and the text for the author."""
+        parsed = talk.submission(given)
+        if parsed is None:
+            return _refused("bad_submission", "Each file needs one path and its whole content.")
+        files, tests = parsed
+        try:
+            check(files, tests, run.copy.tree(), run.rules)
+        except Refused as error:
+            return _refused(str(error), "Nothing was written.")
+        run.copy.reset()
+        run.commit, run.tests_passed, run.review_passed = None, False, False
+        new_tests = tuple(tests)
+
+        run.copy.write(tests)
+        result = self._test(run, new_tests)
+        # Exit code 1 is "tests failed"; anything else did not get to test anything.
+        if result.exit_code == 0:
+            return _refused("new_test_passes_on_old_code", result.output)
+        if result.exit_code != 1 or result.timed_out:
+            return _refused("new_test_does_not_run", result.output)
+
+        run.copy.write(files)
+        run.commit = run.copy.commit(f"Fix card {run.card.id}")
+        for selection in (new_tests, ()):
+            result = self._test(run, selection)
+            if result.exit_code != 0 or result.timed_out:
+                return _refused("tests_fail", result.output)
+        run.tests_passed = True
+        return self._review(run)
+
+    def _test(self, run: _Run, selection: Sequence[str] = ()) -> RunResult:
+        run.stages += 1
+        stage = run.folder / f"stage-{run.stages}"
+        try:
+            run.copy.export(stage)
+            return self._runner.run(stage, (*run.rules.command, *selection))
+        finally:
+            _remove(stage)
+
+    def _review(self, run: _Run) -> tuple[str, str]:
+        diff = run.copy.diff(run.commit)
+        if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
+            return _refused("diff_too_large", "Change less.")
+        reviewer = talk.Talk(
+            self._reviewer, self._budget, run.card, run.now, talk.REVIEWER, (talk.VERDICT,),
+            f"{talk.card_text(run.card)}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
+        )
+        approved, why = talk.yes(reviewer.ask())
+        if not approved:
+            return _refused("review_rejected", why)
+        run.review_passed = True
+        return "ready", ""
+
+
+def _refused(reason: str, detail: str) -> tuple[str, str]:
+    return reason, f"{reason}\n{talk.quote(detail[-_OUTPUT_CHARS:])}"
+
+
+def _not_run(reply: Reply) -> list[dict]:
+    """Answer the calls of a reply that was cut short, which the service requires."""
+    blocks = reply.content if isinstance(reply.content, list) else []
+    ids = [getattr(block, "id", None) for block in blocks if getattr(block, "type", None) == "tool_use"]
+    return [{"type": "tool_result", "tool_use_id": i, "content": "cut_short", "is_error": True} for i in ids]
+
+
+def _remove(folder: Path) -> None:
+    """Remove a folder of the workshop. Links in it are removed, never followed."""
+
+    def writable(function, path, _):
+        os.chmod(path, stat.S_IWRITE | stat.S_IREAD)  # git's objects on Windows
+        function(path)
+
+    if folder.exists():
+        shutil.rmtree(folder, onexc=writable)
