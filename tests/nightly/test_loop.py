@@ -3,9 +3,12 @@
 from datetime import timedelta
 
 import pytest
-from loop_helpers import START, URL, Calendar, Shop
+from loop_helpers import START, URL, Calendar, Shop, search_fix
 
+from platnerz import service
 from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
+from platnerz.demo.model import ScriptedModel
+from platnerz.nightly import night, week
 
 
 class Messages:
@@ -115,3 +118,39 @@ def test_a_release_dated_92_days_back_is_measured(tmp_path):
     calendar.cards.decide(card.id, Decision.YES, calendar.at(9))
     calendar.cards.set_release(card.id, day=day)
     assert until_closed(calendar, card) == Verdict.HELPED
+
+
+class Cut(ScriptedModel):
+    """Stops the process during its first call, as a restart would."""
+
+    cut = True
+
+    def turn(self, request):
+        if self.cut:
+            self.cut = False
+            raise service.Interrupted(0)
+        return super().turn(request)
+
+
+def diagnose_at(calendar, moment):
+    return week(calendar.settings, calendar.conn, calendar.model, moment)
+
+
+def test_a_diagnosis_cut_off_by_a_restart_is_made_up(tmp_path):
+    calendar = Calendar(tmp_path, model=Cut({"search.query": search_fix()}))
+    night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30))
+    with pytest.raises(service.Interrupted):
+        diagnose_at(calendar, calendar.at(5, 0))
+    assert diagnose_at(calendar, calendar.at(5, 2)).made == 1
+
+
+def test_a_failed_diagnosis_rests_for_two_weekly_runs(tmp_path):
+    calendar = Calendar(tmp_path, model=ScriptedModel({}))  # every diagnosis fails, and costs
+    night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30))
+    first = calendar.at(5, 0) + timedelta(seconds=5)
+    calls = []
+    for days in (0, 7, 14):
+        diagnose_at(calendar, first + timedelta(days=days, seconds=-1 if days else 0))
+        calls.append(calendar.conn.execute("SELECT count(*) FROM model_calls").fetchone()[0])
+    # The run that failed and the next one pass without a card; the one after takes it again.
+    assert calls[0] > 0 and calls[1] == calls[0] and calls[2] > calls[1]

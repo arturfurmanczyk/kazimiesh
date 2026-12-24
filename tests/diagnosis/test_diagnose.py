@@ -401,7 +401,7 @@ def earlier_call(conn, problem_id, days, app_id="demo-shop"):
 
 
 def test_a_problem_that_failed_lately_gives_its_place_to_the_next(work, conn):
-    earlier_call(conn, 1, 14)
+    earlier_call(conn, 1, 13)
     earlier_call(conn, 3, 30)
     earlier_call(conn, 3, 2)
     queue = Queue(*(problem(n) for n in range(1, 8)))

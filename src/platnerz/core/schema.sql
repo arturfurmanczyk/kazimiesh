@@ -143,6 +143,15 @@ CREATE TABLE reservations (
     called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
 ) STRICT;
 
+-- A diagnosis that was started. Without an end it was cut off, by a restart for one, and its
+-- calls do not make the problem rest.
+CREATE TABLE diagnoses (
+    id INTEGER PRIMARY KEY,
+    problem_id INTEGER NOT NULL,
+    started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
+    ended_at TEXT CHECK (ended_at IS NULL OR (ended_at GLOB '????-??-??T??:??:??*Z' AND datetime(ended_at) IS NOT NULL))
+) STRICT;
+
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions

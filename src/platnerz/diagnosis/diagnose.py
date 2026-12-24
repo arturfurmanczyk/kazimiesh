@@ -21,7 +21,7 @@ MAX_TOKENS = 8000
 MAX_CALLS_PER_TURN = 10
 DAYS = 28
 MAX_LOOKED_AT = 20  # problems in one run, also those that fail without a cost
-PAUSE_DAYS = 14  # after a diagnosis that gave no card
+PAUSE_DAYS = 13  # after a diagnosis that gave no card
 
 _ACTIVE = (CardStatus.OPEN, CardStatus.LATER, CardStatus.IN_REPAIR, CardStatus.MEASURING)
 # Added to every estimate for the parts of a prompt that the service writes itself.
@@ -139,10 +139,12 @@ def run(
     queue.refresh(app.id, now.astimezone(UTC).date())
     known_cards = cards.list()
     with_card = {card.draft.problem_id for card in known_cards if card.status in _ACTIVE}
+    cut_off = budget.cut_off()
     resting = {
         problem_id
         for problem_id, called_at in budget.last_calls(app.id, now - timedelta(days=PAUSE_DAYS)).items()
-        if not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
+        if problem_id not in cut_off
+        and not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
     }
     places = min(free, settings.problems_per_diagnosis)
     made = paid = looked_at = 0
@@ -154,9 +156,11 @@ def run(
         if problem.id in resting and problem.id not in with_card:
             continue
         booked = budget.booked
+        diagnosis = None
         try:
             if problem.id not in with_card:
                 looked_at += 1
+                diagnosis = budget.begin(problem.id, now)
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now,
                     language=settings.language,
@@ -178,6 +182,9 @@ def run(
         except Exception as error:
             # Only the type: the message of an unknown error may contain anything.
             _log.error("diagnosis failed: problem %d, %s", problem.id, type(error).__name__)
+        # Not after a break above, and not when the process is told to end: then it is made up.
+        if diagnosis is not None:
+            budget.end(diagnosis, now)
         paid += budget.booked > booked
     return made
 

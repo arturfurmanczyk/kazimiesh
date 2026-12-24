@@ -62,6 +62,28 @@ class Budget:
         )
         return {problem_id: read_utc(called_at) for problem_id, called_at in rows}
 
+    def begin(self, problem_id: int, now: datetime) -> int:
+        """Note that a diagnosis starts; give the number to end it with."""
+        with transaction(self._conn):
+            return self._conn.execute(
+                "INSERT INTO diagnoses (problem_id, started_at) VALUES (?, ?)",
+                (problem_id, utc_text(self.moment(now))),
+            ).lastrowid
+
+    def end(self, diagnosis: int, now: datetime) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "UPDATE diagnoses SET ended_at = ? WHERE id = ?", (utc_text(self.moment(now)), diagnosis)
+            )
+
+    def cut_off(self) -> set[int]:
+        """Give the problems whose newest diagnosis never ended."""
+        rows = self._conn.execute(
+            "SELECT problem_id FROM diagnoses WHERE ended_at IS NULL"
+            " AND id IN (SELECT max(id) FROM diagnoses GROUP BY problem_id)"
+        )
+        return {row[0] for row in rows}
+
     def call(
         self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int, now: datetime
     ) -> Reply:
