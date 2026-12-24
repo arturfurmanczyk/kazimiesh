@@ -6,6 +6,7 @@ named by `PLATNERZ_*_FILE` variables; no message ever repeats what is in them.
 
 import logging
 import os
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -18,6 +19,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import urlsplit
 
 import anthropic
@@ -25,7 +27,14 @@ import httpx
 import uvicorn
 
 from platnerz.cards.store import SqliteCards, load_problem
-from platnerz.core.db import DatabaseError, connect, read_utc, transaction, utc_text
+from platnerz.core.db import (
+    SCHEMA_VERSION,
+    DatabaseError,
+    connect,
+    read_utc,
+    transaction,
+    utc_text,
+)
 from platnerz.core.settings import Settings, SettingsError, load_settings
 from platnerz.core.words import LANGUAGES
 from platnerz.diagnosis.model import ClaudeModel, UnknownModel
@@ -143,13 +152,23 @@ def ssh_files(env: Mapping[str, str]) -> Iterator[tuple[Path, Path]]:
         yield copy, Path(env["PLATNERZ_KNOWN_HOSTS_FILE"]).absolute()
 
 
+def run_lock(database: Path):
+    """Let one run at a time work on a database."""
+    return _lock(f"{database}.lock")
+
+
+def serving_lock(database: Path):
+    """Held by the service as long as it runs."""
+    return _lock(f"{database}.serving")
+
+
 @contextmanager
-def run_lock(database: Path) -> Iterator[None]:
-    """Let one run at a time work on a database. The system frees the lock when the process ends."""
+def _lock(path: str) -> Iterator[None]:
+    """Hold a file, or raise Busy. The system frees it when the process ends, however it ends."""
     import fcntl  # the service runs on Linux; other commands work everywhere
 
     # A file of its own: locking the database file itself would disturb the locks of SQLite.
-    handle = os.open(f"{database}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -386,6 +405,15 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
         _log.warning("TRUSTED_PROXY is not set: behind a proxy all visitors share one limit on"
                      " wrong passwords, so a stranger can keep you out")
 
+    try:
+        with serving_lock(config.database):
+            _serve(config, env, web, clock)
+    except Busy:
+        raise ConfigError("PLATNERZ_DATABASE: another service is working on this database") from None
+    return OK
+
+
+def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callable[[], datetime]) -> None:
     conn = connect(config.database)  # in this thread, which also runs the event loop
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)
     app = create_app(cards, web, clock, problem_of=partial(load_problem, conn))
@@ -401,7 +429,6 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
         scheduler.stop()
         scheduler.join()
         conn.close()
-    return OK
 
 
 def run_server(app, env: Mapping[str, str], scheduler: Scheduler | None = None) -> None:
@@ -442,6 +469,73 @@ def backup(database: Path, target: Path) -> None:
         os.replace(partial_copy, target)
     finally:
         partial_copy.unlink(missing_ok=True)
+
+
+def restore(database: Path, source: BinaryIO, now: datetime) -> Path | None:
+    """Put a backup in place of the database; return where the old one was kept.
+
+    Raise Busy while the service or a job works on the database. Nothing is changed until the
+    new file is written and checked.
+    """
+    with serving_lock(database), run_lock(database):
+        new = database.with_name(database.name + ".restore")
+        _remove(new)  # left by a restore that was cut off
+        try:
+            with os.fdopen(os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as file:
+                shutil.copyfileobj(source, file)
+                file.flush()
+                os.fsync(file.fileno())
+            _check(new)
+            kept = _keep(database, now)
+            # The log of the old database must not be read into the new one.
+            for suffix in ("-wal", "-shm"):
+                database.with_name(database.name + suffix).unlink(missing_ok=True)
+            os.replace(new, database)
+        finally:
+            _remove(new)
+    return kept
+
+
+def _check(path: Path) -> None:
+    if not path.stat().st_size:
+        raise ConfigError("restore: the input is empty")
+    conn = sqlite3.connect(path)
+    try:
+        sound = [row[0] for row in conn.execute("PRAGMA integrity_check")] == ["ok"]
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+    except sqlite3.DatabaseError:
+        sound, version = False, None
+    finally:
+        conn.close()
+    if not sound:
+        raise ConfigError("restore: the integrity check failed: the input is damaged or not a database")
+    if version != SCHEMA_VERSION:
+        raise ConfigError(f"restore: the input has schema version {version}, expected {SCHEMA_VERSION}")
+
+
+def _keep(database: Path, now: datetime) -> Path | None:
+    """Put a copy of the database beside it."""
+    if not database.is_file():
+        return None
+    name = f"{database.name}.before-restore-{now.astimezone(UTC):%Y%m%dT%H%M%SZ}"
+    kept, number = database.with_name(name), 1
+    while kept.exists():
+        number += 1
+        kept = database.with_name(f"{name}-{number}")
+    try:
+        backup(database, kept)  # one file that holds also what was only in the log
+    except sqlite3.DatabaseError:
+        # Too damaged to be read: keep its files as they are.
+        for suffix in ("-wal", "-shm", ""):
+            part = database.with_name(database.name + suffix)
+            if part.exists():
+                os.replace(part, kept.with_name(kept.name + suffix))
+    return kept
+
+
+def _remove(path: Path) -> None:
+    for suffix in ("", "-wal", "-shm"):
+        path.with_name(path.name + suffix).unlink(missing_ok=True)
 
 
 def setup_logging() -> None:

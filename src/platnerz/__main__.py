@@ -1,4 +1,4 @@
-"""python -m platnerz serve | night | week | hash-password | backup PATH | demo"""
+"""python -m platnerz serve | night | week | hash-password | backup PATH | restore < PATH | demo"""
 
 import argparse
 import getpass
@@ -24,6 +24,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("week", help="diagnose once")
     commands.add_parser("hash-password", help="make the password file of the panel")
     commands.add_parser("backup", help="copy the database").add_argument("path", type=Path)
+    commands.add_parser("restore", help="put a backup, given on standard input, in place of the database")
     commands.add_parser("demo", help="open a panel with invented data")
     arguments = parser.parse_args(argv)
 
@@ -59,11 +60,26 @@ def _run(arguments: argparse.Namespace) -> int:
     if command == "backup":
         service.backup(service.database_path(os.environ), arguments.path)
         return service.OK
+    if command == "restore":
+        return _restore()
     if command == "hash-password":
         return _hash_password()
     from platnerz.demo.run import demo
 
     return demo(os.environ, _clock)
+
+
+def _restore() -> int:
+    if sys.stdin.isatty():
+        print("error: give the backup on standard input: restore < backup.db", file=sys.stderr)
+        return service.WRONG_CONFIGURATION
+    try:
+        kept = service.restore(service.database_path(os.environ), sys.stdin.buffer, _clock())
+    except service.Busy:
+        print("error: the database is in use; stop the service first", file=sys.stderr)
+        return service.BUSY
+    print("restored" if kept is None else f"restored; the database that was there is now {kept.name}")
+    return service.OK
 
 
 def _hash_password() -> int:

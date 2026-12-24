@@ -115,15 +115,15 @@ docker compose --profile live exec service python -m platnerz backup /data/backu
 docker compose --profile live cp service:/data/backup-2026-03-10.db .
 ```
 
-The copy is safe while the service runs. It holds your cards, so keep it private. To restore, stop the service and put the copy in place of the database, without the files of the old one:
+The copy is safe while the service runs. It holds your cards, so keep it private. To restore, stop the service and give the copy to `restore` on standard input:
 
 ```
 docker compose --profile live stop service
-docker compose --profile live run --rm --no-deps -v "$PWD:/restore:ro" --entrypoint sh service -c 'rm -f /data/platnerz.db-wal /data/platnerz.db-shm && cp /restore/backup-2026-03-10.db /data/platnerz.db'
+docker compose --profile live run --rm --no-deps -T service restore < backup-2026-03-10.db
 docker compose --profile live start service
 ```
 
-The copy must be readable by user 10001.
+Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `platnerz.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
 
 ## Known limits
 
