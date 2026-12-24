@@ -164,12 +164,12 @@ def _history_of_an_earlier_engine(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         conn.execute("UPDATE diagnoses SET engine_version = ? WHERE id % 2 = 1", (_EARLIER,))
         conn.execute("UPDATE repairs SET engine_version = ? WHERE id % 2 = 1", (_EARLIER,))
-        for reason in ("too_small", "refusal"):
+        for number, reason in enumerate(("too_small", "refusal"), 1000):  # problems that got no card
             conn.execute(
                 "INSERT INTO diagnoses (app_id, problem_id, slot, calls, started_at, ended_at, engine_version,"
-                " reason) SELECT app_id, problem_id, slot, 0, strftime('%Y-%m-%dT%H:%M:%SZ', started_at, '-14 days'),"
+                " reason) SELECT app_id, ?, slot, 0, strftime('%Y-%m-%dT%H:%M:%SZ', started_at, '-14 days'),"
                 " strftime('%Y-%m-%dT%H:%M:%SZ', ended_at, '-14 days'), ?, ? FROM diagnoses ORDER BY id LIMIT 1",
-                (_EARLIER, reason))
+                (number, _EARLIER, reason))
 
 
 def _rows(day: date, *, released: date) -> list[dict]:

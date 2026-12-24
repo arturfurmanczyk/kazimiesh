@@ -44,9 +44,9 @@ class Store:
                      decided_at=at)
         return card
 
-    def diagnosis(self, *, app="shop", days=1, version="v1", card=None, reason=None, ended=True):
+    def diagnosis(self, *, app="shop", days=1, version="v1", card=None, reason=None, ended=True, problem=1):
         at = utc_text(NOW - timedelta(days=days))
-        return self.add("diagnoses", app_id=app, problem_id=1, slot=at, started_at=at, ended_at=at if ended else None,
+        return self.add("diagnoses", app_id=app, problem_id=problem, slot=at, started_at=at, ended_at=at if ended else None,
                         engine_version=version, reason=reason, card_id=card, calls=1)
 
     def call(self, microusd, *, app="shop", days=1, diagnosis=None, repair=None):
@@ -182,8 +182,8 @@ def test_no_helpful_fix_gives_no_cost_of_one(store):
 
 def test_where_it_stops(store):
     store.diagnosis(reason="too_small")
-    store.diagnosis(reason="too_small")
-    store.diagnosis(reason="budget_reached", ended=False)
+    store.diagnosis(reason="too_small", problem=2)
+    store.diagnosis(reason="budget_reached", ended=False, problem=3)
     store.diagnosis(reason="interrupted", ended=False)
     store.diagnosis(days=1, ended=False)  # the process died: nothing was written
     store.diagnosis(days=0, ended=False)  # under way now
@@ -210,3 +210,41 @@ def test_no_text_of_a_card_or_note_is_in_the_report(store):
     store.card(rating="no", decision="no")
     written = json.dumps(report(store.conn, Filters(), NOW, count_demo=True))
     assert "SECRET" not in written
+
+
+def test_diagnoses_from_before_the_update_are_not_counted_as_without_a_card(store):
+    store.diagnosis(version=None)  # ended, no reason, no card: nothing was written down then
+    assert of(store)["stops"]["without_card"] == {}
+
+
+def test_tries_at_one_problem_in_one_week_count_once_and_not_after_a_card(store):
+    store.diagnosis(reason="model_status_529", ended=False)
+    store.diagnosis(reason="model_status_529", ended=False)
+    assert of(store)["stops"]["without_card"] == {"model_status_529": 1}
+    store.card()  # the same problem number in the same week gave its card in the end
+    assert of(store)["stops"]["without_card"] == {}
+
+
+def test_the_cost_of_a_diagnosis_leaves_out_those_whose_calls_are_not_linked(store):
+    for _ in range(20):
+        store.diagnosis(version=None, reason=None)
+        store.call(10_000)
+    store.call(300_000, diagnosis=store.diagnosis(reason="refusal"))
+    assert of(store)["costs"]["diagnosis_usd"] == 0.3
+
+
+def test_the_workshop_costs_go_with_the_version_that_made_the_card(store):
+    card = store.card(version="v1", cost=100_000, verdict="helped")
+    store.call(400_000, repair=store.repair(card, version="v2"))
+    assert of(store, version="v1")["costs"]["helped_usd"] == 0.5
+    assert of(store, version="v2")["costs"] is None
+
+
+def test_a_rollback_counts_in_the_period_in_which_it_happened(store):
+    card = store.card(days=100)
+    store.repair(card, days=10)
+    change = store.add("changes", app_id="shop", commit_id="a" * 40, base_commit="b" * 40, card_id=card, files="[]",
+                       tests_passed=1, review_passed=1, author_model="m", reviewer_model="n", has_migration=0,
+                       risk="low", path="p", diff="d", review="r", saved_at=utc_text(NOW - timedelta(days=10)))
+    store.add("release_steps", change_id=change, step="rolled_back", recorded_at=utc_text(NOW - timedelta(days=10)))
+    assert of(store, days=30)["workshop"]["rollbacks"] == 1

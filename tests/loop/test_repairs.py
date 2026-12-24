@@ -27,16 +27,19 @@ class World:
         self.outcomes = []
         self.head = commit("a")
         self.asked = 0
+        self.tried = None
         monkeypatch.setattr(repairs, "head", lambda path: self.head)
         world = self
 
         class Workshop:
-            def __init__(self, budget, author, reviewer, runner, store, root):
-                self.store = store
+            def __init__(self, budget, author, reviewer, runner, store, root, progress):
+                self.store, self.progress = store, progress
 
             def repair(self, card, app, source, base, now, rules):
                 world.asked += 1
                 outcome = world.outcomes.pop(0)
+                if world.tried:
+                    self.progress(*world.tried)
                 if isinstance(outcome, BaseException):
                     raise outcome
                 if outcome[0] != "ready":
@@ -169,3 +172,13 @@ def test_a_run_that_was_cut_off_shows_as_interrupted(world):
         world.run()
     (run,) = runs(world.conn)
     assert (run["reason"], run["finished_at"]) == ("interrupted", None)
+
+
+def test_attempts_made_before_a_run_was_cut_off_stay(world):
+    add_card(world.conn)
+    world.outcomes = [SystemExit(0)]
+    world.tried = (2, 1)
+    with pytest.raises(SystemExit):
+        world.run()
+    (run,) = runs(world.conn)
+    assert (run["attempts"], run["review_rejections"]) == (2, 1)

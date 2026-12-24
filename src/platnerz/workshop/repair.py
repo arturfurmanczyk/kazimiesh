@@ -16,7 +16,7 @@ import os
 import shutil
 import stat
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -76,8 +76,11 @@ class _Run:
 
 class Workshop:
     def __init__(
-        self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path
+        self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path,
+        progress: Callable[[int, int], None] = lambda attempts, rejections: None,
     ):
+        """`progress` is told the attempts and the rejections so far after each attempt, so that they
+        are known also of a run that is cut off."""
         if author.name == reviewer.name:
             raise ValueError("the reviewer must be another model than the author")
         self._budget = budget
@@ -85,6 +88,7 @@ class Workshop:
         self._reviewer = reviewer
         self._runner = runner
         self._store = store
+        self._progress = progress
         self._root = Path(work_root).resolve()
 
     def repair(
@@ -180,6 +184,7 @@ class Workshop:
                     submitted = True
                     run.attempts += 1
                     reason, text = self._attempt(run, call.input)
+                    self._progress(run.attempts, run.rejections)
                     if reason == "ready" or run.attempts == MOST_ATTEMPTS:
                         return reason
                 else:

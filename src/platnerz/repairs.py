@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 
 from platnerz.cards.store import SqliteCards
@@ -133,7 +134,8 @@ def repair_next(
         reason = "copy_unreadable"
     else:
         budget = Budget(conn, settings.monthly_limit_usd, repair_id=run_id)
-        workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root)
+        workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root,
+                            progress=partial(_note_progress, conn, run_id))
         try:
             outcome = workshop.repair(card, app, source, base, now, rules_of(app))
             reason, attempts, change = outcome.reason, outcome.attempts, outcome.change
@@ -156,10 +158,17 @@ def repair_next(
         messages.write(f"repair {run_id}", card.id, NOT_REPAIRED)
     with transaction(conn):
         conn.execute(
-            "UPDATE repairs SET finished_at = ?, reason = ?, attempts = ?, review_rejections = ? WHERE id = ?",
+            "UPDATE repairs SET finished_at = ?, reason = ?, attempts = max(attempts, ?),"
+            " review_rejections = coalesce(?, review_rejections) WHERE id = ?",
             (utc_text(clock()), reason, attempts, rejections, run_id))
     _log.info("repair done: card %d, %s, %d attempts", card.id, reason, attempts)
     return Repaired(card.id, reason)
+
+
+def _note_progress(conn: sqlite3.Connection, run_id: int, attempts: int, rejections: int) -> None:
+    with transaction(conn):
+        conn.execute("UPDATE repairs SET attempts = ?, review_rejections = ? WHERE id = ?",
+                     (attempts, rejections, run_id))
 
 
 def rules_of(app: AppSettings) -> RepoRules:

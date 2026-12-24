@@ -72,7 +72,7 @@ def report(conn: sqlite3.Connection, filters: Filters, now: datetime, *, count_d
         "verdicts": _verdicts(cards),
         "costs": _costs(conn, filters, since, cards, diagnoses),
         "stops": _stops(conn, filters, since, now, cards, diagnoses),
-        "workshop": _workshop(conn, now, cards, repairs),
+        "workshop": _workshop(conn, now, repairs, _rollbacks(conn, every_card, wanted)),
     }
 
 
@@ -138,8 +138,10 @@ def _verdicts(cards: list[sqlite3.Row]) -> dict | None:
 def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> dict | None:
     """Money spent in the period, with the calls that never came back."""
     calls = _rows(conn, "SELECT app_id, called_at, cost_microusd, diagnosis_id,"
+                        # The workshop's money goes with the card, so with the version that made it.
                         " coalesce((SELECT engine_version FROM diagnoses WHERE id = diagnosis_id),"
-                        "          (SELECT engine_version FROM repairs WHERE id = repair_id)) AS engine_version"
+                        "          (SELECT d.engine_version FROM repairs r JOIN diagnoses d ON d.card_id = r.card_id"
+                        "           WHERE r.id = repair_id ORDER BY d.id LIMIT 1)) AS engine_version"
                         " FROM (SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id FROM model_calls"
                         " UNION ALL SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id"
                         " FROM reservations)")
@@ -151,9 +153,12 @@ def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> 
         return None
     total = sum(c["cost_microusd"] for c in calls)
     ids = {d["id"] for d in diagnoses}
-    diagnosed = sum(c["cost_microusd"] for c in calls if c["diagnosis_id"] in ids)
-    paid = sum(d["calls"] > 0 for d in diagnoses)
-    made = sum(d["card_id"] is not None and d["calls"] > 0 for d in diagnoses)
+    linked = [c for c in calls if c["diagnosis_id"] in ids]
+    diagnosed = sum(c["cost_microusd"] for c in linked)
+    # Only those whose calls are known: older rows have none, and would pull the average down.
+    paid_ids = {c["diagnosis_id"] for c in linked}
+    paid = len(paid_ids)
+    made = sum(d["card_id"] is not None and d["id"] in paid_ids for d in diagnoses)
     helped = sum(c["verdict"] == Verdict.HELPED for c in cards)
 
     def usd(microusd: float, parts: int = 1) -> float | None:
@@ -169,16 +174,20 @@ def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> 
 
 def _stops(conn, filters: Filters, since: str, now: datetime, cards: list, diagnoses: list) -> dict:
     old = utc_text(now - _DIAGNOSIS_DIES)
-    without = Counter()
+    # A problem tried several times in one week counts once, and not at all when it got a card.
+    last: dict[tuple, str] = {}
+    carded = set()
     interrupted = 0
     for row in diagnoses:
+        tried = (row["app_id"], row["problem_id"], row["slot"])
         if row["card_id"] is not None:
-            continue
-        if row["reason"] == "interrupted" or (row["ended_at"] is None and row["reason"] is None
-                                              and row["started_at"] <= old):
+            carded.add(tried)
+        elif row["reason"] == "interrupted" or (row["ended_at"] is None and row["reason"] is None
+                                                and row["started_at"] <= old):
             interrupted += 1
-        elif row["reason"] is not None or row["ended_at"] is not None:
-            without[row["reason"] or UNKNOWN] += 1
+        elif row["reason"] is not None:  # rows from before the reason was written say nothing
+            last[tried] = row["reason"]
+    without = Counter(reason for tried, reason in last.items() if tried not in carded)
     failed = None
     if filters.app is None and filters.version is None:  # a run is of all applications
         runs = _rows(conn, "SELECT job, failure, finished_at FROM runs WHERE started_at >= ?", (since,))
@@ -218,13 +227,21 @@ def _median_days(values: Iterable[float]) -> float | None:
     return round(median(found), 1) if found else None
 
 
-def _workshop(conn, now: datetime, cards: list, repairs: list) -> dict | None:
-    if not repairs:
+def _rollbacks(conn, every_card: list, wanted) -> int:
+    """Releases taken back in the period, of cards of the chosen application and version."""
+    cards = {c["id"]: c for c in every_card}
+    steps = _rows(conn, "SELECT c.card_id, s.change_id, s.recorded_at FROM release_steps s"
+                        " JOIN changes c ON c.id = s.change_id WHERE s.step = 'rolled_back'")
+    return len({
+        s["change_id"] for s in steps
+        if wanted({**dict(cards[s["card_id"]]), "recorded_at": s["recorded_at"]}, "recorded_at")
+    })
+
+
+def _workshop(conn, now: datetime, repairs: list, rollbacks: int) -> dict | None:
+    if not repairs and not rollbacks:
         return None
     old = utc_text(now - _REPAIR_DIES)
-    ids = {c["id"] for c in cards}
-    rolled_back = _rows(conn, "SELECT c.card_id, s.change_id FROM release_steps s JOIN changes c ON c.id = s.change_id"
-                              " WHERE s.step = 'rolled_back'")
     rejections = [r["review_rejections"] for r in repairs if r["review_rejections"] is not None]
     return {
         "runs": len(repairs),
@@ -232,6 +249,6 @@ def _workshop(conn, now: datetime, cards: list, repairs: list) -> dict | None:
         "review_rejections": sum(rejections) if rejections else None,
         "interrupted": sum(r["finished_at"] is None and (r["reason"] == "interrupted" or r["started_at"] <= old)
                            for r in repairs),
-        "rollbacks": len({row["change_id"] for row in rolled_back if row["card_id"] in ids}),
+        "rollbacks": rollbacks,
         "outcomes": dict(sorted(Counter(r["reason"] for r in repairs if r["finished_at"]).items())),
     }
