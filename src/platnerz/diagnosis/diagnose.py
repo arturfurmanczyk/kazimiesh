@@ -13,7 +13,7 @@ from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
 from platnerz.diagnosis.measure import describe, highest_promise, least_possible, measure
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request
-from platnerz.diagnosis.prompt import SYSTEM, TOOLS, first_message
+from platnerz.diagnosis.prompt import TOOLS, first_message, system_prompt
 from platnerz.diagnosis.tools import ReadingTools, ToolError
 
 MAX_TURNS = 25
@@ -43,6 +43,8 @@ def diagnose(
     model: Model,
     budget: Budget,
     now: datetime,
+    *,
+    language: str = "en",
 ) -> CardDraft:
     """Return a card. Raises BudgetReached, ModelError or DiagnosisError when there is none."""
     if problem.app_id != app.id:
@@ -55,9 +57,11 @@ def diagnose(
         raise DiagnosisError("no_data")
     if highest_promise(value) < least_possible(kind):
         raise DiagnosisError("too_small")  # no promise could be accepted, so do not pay for an answer
-    facts = describe(kind, totals)
+    facts = describe(kind, totals, language)
     tools = ReadingTools(reader)
-    talk = _Talk(model, budget, problem, now, first_message(problem, totals, value, history))
+    talk = _Talk(
+        model, budget, problem, now, system_prompt(language), first_message(problem, totals, value, history)
+    )
 
     wrong_answers = missing_answers = 0
     for turns_left in reversed(range(MAX_TURNS)):
@@ -79,7 +83,7 @@ def diagnose(
                 try:
                     return card_from_answer(
                         answer.name, answer.input, problem=problem, app=app, value=value, facts=facts,
-                        reader=reader, tools=tools,
+                        reader=reader, tools=tools, language=language,
                     )
                 except WrongAnswer as error:
                     wrong_answers += 1
@@ -106,7 +110,7 @@ def diagnose(
             talk.add(reply, results)
         if wrong_answers > 1 or missing_answers > 1:
             break
-    return card_without_cause(problem, app, facts, reader)
+    return card_without_cause(problem, app, facts, reader, language)
 
 
 def run(
@@ -152,7 +156,8 @@ def run(
             if problem.id not in with_card:
                 looked_at += 1
                 draft = diagnose(
-                    problem, app, signals, cards.history(problem.id), reader, model, budget, now
+                    problem, app, signals, cards.history(problem.id), reader, model, budget, now,
+                    language=settings.language,
                 )
                 # Not `now`: a card older than its own calls would look like a failure later.
                 cards.create(app.id, draft, budget.moment(now))
@@ -177,19 +182,22 @@ def run(
 class _Talk:
     """The conversation with the model. It only grows, and knows an upper bound of its size in tokens."""
 
-    def __init__(self, model: Model, budget: Budget, problem: Problem, now: datetime, message: str):
+    def __init__(
+        self, model: Model, budget: Budget, problem: Problem, now: datetime, system: str, message: str
+    ):
+        self._system = system
         self._model = model
         self._budget = budget
         self._problem = problem
         self._now = now
         self._messages: list[dict] = [{"role": "user", "content": message}]
         # A token is at least one byte of UTF-8, so the number of bytes is never too low.
-        self._most_tokens = _size([SYSTEM, TOOLS, message]) + _EXTRA_TOKENS
+        self._most_tokens = _size([system, TOOLS, message]) + _EXTRA_TOKENS
 
     def ask(self) -> Reply:
         return self._budget.call(
             self._model,
-            Request(SYSTEM, TOOLS, tuple(self._messages), MAX_TOKENS),
+            Request(self._system, TOOLS, tuple(self._messages), MAX_TOKENS),
             prompt_tokens=self._most_tokens,
             app_id=self._problem.app_id,
             problem_id=self._problem.id,

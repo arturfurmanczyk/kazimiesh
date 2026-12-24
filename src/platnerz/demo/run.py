@@ -45,9 +45,10 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     parts = urlsplit(address)
     if parts.scheme != "http" or parts.hostname != "localhost":
         raise service.ConfigError("PLATNERZ_PUBLIC_URL: the demo opens only at http://localhost")
+    language = service.language(env)
     password = secrets.token_urlsafe(12)
     with tempfile.TemporaryDirectory(prefix="platnerz-demo-") as folder:
-        conn, settings = build(Path(folder), clock())
+        conn, settings = build(Path(folder), clock(), language)
         try:
             cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
             web = WebConfig(PasswordHasher().hash(password), address, secure_cookies=False, demo=True)
@@ -64,11 +65,14 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     return service.OK
 
 
-def build(folder: Path, now: datetime) -> tuple[sqlite3.Connection, Settings]:
+def build(
+    folder: Path, now: datetime, language: str = "en"
+) -> tuple[sqlite3.Connection, Settings]:
     """Make a new database in an empty folder and play the story of the demo shop into it."""
     app = AppSettings("demo-shop", "Demo shop", Source("demo-shop.invalid", "platnerz"), str(_CODE),
                       release_by="date", expected_codes=("forbidden",))
-    settings = Settings(apps=(app,), max_open_cards=5, problems_per_diagnosis=5)
+    settings = Settings(apps=(app,), max_open_cards=5, problems_per_diagnosis=5,
+                        language=language)
     conn = connect(folder / "demo.db")
     queue = SqliteQueue(conn, settings)
     cards = SqliteCards(conn, queue, settings)
@@ -80,7 +84,7 @@ def build(folder: Path, now: datetime) -> tuple[sqlite3.Connection, Settings]:
     morning = datetime.combine(diagnosed, time(5), UTC)
 
     SqliteSignals(conn).save(app.id, parse_export(export(diagnosed, _HISTORY, rows)), morning)
-    week(settings, conn, ScriptedModel(_answers()), morning)
+    week(settings, conn, ScriptedModel(_answers(language)), morning)
 
     by_problem = {}
     for card in cards.list():
@@ -130,40 +134,78 @@ def _line(name: str, text: str) -> int:
     return next(number for number, line in enumerate(source, 1) if text in line)
 
 
-def _answers() -> dict[str, Answer]:
-    return {
-        "search.query": fix(
-            "shop/search.py", _line("search.py", "hits[0]"),
-            evidence="The search reads the first hit without asking whether there is one.",
-            cause="A search with no results is not expected.",
-            change="Return an empty list when the provider finds nothing, and add a test for it.",
-            promise=0.01,
+# The texts of the scripted model: evidence, cause and change of every problem.
+_SAID = {
+    "en": {
+        "search.query": (
+            "The search reads the first hit without asking whether there is one.",
+            "A search with no results is not expected.",
+            "Return an empty list when the provider finds nothing, and add a test for it.",
         ),
-        "report.build": ask(
-            evidence="The code of the shop holds nothing that builds reports.",
-            record="Record how long each step of building a report takes and which step ran out of"
+        "report.build": (
+            "The code of the shop holds nothing that builds reports.",
+            "Record how long each step of building a report takes and which step ran out of"
             " time. Record no personal data.",
-            files=("shop/reports.py",),
         ),
-        "KeyError": fix(
-            "shop/cart.py", _line("cart.py", 'line["discount"]'),
-            evidence="The line total reads a discount that not every product has.",
-            cause="A product without a discount breaks the price of the cart.",
-            change="Take a missing discount as 0, and add a test for it.",
-            promise=0,
+        "KeyError": (
+            "The line total reads a discount that not every product has.",
+            "A product without a discount breaks the price of the cart.",
+            "Take a missing discount as 0, and add a test for it.",
         ),
-        "coupon.apply": fix(
-            "shop/coupons.py", _line("coupons.py", "coupons[code"),
-            evidence="An unknown code is looked up without a check.",
-            cause="A mistyped discount code fails instead of being refused.",
-            change="Tell the customer that the code is unknown, and add a test for it.",
-            promise=0.01, confidence="medium",
+        "coupon.apply": (
+            "An unknown code is looked up without a check.",
+            "A mistyped discount code fails instead of being refused.",
+            "Tell the customer that the code is unknown, and add a test for it.",
         ),
-        "thumbnail.make": fix(
-            "shop/thumbnails.py", _line("thumbnails.py", "resize(item)"),
-            evidence="Nothing adds a finished item to the set of the done ones.",
-            cause="The job never remembers what it has made, so it makes it again on every run.",
-            change="Add the item to the done set after it is resized, and add a test for it.",
-            promise=1.5,
+        "thumbnail.make": (
+            "Nothing adds a finished item to the set of the done ones.",
+            "The job never remembers what it has made, so it makes it again on every run.",
+            "Add the item to the done set after it is resized, and add a test for it.",
         ),
+    },
+    "pl": {
+        "search.query": (
+            "Wyszukiwarka odczytuje pierwszy wynik i nie sprawdza, czy on istnieje.",
+            "Kod nie przewiduje wyszukiwania bez wyników.",
+            "Zwracaj pustą listę, gdy dostawca nic nie znajdzie, i dodaj na to test.",
+        ),
+        "report.build": (
+            "W kodzie sklepu nie ma niczego, co buduje raporty.",
+            "Zapisuj, ile trwa każdy krok budowania raportu i na którym kroku skończył się czas."
+            " Nie zapisuj danych osobowych.",
+        ),
+        "KeyError": (
+            "Przy liczeniu pozycji kod czyta rabat, którego nie ma każdy produkt.",
+            "Produkt bez rabatu psuje wyliczenie ceny koszyka.",
+            "Przyjmuj brakujący rabat jako 0 i dodaj na to test.",
+        ),
+        "coupon.apply": (
+            "Nieznany kod jest wyszukiwany bez sprawdzenia.",
+            "Błędnie wpisany kod rabatowy powoduje błąd, zamiast zostać odrzucony.",
+            "Powiedz klientowi, że kod jest nieznany, i dodaj na to test.",
+        ),
+        "thumbnail.make": (
+            "Nic nie dodaje zrobionego elementu do zbioru gotowych.",
+            "Zadanie nie pamięta, co już zrobiło, więc przy każdym uruchomieniu robi to od nowa.",
+            "Po zmniejszeniu obrazka dodaj element do zbioru gotowych i dodaj na to test.",
+        ),
+    },
+}
+
+
+def _answers(language: str) -> dict[str, Answer]:
+    said = _SAID[language]
+
+    def fixed(name: str, file: str, text: str, promise: float, **more: str) -> Answer:
+        evidence, cause, change = said[name]
+        return fix(f"shop/{file}", _line(file, text), evidence=evidence, cause=cause, change=change,
+                   promise=promise, **more)
+
+    evidence, record = said["report.build"]
+    return {
+        "search.query": fixed("search.query", "search.py", "hits[0]", 0.01),
+        "report.build": ask(evidence=evidence, record=record, files=("shop/reports.py",)),
+        "KeyError": fixed("KeyError", "cart.py", 'line["discount"]', 0),
+        "coupon.apply": fixed("coupon.apply", "coupons.py", "coupons[code", 0.01, confidence="medium"),
+        "thumbnail.make": fixed("thumbnail.make", "thumbnails.py", "resize(item)", 1.5),
     }

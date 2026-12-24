@@ -379,17 +379,19 @@ def test_a_very_long_line_is_refused_before_it_is_read():
         parse_export(header[:-1] + " " * MAX_LINE + "}")
 
 
-def test_reading_stops_at_the_row_limit():
+def test_reading_stops_at_the_row_limit(monkeypatch):
     import tracemalloc
 
-    from platnerz.core.export import ExportError, parse_export
+    from platnerz.core import export as module
     from platnerz.demo.data import demo_export
 
-    text = demo_export(date(2026, 1, 31), days=1).split("\n")[0] + "\n" + "x\n" * 5_000_000
+    monkeypatch.setattr(module, "MAX_ROWS", 100)
+    # Kept as they are read, 200 000 lines would take over 10 MB.
+    text = demo_export(date(2026, 1, 31), days=1).split("\n")[0] + "\n" + "x\n" * 200_000
     tracemalloc.start()
     try:
-        with pytest.raises(ExportError, match="too_many_rows"):
-            parse_export(text)
-        assert tracemalloc.get_traced_memory()[1] < 100_000_000
+        with pytest.raises(module.ExportError, match="too_many_rows"):
+            module.parse_export(text)
+        assert tracemalloc.get_traced_memory()[1] < 2_000_000
     finally:
         tracemalloc.stop()

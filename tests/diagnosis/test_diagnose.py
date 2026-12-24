@@ -14,6 +14,7 @@ from platnerz.core.types import (
     Card, CardDraft, CardKind, CardStatus, Confidence, Decision, Problem, ProblemKey, ProblemKind, ProblemState,
     Promise, Risk, Verdict,
 )
+from platnerz.diagnosis.prompt import system_prompt
 from platnerz.diagnosis.budget import Budget, BudgetReached
 from platnerz.diagnosis.code import CodeReader
 from platnerz.diagnosis.diagnose import MAX_TURNS, DiagnosisError, diagnose, run
@@ -94,9 +95,10 @@ def conn(tmp_path):
 
 @pytest.fixture
 def go(root, conn):
-    def start(model, *, about=None, history=(), limit="10", signals=None, app=APP):
+    def start(model, *, about=None, history=(), limit="10", signals=None, app=APP, language="en"):
         return diagnose(about or problem(), app, signals or Signals(), history, CodeReader(root), model,
-                        Budget(conn, Decimal(limit)), NOW)
+                        Budget(conn, Decimal(limit)), NOW, language=language)
+
     return start
 
 
@@ -507,3 +509,26 @@ def test_a_place_taken_meanwhile_is_respected(work):
             return super().turn(request)
 
     assert work(Queue(problem(1), problem(2)), cards, Busy([ask()])) == 1
+
+
+def test_a_fix_card_in_polish(go):
+    model = Script([read()], [fix(evidence="Kod czyta pierwszy wynik.", cause="Brak wyników nie jest obsłużony.",
+                                  fix="Zwracaj pustą listę, m.in. dla pustego zapytania i/lub błędu.")])
+    draft = go(model, language="pl")
+    assert draft.language == "pl" and draft.kind == CardKind.FIX
+    assert draft.evidence.startswith("Pomiar od 03.01.2026 do 30.01.2026 (dni z danymi: 28).")
+    assert draft.fix.endswith("\n\nPliki wskazane do tej zmiany:\n- shop/search.py")
+    assert draft.risk == Risk.LOW
+    assert model.requests[0].system == system_prompt("pl")
+
+
+def test_a_new_file_is_marked_in_polish(go):
+    draft = go(Script([ask(files=["shop/reports.py"], record="Zapisuj czas kroku.")]), language="pl")
+    assert "- shop/reports.py (nowy)" in draft.fix
+
+
+def test_the_card_that_code_writes_alone_is_polish(go):
+    draft = go(Script("end_turn"), language="pl")
+    assert draft.kind == CardKind.NEEDS_DATA and draft.language == "pl"
+    assert "Diagnoza nie wskazała przyczyny, którą dałoby się potwierdzić w kodzie." in draft.evidence
+    assert draft.fix.startswith("Zapisuj") and draft.fix.endswith("Nie zapisuj danych osobowych.")

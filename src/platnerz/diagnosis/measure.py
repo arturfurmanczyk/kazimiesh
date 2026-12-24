@@ -6,6 +6,7 @@ from statistics import median
 
 from platnerz.core.contracts import DayTotal
 from platnerz.core.types import ProblemKind
+from platnerz.core.words import day, number, say
 
 UNITS = {
     ProblemKind.ERROR_RATE: "errors divided by all calls, from 0 to 1",
@@ -37,18 +38,22 @@ def measure(kind: ProblemKind, totals: Sequence[DayTotal]) -> float | None:
     return above / below if below else None
 
 
-def describe(kind: ProblemKind, totals: Sequence[DayTotal]) -> str:
+def describe(kind: ProblemKind, totals: Sequence[DayTotal], language: str = "en") -> str:
     """Say in one sentence what was measured. The numbers on a card come from here."""
     value = measure(kind, totals)
     if value is None:
         raise ValueError("nothing was measured")
-    period = f"Measured from {totals[0].day} to {totals[-1].day} ({len(totals)} days with data): "
+    period = say(language, "measure.period", first=day(language, totals[0].day),
+                 last=day(language, totals[-1].day), days=len(totals))
     if kind == ProblemKind.ERROR_VOLUME:
-        return f"{period}{sum(day.errors for day in totals)} errors, usually {_plain(value)} a day."
+        return period + say(language, "measure.error_volume", errors=sum(d.errors for d in totals),
+                            value=number(language, _plain(value)))
     above, below = _sums(kind, totals)
     if kind == ProblemKind.ERROR_RATE:
-        return f"{period}{above} errors in {below} calls, {_percent(above, below)}."
-    return f"{period}{above} calls for {below} distinct items, {_plain(value)} calls for each."
+        return period + say(language, "measure.error_rate", errors=above, calls=below,
+                            percent=_percent(language, above, below))
+    return period + say(language, "measure.repeated_work", calls=above, items=below,
+                        value=number(language, _plain(value)))
 
 
 def _plain(value: float) -> str:
@@ -56,9 +61,11 @@ def _plain(value: float) -> str:
     return f"{value:.0f}" if value >= 100 else f"{Decimal(f'{value:.3g}'):f}"
 
 
-def _percent(part: int, whole: int) -> str:
+def _percent(language: str, part: int, whole: int) -> str:
     text = _plain(part / whole * 100)
-    return "over 99.9%" if text == "100" and part < whole else f"{text}%"
+    if text == "100" and part < whole:
+        return say(language, "measure.over", value=number(language, "99.9%"))
+    return number(language, f"{text}%")
 
 
 def _sums(kind: ProblemKind, totals: Sequence[DayTotal]) -> tuple[int, int]:

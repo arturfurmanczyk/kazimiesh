@@ -45,7 +45,9 @@ SIGNATURES = {
             "day: 'date | None' = None) -> 'Card'"
         ),
         "work_order": "(self, card_id: 'int') -> 'str'",
-        "history": "(self, problem_id: 'int') -> 'Sequence[PastFix]'",
+        "history": (
+            "(self, problem_id: 'int', *, before_card: 'int | None' = None) -> 'Sequence[PastFix]'"
+        ),
         "record": "(self, card_id: 'int') -> 'CardRecord'",
     },
     Notifier: {

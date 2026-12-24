@@ -91,7 +91,7 @@ class FakeCards:
         reason = next((r for c, _, r in reversed(self.decisions) if c == card_id and r), None)
         return CardRecord(rating, reason, None, None)
 
-    def history(self, problem_id: int):
+    def history(self, problem_id: int, *, before_card: int | None = None):
         return self.past.get(problem_id, [])
 
     def set_status(self, card_id: int, status: CardStatus) -> None:

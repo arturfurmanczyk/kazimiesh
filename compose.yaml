@@ -21,6 +21,7 @@ services:
     command: [demo]
     environment:
       PLATNERZ_PUBLIC_URL: "http://localhost:${PLATNERZ_DEMO_PORT:-8000}"
+      PLATNERZ_LANGUAGE: "${PLATNERZ_LANGUAGE:-en}"
     ports: ["127.0.0.1:${PLATNERZ_DEMO_PORT:-8000}:8000"]
 
   service:

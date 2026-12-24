@@ -73,3 +73,16 @@ def test_the_demo_runs_as_a_command(tmp_path):
         process.kill()
     assert process.returncode == 0, rest
     assert list(tmp_path.iterdir()) == []  # the database of the demo is gone
+
+
+def test_the_demo_in_polish(tmp_path):
+    conn, settings = build(tmp_path, datetime.fromisoformat("2026-12-24T12:00:00Z"), "pl")
+    cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
+    assert len(cards.list()) == 5
+    for card in cards.list():
+        draft = card.draft
+        assert draft.language == "pl"
+        assert draft.evidence.startswith("Pomiar od ") and "Pliki wskazane do tej zmiany:" in draft.fix
+        for english in ("Measured", "Files named", "test for it", "Record "):
+            assert english not in draft.evidence + draft.fix + (draft.cause or "")
+    conn.close()

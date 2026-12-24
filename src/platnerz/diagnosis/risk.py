@@ -19,6 +19,11 @@ _FILE_END = re.compile(
     r"|sql|ya?ml|json|toml|ini|cfg|conf|xml|html?|css|scss|sh|bash|ps1|bat|md|txt|env|lock|tf|gradle)$",
     re.IGNORECASE,
 )
+# Polish text puts an ending on a file name, as in "checkout.py-owym".
+_ENDING = re.compile(r"(.+\.[A-Za-z0-9]+)-[a-ząćęłńóśźż]+")
+# Taken away before a word of Polish text is checked for being plain: what is left must still be
+# ordinary characters, so a letter of another alphabet is still found.
+_POLISH = str.maketrans("", "", "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
 _TEST_FOLDERS = {"test", "tests", "__tests__", "spec", "specs", "e2e", "testing"}
 _TEST_NAMES = ("test_*", "tests.*", "test.*", "*_test.*", "*_tests.*", "*.test.*", "*.spec.*", "*_spec.*",
                "*test.java", "*tests.java", "*test.kt", "*test.cs", "*tests.cs", "*test.php", "conftest.py")
@@ -32,6 +37,7 @@ def decide_risk(
     *,
     changes_existing_test: bool,
     opinion: Risk,
+    language: str = "en",
 ) -> Risk:
     """`files` are the cause and all named files; files mentioned only in `texts` count as well.
 
@@ -47,18 +53,24 @@ def decide_risk(
         if found is None or _sensitive(path, app):
             return Risk.HIGH
         # A name of no file must be the plain name of a new one, or it hides what is meant.
-        if not found and not _PLAIN_PATH.fullmatch(path):
+        if not found and not _PLAIN_PATH.fullmatch(path) and not _prose(path, language):
             return Risk.HIGH
         existing.update(found)
     for name in _names_in(texts):
         found = index.module(name)
         # Letters of another alphabet may look like the Latin ones of a real name.
-        if found is None or not name.isascii():
+        if found is None or not (name.isascii() or (not found and _prose(name, language))):
             return Risk.HIGH
         existing.update(found)
     if any(_is_test(file) or _sensitive(file, app) for file in existing):
         return Risk.HIGH
     return max(Risk.LOW, opinion, key=_ORDER.index)
+
+
+def _prose(word: str, language: str) -> bool:
+    """Say whether this is a word of Polish text, such as "błąd/wyjątek", and no file."""
+    return (language == "pl" and not _FILE_END.search(word)
+            and _PLAIN_PATH.fullmatch(word.translate(_POLISH) or "x") is not None)
 
 
 def _sensitive(path: str, app: AppSettings) -> bool:
@@ -79,6 +91,9 @@ def _words(texts: Iterable[str]) -> set[str]:
         joined = _ESCAPE.sub("", "".join(c for c in text if c.isprintable() or c.isspace()))
         for word in (*_WORD.findall(text), *_WORD.findall(joined)):
             words |= {word.rstrip("."), word.strip("_@+-").rstrip(".")}
+            ended = _ENDING.fullmatch(word.rstrip("."))
+            if ended:
+                words.add(ended[1])
     return words
 
 

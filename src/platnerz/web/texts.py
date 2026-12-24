@@ -6,7 +6,8 @@ import json
 from decimal import Decimal
 from pathlib import Path
 
-LANGUAGES = ("en", "pl")
+from platnerz.core.words import LANGUAGES
+
 _TEXTS = {
     language: json.loads(
         (Path(__file__).parent / "locale" / f"{language}.json").read_text(encoding="utf-8")

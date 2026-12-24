@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def in_docker(port: int) -> int:
-    parts = [(ROOT / name).read_bytes() for name in ("Dockerfile", "requirements.lock")]
+    parts = [(ROOT / name).read_bytes() for name in ("Dockerfile", "requirements-test.lock")]
     image = f"platnerz-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
         print("Run the tests once first: python scripts/test.py -q")

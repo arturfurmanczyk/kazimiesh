@@ -147,6 +147,7 @@ class CardDraft:
     fix: str
     risk: Risk
     promise: Promise | None
+    language: str = "en"  # of its texts, fixed when the card is written
 
     def __post_init__(self) -> None:
         if not self.evidence.strip() or not self.fix.strip():

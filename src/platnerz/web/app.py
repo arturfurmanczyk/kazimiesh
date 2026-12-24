@@ -36,6 +36,7 @@ from platnerz.core.types import (
     ProblemKind,
     RejectReason,
 )
+from platnerz.core.words import day as written_day
 from platnerz.web.security import (
     SESSION_LIFE,
     Attempts,
@@ -269,10 +270,19 @@ def create_app(
             days = (clock().date() - record.approved_on).days
             waited = days if days >= REMIND_DAYS else None
         result = record.result
+        dates = {
+            "hidden_until": card.hidden_until,
+            "release_day": card.release_day,
+            "first_day": None if result is None else result.first_day,
+            "last_day": None if result is None else result.last_day,
+        }
         return {
+            "dates": {k: v and written_day(language, v) for k, v in dates.items()},
             "card": card,
             "record": record,
             "waited": waited,
+            # Without a release there is nothing to measure yet: the owner is asked for it.
+            "reminder": "reminder.released" if card.release_version or card.release_day else "reminder.text",
             "before": None if result is None else amount(language, result.before_value, problem),
             "after": None if result is None else amount(language, result.after_value, problem),
             "unit": "unknown" if problem is None else problem.key.kind,
@@ -414,7 +424,7 @@ def create_app(
             request,
             "card.html",
             notice=take_notice(request),
-            history=list(reversed(cards.history(card.draft.problem_id))),
+            history=list(reversed(cards.history(card.draft.problem_id, before_card=card.id))),
             has_work_order=card.status in _HAS_WORK_ORDER,
             today=clock().date().isoformat(),
             reasons=list(RejectReason),
@@ -469,7 +479,8 @@ def create_app(
         except ValueError:
             return answer(session, card, "notice.not_saved")
         if decision == Decision.LATER and decided.hidden_until:
-            return answer(session, card, "notice.later", day=decided.hidden_until.isoformat())
+            day = written_day(language_of(request), decided.hidden_until)
+            return answer(session, card, "notice.later", day=day)
         return answer(session, card, f"notice.{decision}")
 
     @app.post("/cards/{card_id}/cause")

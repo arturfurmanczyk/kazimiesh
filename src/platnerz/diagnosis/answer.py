@@ -4,6 +4,7 @@ from typing import Any
 
 from platnerz.core.settings import AppSettings
 from platnerz.core.types import CardDraft, CardKind, Confidence, Problem, ProblemKind, Promise, Risk
+from platnerz.core.words import say
 from platnerz.diagnosis.code import CodeError, CodeReader, canonical, visible, without_line
 from platnerz.diagnosis.measure import highest_promise, least_possible
 from platnerz.diagnosis.risk import decide_risk
@@ -22,16 +23,6 @@ _FIELDS = {
     "ask_for_data": _COMMON | {"record": str},
 }
 
-_RECORD = {
-    ProblemKind.ERROR_RATE: "Record, for every such error, the file and line where it starts and the version"
-    " of the application.",
-    ProblemKind.ERROR_VOLUME: "Record, for every such error, its type, the file and line where it starts and"
-    " the version of the application.",
-    ProblemKind.REPEATED_WORK: "Record, for every call of this operation, what started it and whether the same"
-    " item was already done, as a count without the item's name.",
-}
-
-
 _WRONG_FILE = (
     "Each entry of files must be the exact path of one existing file, or a plain path of a new file in an"
     " existing folder. No folders and no patterns."
@@ -44,7 +35,7 @@ class WrongAnswer(ValueError):
 
 def card_from_answer(
     name: str, given: Any, *, problem: Problem, app: AppSettings, value: float, facts: str,
-    reader: CodeReader, tools: ReadingTools,
+    reader: CodeReader, tools: ReadingTools, language: str = "en",
 ) -> CardDraft:
     """Return the card, or raise WrongAnswer. `value` and `facts` are measured by code."""
     fields = _checked(given, _FIELDS[name])
@@ -54,43 +45,50 @@ def card_from_answer(
     opinion = _choice(fields, "risk", Risk)
     if name == "ask_for_data":
         record = _text(fields, "record")
-        risk = _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion)
+        risk = _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion, language)
         return CardDraft(
-            problem.id, CardKind.NEEDS_DATA, evidence, None, None, None, _with_files(record, places), risk, None
+            problem.id, CardKind.NEEDS_DATA, evidence, None, None, None,
+            _with_files(record, places, language), risk, None, language,
         )
 
     cause, fix = _text(fields, "cause"), _text(fields, "fix")
     path, line = _cause(fields["cause_path"], fields["cause_line"], reader, tools)
     promise = _promise(fields["promise"], value, problem.key.kind)
     risk = _risk(
-        problem, app, reader, [path, *files], [cause, fix], fields["changes_existing_test"], opinion
+        problem, app, reader, [path, *files], [cause, fix], fields["changes_existing_test"], opinion, language
     )
     return CardDraft(
         problem.id, CardKind.FIX, evidence, cause, f"{path}:{line}",
-        _choice(fields, "confidence", Confidence), _with_files(fix, places), risk, promise,
+        _choice(fields, "confidence", Confidence), _with_files(fix, places, language), risk, promise, language,
     )
 
 
-def card_without_cause(problem: Problem, app: AppSettings, facts: str, reader: CodeReader) -> CardDraft:
+def card_without_cause(
+    problem: Problem, app: AppSettings, facts: str, reader: CodeReader, language: str = "en"
+) -> CardDraft:
     """The card for a diagnosis that ended without a confirmed cause. Written by code, not by the model."""
+    record = say(language, f"record.{problem.key.kind}")
     return CardDraft(
         problem_id=problem.id,
         kind=CardKind.NEEDS_DATA,
-        evidence=f"{facts}\n\nThe diagnosis ended without a cause that could be confirmed in the code.",
+        evidence=f"{facts}\n\n{say(language, 'nocause.evidence')}",
         cause=None,
         cause_location=None,
         confidence=None,
-        fix=f"{_RECORD[problem.key.kind]} Do not record personal data.",
-        risk=_risk(problem, app, reader, [], [], False, Risk.LOW),
+        fix=f"{record} {say(language, 'record.no_personal')}",
+        risk=_risk(problem, app, reader, [], [], False, Risk.LOW, language),
         promise=None,
+        language=language,
     )
 
 
-def _risk(problem, app, reader, files, texts, changes_test, opinion) -> Risk:
+def _risk(problem, app, reader, files, texts, changes_test, opinion, language) -> Risk:
     if problem.key.code_location:
         # Written by the application, so it may lie outside the code: read it as a text.
         texts = [*texts, problem.key.code_location]
-    return decide_risk(app, reader, files, texts, changes_existing_test=changes_test, opinion=opinion)
+    return decide_risk(
+        app, reader, files, texts, changes_existing_test=changes_test, opinion=opinion, language=language
+    )
 
 
 def _checked(given: Any, fields: dict) -> dict:
@@ -136,11 +134,11 @@ def _files(files: list, reader: CodeReader) -> dict[str, str]:
     return places
 
 
-def _with_files(text: str, places: dict[str, str]) -> str:
+def _with_files(text: str, places: dict[str, str], language: str) -> str:
     """Add the list of files, so that the person who decides sees it."""
-    notes = {"file": "", "new": " (new)", "hidden": " (not shown to the model)"}
+    notes = {"file": "", "new": say(language, "files.new"), "hidden": say(language, "files.hidden")}
     lines = [f"- {path}{notes[place]}" for path, place in places.items()]
-    return "\n".join([f"{text}\n\nFiles named for this change:", *lines])
+    return "\n".join([f"{text}\n\n{say(language, 'files.title')}", *lines])
 
 
 def _cause(path: str, line: int, reader: CodeReader, tools: ReadingTools) -> tuple[str, int]:

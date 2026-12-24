@@ -133,8 +133,8 @@ class CardStore(Protocol):
         """Written by S4, called by S2 and S3: give the text of the repair task."""
         ...
 
-    def history(self, problem_id: int) -> Sequence[PastFix]:
-        """Written by S4, called by S2 and S3: give the earlier fixes of a problem."""
+    def history(self, problem_id: int, *, before_card: int | None = None) -> Sequence[PastFix]:
+        """Written by S4, called by S2 and S3: give a problem's fixes, or those before a card."""
         ...
 
     def record(self, card_id: int) -> CardRecord:

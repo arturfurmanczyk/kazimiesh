@@ -27,6 +27,7 @@ import uvicorn
 from platnerz.cards.store import SqliteCards, load_problem
 from platnerz.core.db import DatabaseError, connect, read_utc, transaction, utc_text
 from platnerz.core.settings import Settings, SettingsError, load_settings
+from platnerz.core.words import LANGUAGES
 from platnerz.diagnosis.model import ClaudeModel, UnknownModel
 from platnerz.nightly import night, week
 from platnerz.notify.telegram import Telegram
@@ -72,7 +73,15 @@ def load_config(env: Mapping[str, str]) -> Config:
     apps = tuple(
         replace(app, code_path=str(path.parent / app.code_path)) for app in settings.apps
     )
-    return Config(replace(settings, apps=apps), database_path(env))
+    return Config(replace(settings, apps=apps, language=language(env)), database_path(env))
+
+
+def language(env: Mapping[str, str]) -> str:
+    """The owner's language: of new cards and of the Telegram message."""
+    value = env.get("PLATNERZ_LANGUAGE") or "en"
+    if value not in LANGUAGES:
+        raise ConfigError("PLATNERZ_LANGUAGE: expected en or pl")
+    return value
 
 
 def secret(env: Mapping[str, str], name: str) -> str:
@@ -112,11 +121,9 @@ def notifier(env: Mapping[str, str]) -> Telegram | None:
         return None
     if not path or empty or not chat:
         raise ConfigError("Telegram needs both PLATNERZ_TELEGRAM_TOKEN_FILE and PLATNERZ_TELEGRAM_CHAT_ID")
-    language = env.get("PLATNERZ_LANGUAGE") or "en"
-    if language not in ("en", "pl"):
-        raise ConfigError("PLATNERZ_LANGUAGE: expected en or pl")
+    chosen = language(env)
     try:
-        return Telegram(secret(env, "TELEGRAM_TOKEN"), chat, httpx.Client(), language=language)
+        return Telegram(secret(env, "TELEGRAM_TOKEN"), chat, httpx.Client(), language=chosen)
     except ValueError:
         raise ConfigError("PLATNERZ_TELEGRAM_TOKEN_FILE: this is not a Telegram token") from None
 

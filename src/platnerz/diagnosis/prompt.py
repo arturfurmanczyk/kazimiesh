@@ -30,8 +30,19 @@ counting it or to change its code.
 - The fix must be able to at least halve value_now. If you know of none that can, use ask_for_data.
 - If an earlier fix did not help, do not propose it again.
 - Never repeat passwords, keys, tokens or personal data in your answer, and never ask to record them.
-- Write plain, short English for a person who does not know the code.
 """
+
+_WRITE = {
+    "en": "- Write plain, short English for a person who does not know the code.\n",
+    "pl": "- Write the evidence, cause, fix and record texts in plain, short, correct Polish, with Polish"
+    " letters, for a person who does not know the code. Keep file paths, error codes, operation names and"
+    " other names from the code and data exactly as they are.\n",
+}
+
+
+def system_prompt(language: str) -> str:
+    """The fixed rules, and the language in which the card is to be written."""
+    return SYSTEM + _WRITE[language]
 
 _TEXT = {"type": "string"}
 _FILES = {

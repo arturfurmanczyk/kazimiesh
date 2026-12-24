@@ -82,6 +82,10 @@ docker compose --profile live exec service python -m platnerz night
 docker compose --profile live exec service python -m platnerz week
 ```
 
+## Language
+
+`PLATNERZ_LANGUAGE=pl` or `en` (the default) is the language of new cards, work orders and the Telegram message; it works for the demo too. A card keeps the language it was written in. The language button in the panel changes only the panel: its labels and buttons, not the texts of the cards.
+
 ## The export
 
 Your application prints JSON Lines on standard output: one header line, then one line per row. Count full past days only (UTC), at most 92 days; the service replaces every day of the period you name. Export at least the last 35.
@@ -144,6 +148,13 @@ You need Python and Docker. The tests run without network:
 
 ```
 python scripts/test.py -q
+```
+
+The tests run side by side, on up to 8 processes. The image holds what `requirements.lock` lists; only the test image adds `requirements-test.lock`. After a change of the dependencies, write both again:
+
+```
+uv pip compile pyproject.toml --extra test --generate-hashes --python-version 3.12 --python-platform linux -o requirements-test.lock
+uv pip compile pyproject.toml --generate-hashes --python-version 3.12 --python-platform linux -c requirements-test.lock -o requirements.lock
 ```
 
 ## Rules of this repository

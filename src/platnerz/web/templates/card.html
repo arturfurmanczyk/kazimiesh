@@ -5,11 +5,11 @@
 <h1>{{ title }}</h1>
 <p class="status">
   {{ t("status." ~ card.status) }}
-  {% if card.status == "later" and card.hidden_until %} · {{ t("card.hidden_until", day=card.hidden_until) }}{% endif %}
+  {% if card.status == "later" and card.hidden_until %} · {{ t("card.hidden_until", day=dates.hidden_until) }}{% endif %}
   {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 </p>
 
-{% if waited %}<p class="notice" role="status">{{ t("reminder.text", days=waited) }}</p>{% endif %}
+{% if waited %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
 
 {% if record.result %}
@@ -17,7 +17,7 @@
   <h2>{{ t("result.title") }}: {{ t("verdict." ~ record.result.verdict) }}</h2>
   <p><span class="line">{{ t("result." ~ unit, before=before, after=after) }}</span>
   {% if record.result.before_calls is not none %}<span class="line">{{ t("result.calls", before=record.result.before_calls, after=record.result.after_calls) }}</span>{% endif %}
-  <span class="line">{{ t("result.period", first=record.result.first_day, last=record.result.last_day) }}</span></p>
+  <span class="line">{{ t("result.period", first=dates.first_day, last=dates.last_day) }}</span></p>
 </section>
 {% endif %}
 
@@ -82,7 +82,7 @@
   <h2>{{ t("order.title") }}</h2>
   <p><a class="button{% if card.status == 'in_repair' %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
   {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
-  {% if card.release_day %}<p>{{ t("release.recorded_day", day=card.release_day) }}</p>{% endif %}
+  {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
   {% if card.status == "in_repair" %}
   <form method="post" action="/cards/{{ card.id }}/release">
     <input type="hidden" name="csrf" value="{{ csrf }}">

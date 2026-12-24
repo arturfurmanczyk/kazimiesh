@@ -43,6 +43,7 @@ class Settings:
     night_at: time = time(2, 30)             # UTC, every night
     diagnosis_day: int = 0                   # 0 is Monday
     diagnosis_at: time = time(5, 0)          # UTC
+    language: str = "en"                     # of new cards; set by PLATNERZ_LANGUAGE, not the file
 
 
 DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (

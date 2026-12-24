@@ -94,8 +94,8 @@ class SqliteCards:
                 raise NotAllowed("the problem already has an active card")
             card_id = self._conn.execute(
                 "INSERT INTO cards (app_id, problem_id, kind, evidence, cause, cause_location,"
-                " confidence, fix, risk, promise_target, promise_days, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " confidence, fix, risk, promise_target, promise_days, language, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     app_id,
                     draft.problem_id,
@@ -108,6 +108,7 @@ class SqliteCards:
                     draft.risk,
                     None if promise is None else promise.target,
                     None if promise is None else promise.days,
+                    draft.language,
                     utc_text(now),
                 ),
             ).lastrowid
@@ -189,15 +190,15 @@ class SqliteCards:
         card = self._card(card_id)
         return order.render(card, load_problem(self._conn, card.draft.problem_id))
 
-    def history(self, problem_id: int) -> Sequence[PastFix]:
+    def history(self, problem_id: int, *, before_card: int | None = None) -> Sequence[PastFix]:
         rows = self._conn.execute(
             "SELECT c.fix, c.cause, d.decision, d.reason,"
             " (SELECT verdict FROM verdicts WHERE card_id = c.id AND final = 1"
             "  ORDER BY id DESC LIMIT 1) AS verdict"
             " FROM cards c LEFT JOIN decisions d"
             "  ON d.id = (SELECT max(id) FROM decisions WHERE card_id = c.id)"
-            " WHERE c.problem_id = ? ORDER BY c.created_at, c.id",
-            (problem_id,),
+            " WHERE c.problem_id = ?1 AND (?2 IS NULL OR c.id < ?2) ORDER BY c.created_at, c.id",
+            (problem_id, before_card),
         )
         return [
             PastFix(
@@ -305,6 +306,7 @@ def _read(row: sqlite3.Row) -> Card:
         fix=row["fix"],
         risk=Risk(row["risk"]),
         promise=promise,
+        language=row["language"],
     )
     return Card(
         id=row["id"],
