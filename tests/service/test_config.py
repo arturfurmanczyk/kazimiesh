@@ -1,0 +1,147 @@
+import logging
+import os
+import sqlite3
+import stat
+from datetime import UTC, datetime, time, timedelta
+from pathlib import Path
+
+import pytest
+from service_helpers import SECRETS, clock, environment, with_telegram
+
+from platnerz import __main__ as command_line
+from platnerz import service
+from platnerz.core.db import connect, utc_text
+
+
+def test_the_code_path_becomes_absolute(tmp_path):
+    config = service.load_config(environment(tmp_path))
+    assert config.settings.apps[0].code_path == str(tmp_path / "app")
+    assert config.database == tmp_path / "platnerz.db"
+
+
+@pytest.mark.parametrize("name", ["PASSWORD_HASH", "MODEL_KEY", "SSH_KEY", "KNOWN_HOSTS"])
+@pytest.mark.parametrize("how", ["unset", "missing", "empty"])
+def test_serve_needs_every_secret_and_says_which(tmp_path, name, how):
+    env = environment(tmp_path)
+    if how == "unset":
+        del env[f"PLATNERZ_{name}_FILE"]
+    elif how == "missing":
+        (tmp_path / name).unlink()
+    else:
+        (tmp_path / name).write_text("\n", encoding="utf-8")
+    with pytest.raises(service.ConfigError, match=f"PLATNERZ_{name}_FILE") as error:
+        service.serve(env, clock)
+    assert "marker" not in str(error.value) and str(tmp_path) not in str(error.value)
+
+
+@pytest.mark.parametrize("url", ["", "http://panel.demo-shop.invalid", "http://127.0.0.1:8000", "panel"])
+def test_the_public_address_must_be_https_or_localhost(url):
+    with pytest.raises(service.ConfigError, match="PLATNERZ_PUBLIC_URL"):
+        service.public_url({"PLATNERZ_PUBLIC_URL": url})
+
+
+def test_telegram_may_be_absent(tmp_path):
+    env = environment(tmp_path)
+    assert service.notifier(env) is None
+    (tmp_path / "empty").write_text("", encoding="utf-8")
+    assert service.notifier(env | {"PLATNERZ_TELEGRAM_TOKEN_FILE": str(tmp_path / "empty")}) is None
+    assert service.notifier(with_telegram(tmp_path, env)) is not None
+
+
+def test_half_of_telegram_is_an_error(tmp_path):
+    env = with_telegram(tmp_path, environment(tmp_path))
+    for gone in ("PLATNERZ_TELEGRAM_TOKEN_FILE", "PLATNERZ_TELEGRAM_CHAT_ID"):
+        with pytest.raises(service.ConfigError, match="Telegram"):
+            service.notifier({k: v for k, v in env.items() if k != gone})
+
+
+def test_the_ssh_key_is_copied_for_this_user_only(tmp_path):
+    env = environment(tmp_path)
+    (tmp_path / "SSH_KEY").write_bytes(b"line one\r\nline two")
+    os.chmod(tmp_path / "SSH_KEY", 0o644)
+    with service.ssh_files(env) as (key, known_hosts):
+        assert key.read_bytes() == b"line one\nline two\n"
+        assert stat.S_IMODE(key.stat().st_mode) == 0o600
+        assert known_hosts == tmp_path / "KNOWN_HOSTS"
+    assert not key.exists()
+
+
+def test_a_second_run_leaves_without_changes(tmp_path):
+    env = environment(tmp_path)
+    with service.run_lock(tmp_path / "platnerz.db"):
+        for job in service.JOBS:
+            assert service.run_job(job, env, clock, service.Stop()) == service.BUSY
+    assert not (tmp_path / "platnerz.db").exists()
+    assert service.run_job("night", env, clock, service.Stop()) == service.OK
+    conn = connect(tmp_path / "platnerz.db")
+    assert conn.execute("SELECT job, finished_at IS NOT NULL FROM runs").fetchall()[0][:] == ("night", 1)
+
+
+def settings(tmp_path):
+    return service.load_config(environment(tmp_path)).settings
+
+
+def at(text):
+    return datetime.fromisoformat(text).replace(tzinfo=UTC)
+
+
+@pytest.mark.parametrize(("job", "now", "slot"), [
+    ("night", "2026-03-11T02:30", "2026-03-11T02:30"),
+    ("night", "2026-03-11T02:29", "2026-03-10T02:30"),
+    ("week", "2026-03-09T05:00", "2026-03-09T05:00"),  # a Monday
+    ("week", "2026-03-09T04:59", "2026-03-02T05:00"),
+    ("week", "2026-03-15T23:00", "2026-03-09T05:00"),
+])
+def test_the_slots(tmp_path, job, now, slot):
+    assert service.latest_slot(job, settings(tmp_path), at(now)) == at(slot)
+
+
+def test_a_missed_run_is_made_up_once(tmp_path):
+    config = settings(tmp_path)
+    conn = connect(tmp_path / "platnerz.db")
+    now = at("2026-03-11T09:00")
+    assert service.is_due(conn, "night", config, now)  # a new service
+    conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', ?)", (utc_text(at("2026-03-01T02:30")),))
+    assert service.is_due(conn, "night", config, now)  # ten were missed
+    conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', ?)", (utc_text(now),))
+    assert not service.is_due(conn, "night", config, now + timedelta(hours=1))
+    assert service.is_due(conn, "night", config, at("2026-03-12T02:30"))
+
+
+def test_backup_and_restore(tmp_path):
+    env = environment(tmp_path)
+    conn = connect(tmp_path / "platnerz.db")  # stays open, as a running service would
+    conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', '2026-03-01T02:30:00Z')")
+    service.backup(tmp_path / "platnerz.db", tmp_path / "copy.db")
+    restored = connect(tmp_path / "copy.db")
+    assert restored.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
+    assert stat.S_IMODE((tmp_path / "copy.db").stat().st_mode) == 0o600
+    assert list(tmp_path.glob("*.part")) == []
+    with pytest.raises(service.ConfigError, match="exists"):
+        service.backup(tmp_path / "platnerz.db", tmp_path / "copy.db")
+    with pytest.raises(service.ConfigError, match="no database"):
+        service.backup(tmp_path / "other.db", tmp_path / "copy2.db")
+
+
+def test_the_command_line_says_what_is_wrong_without_values(tmp_path, monkeypatch, capsys):
+    env = environment(tmp_path)
+    del env["PLATNERZ_MODEL_KEY_FILE"]
+    monkeypatch.setattr(os, "environ", env)
+    assert command_line.main(["serve"]) == service.WRONG_CONFIGURATION
+    assert capsys.readouterr().err.strip() == "error: PLATNERZ_MODEL_KEY_FILE is not set"
+    logging.getLogger().handlers.clear()
+
+
+def test_hash_password_asks_twice_and_shows_only_the_hash(monkeypatch, capsys):
+    from argon2 import PasswordHasher
+
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "a long enough password")
+    assert command_line.main(["hash-password"]) == service.OK
+    printed = capsys.readouterr().out.strip()
+    assert PasswordHasher().verify(printed, "a long enough password")
+    answers = iter(["a long enough password", "another long password"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt: next(answers))
+    assert command_line.main(["hash-password"]) == service.WRONG_CONFIGURATION
+    monkeypatch.setattr("getpass.getpass", lambda prompt: "short")
+    assert command_line.main(["hash-password"]) == service.WRONG_CONFIGURATION
+    logging.getLogger().handlers.clear()
