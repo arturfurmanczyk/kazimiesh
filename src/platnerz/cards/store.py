@@ -1,0 +1,283 @@
+"""Cards in SQLite, with their decisions, ratings and waiting times."""
+
+from __future__ import annotations
+
+import math
+import re
+import sqlite3
+from collections.abc import Sequence
+from datetime import UTC, date, datetime, time, timedelta
+
+from platnerz.cards import order
+from platnerz.core.contracts import PastFix, ProblemQueue
+from platnerz.core.db import read_utc, transaction, utc_text
+from platnerz.core.settings import Settings
+from platnerz.core.types import (
+    Card,
+    CardDraft,
+    CardKind,
+    CardStatus,
+    CauseRating,
+    Confidence,
+    Decision,
+    NotAllowed,
+    Problem,
+    ProblemKey,
+    ProblemKind,
+    ProblemState,
+    Promise,
+    RejectReason,
+    Risk,
+    Verdict,
+    move,
+)
+
+LATER_DAYS = 30
+REMIND_DAYS = 60
+
+_VERSION = re.compile(r"[A-Za-z0-9_.+\-]{1,64}")  # as the export allows it
+
+
+class QueueFull(ValueError):
+    """As many cards are open as the settings allow."""
+
+
+class CardNotFound(LookupError):
+    """There is no card with this id."""
+
+
+def load_problem(conn: sqlite3.Connection, problem_id: int) -> Problem | None:
+    """Read a problem. The queue's contract has no way to ask for one by its id."""
+    row = conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
+    if row is None:
+        return None
+    key = ProblemKey(
+        ProblemKind(row["kind"]),
+        operation=row["operation"],
+        error_type=row["error_type"],
+        module=row["module"],
+        code_location=row["code_location"],
+        level=row["level"],
+    )
+    return Problem(row["id"], row["app_id"], key, ProblemState(row["state"]), row["failed_fixes"])
+
+
+class SqliteCards:
+    def __init__(self, conn: sqlite3.Connection, queue: ProblemQueue, settings: Settings) -> None:
+        self._conn = conn
+        self._queue = queue
+        self._settings = settings
+
+    def open_count(self) -> int:
+        query = "SELECT count(*) FROM cards WHERE status = 'open'"
+        return self._conn.execute(query).fetchone()[0]
+
+    def create(self, app_id: str, draft: CardDraft, now: datetime) -> Card:
+        promise = draft.promise
+        if promise is not None and not (
+            math.isfinite(promise.target) and promise.target >= 0 and promise.days >= 1
+        ):
+            raise ValueError("promise_invalid")
+        with transaction(self._conn):
+            # Counted under the write lock, so two at once cannot pass the limit.
+            if self.open_count() >= self._settings.max_open_cards:
+                raise QueueFull("queue_full")
+            problem = load_problem(self._conn, draft.problem_id)
+            if problem is None or problem.app_id != app_id:
+                raise ValueError("problem_unknown")
+            active = self._conn.execute(
+                "SELECT 1 FROM cards WHERE problem_id = ?"
+                " AND status IN ('open', 'later', 'in_repair', 'measuring')",
+                (draft.problem_id,),
+            ).fetchone()
+            if active:
+                raise NotAllowed("the problem already has an active card")
+            card_id = self._conn.execute(
+                "INSERT INTO cards (app_id, problem_id, kind, evidence, cause, cause_location,"
+                " confidence, fix, risk, promise_target, promise_days, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    app_id,
+                    draft.problem_id,
+                    draft.kind,
+                    draft.evidence,
+                    draft.cause,
+                    draft.cause_location,
+                    draft.confidence,
+                    draft.fix,
+                    draft.risk,
+                    None if promise is None else promise.target,
+                    None if promise is None else promise.days,
+                    utc_text(now),
+                ),
+            ).lastrowid
+        return self._card(card_id)
+
+    def get(self, card_id: int) -> Card | None:
+        row = self._conn.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
+        return None if row is None else _read(row)
+
+    def list(self, status: CardStatus | None = None) -> Sequence[Card]:
+        rows = self._conn.execute(
+            "SELECT * FROM cards WHERE ?1 IS NULL OR status = ?1 ORDER BY id", (status,)
+        )
+        return [_read(row) for row in rows]
+
+    def decide(
+        self,
+        card_id: int,
+        decision: Decision,
+        now: datetime,
+        reason: RejectReason | None = None,
+    ) -> Card:
+        if (reason is not None) != (decision == Decision.NO):
+            raise ValueError("a reason is needed for no, and only for no")
+        target = {
+            Decision.YES: CardStatus.IN_REPAIR,
+            Decision.NO: CardStatus.REJECTED,
+            Decision.LATER: CardStatus.LATER,
+        }[decision]
+        decided_at = utc_text(now)
+        with transaction(self._conn):
+            card = self._card(card_id)
+            status = move(card.status, target)
+            hidden = None
+            if decision == Decision.LATER:
+                hidden = (now.astimezone(UTC).date() + timedelta(days=LATER_DAYS)).isoformat()
+            self._conn.execute(
+                "UPDATE cards SET status = ?, hidden_until = ? WHERE id = ?",
+                (status, hidden, card_id),
+            )
+            self._conn.execute(
+                "INSERT INTO decisions (card_id, decision, reason, decided_at) VALUES (?, ?, ?, ?)",
+                (card_id, decision, reason, decided_at),
+            )
+            if decision == Decision.NO:
+                # In the same transaction: the card and its problem change together or not at all.
+                self._queue.set_state(card.draft.problem_id, ProblemState.REJECTED)
+        return self._card(card_id)
+
+    def rate_cause(self, card_id: int, rating: CauseRating, now: datetime) -> None:
+        with transaction(self._conn):
+            self._card(card_id)
+            self._conn.execute(
+                "INSERT INTO cause_ratings (card_id, rating, rated_at) VALUES (?, ?, ?)",
+                (card_id, rating, utc_text(now)),
+            )
+
+    def set_release(
+        self, card_id: int, *, version: str | None = None, day: date | None = None
+    ) -> Card:
+        if (version is None) == (day is None):
+            raise ValueError("give a version or a day")
+        if version is not None:
+            version = version.strip()
+            if not _VERSION.fullmatch(version):
+                raise ValueError("version_invalid")
+        elif type(day) is not date:
+            raise ValueError("day_invalid")
+        with transaction(self._conn):
+            if self._card(card_id).status != CardStatus.IN_REPAIR:
+                raise NotAllowed("only a card in repair takes a release")
+            self._conn.execute(
+                "UPDATE cards SET release_version = ?, release_day = ? WHERE id = ?",
+                (version, None if day is None else day.isoformat(), card_id),
+            )
+        return self._card(card_id)
+
+    def work_order(self, card_id: int) -> str:
+        card = self._card(card_id)
+        return order.render(card, load_problem(self._conn, card.draft.problem_id))
+
+    def history(self, problem_id: int) -> Sequence[PastFix]:
+        rows = self._conn.execute(
+            "SELECT c.fix, c.cause, d.decision, d.reason,"
+            " (SELECT verdict FROM verdicts WHERE card_id = c.id AND final = 1"
+            "  ORDER BY id DESC LIMIT 1) AS verdict"
+            " FROM cards c LEFT JOIN decisions d"
+            "  ON d.id = (SELECT max(id) FROM decisions WHERE card_id = c.id)"
+            " WHERE c.problem_id = ? ORDER BY c.created_at, c.id",
+            (problem_id,),
+        )
+        return [
+            PastFix(
+                row["fix"],
+                row["cause"],
+                _optional(Decision, row["decision"]),
+                _optional(RejectReason, row["reason"]),
+                _optional(Verdict, row["verdict"]),
+            )
+            for row in rows
+        ]
+
+    def wake(self, today: date) -> int:
+        """Open hidden cards again, the oldest first, as far as there are free places."""
+        with transaction(self._conn):
+            free = max(self._settings.max_open_cards - self.open_count(), 0)
+            rows = self._conn.execute(
+                "SELECT id, status FROM cards WHERE status = 'later' AND hidden_until <= ?"
+                " ORDER BY created_at, id LIMIT ?",
+                (today.isoformat(), free),
+            ).fetchall()
+            for row in rows:
+                status = move(CardStatus(row["status"]), CardStatus.OPEN)
+                self._conn.execute(
+                    "UPDATE cards SET status = ?, hidden_until = NULL WHERE id = ?",
+                    (status, row["id"]),
+                )
+        return len(rows)
+
+    def reminders(self, today: date) -> Sequence[Card]:
+        """Give the cards that have been in repair for 60 days, each card only once."""
+        said_yes_until = (today - timedelta(days=REMIND_DAYS)).isoformat()
+        reminded_at = utc_text(datetime.combine(today, time(), UTC))
+        with transaction(self._conn):
+            rows = self._conn.execute(
+                "SELECT * FROM cards c WHERE status = 'in_repair' AND reminded_at IS NULL"
+                " AND (SELECT substr(max(decided_at), 1, 10) FROM decisions"
+                "      WHERE card_id = c.id AND decision = 'yes') <= ?"
+                " ORDER BY id",
+                (said_yes_until,),
+            ).fetchall()
+            for row in rows:
+                self._conn.execute(
+                    "UPDATE cards SET reminded_at = ? WHERE id = ?", (reminded_at, row["id"])
+                )
+        return [_read(row) for row in rows]
+
+    def _card(self, card_id: int) -> Card:
+        card = self.get(card_id)
+        if card is None:
+            raise CardNotFound("card_unknown")
+        return card
+
+
+def _optional(kind, value):
+    return None if value is None else kind(value)
+
+
+def _read(row: sqlite3.Row) -> Card:
+    promise = None
+    if row["promise_target"] is not None:
+        promise = Promise(row["promise_target"], row["promise_days"])
+    draft = CardDraft(
+        problem_id=row["problem_id"],
+        kind=CardKind(row["kind"]),
+        evidence=row["evidence"],
+        cause=row["cause"],
+        cause_location=row["cause_location"],
+        confidence=_optional(Confidence, row["confidence"]),
+        fix=row["fix"],
+        risk=Risk(row["risk"]),
+        promise=promise,
+    )
+    return Card(
+        id=row["id"],
+        app_id=row["app_id"],
+        draft=draft,
+        status=CardStatus(row["status"]),
+        created_at=read_utc(row["created_at"]),
+        hidden_until=_optional(date.fromisoformat, row["hidden_until"]),
+        release_version=row["release_version"],
+        release_day=_optional(date.fromisoformat, row["release_day"]),
+    )
