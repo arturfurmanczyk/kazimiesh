@@ -1,0 +1,186 @@
+"""Application settings, read from YAML, and the paths that are treated as sensitive."""
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from fnmatch import fnmatchcase
+from typing import Literal
+
+import yaml
+
+
+class SettingsError(ValueError):
+    """The settings are refused. The message names the key and never its value."""
+
+
+@dataclass(frozen=True)
+class Source:
+    host: str
+    user: str
+    port: int = 22
+
+
+@dataclass(frozen=True)
+class AppSettings:
+    id: str                                  # [a-z][a-z0-9-]{0,39}
+    name: str
+    source: Source
+    code_path: str                           # read-only copy of the code
+    release_by: Literal["version", "date"] = "version"
+    expected_codes: tuple[str, ...] = ()     # correct behaviour, such as forbidden
+    sensitive_paths: tuple[str, ...] = ()    # added to DEFAULT_SENSITIVE_PATHS
+    autonomy: Literal[1, 2, 3] = 1
+
+
+@dataclass(frozen=True)
+class Settings:
+    apps: tuple[AppSettings, ...]
+    max_open_cards: int = 5
+    problems_per_diagnosis: int = 3
+    monthly_limit_usd: Decimal = Decimal("10")
+    model: str = "claude-sonnet-5-6"         # used for the diagnosis
+
+
+DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
+    "*auth*", "*login*", "*permission*", "*access*", "*secret*", "*credential*", "*.env*",
+    "*migration*", "*payment*", "*checkout*", "*price*", "*privacy*",
+    "claude.md", "*/claude.md", "agents.md", "*/agents.md", ".github/*",
+)
+
+_APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# These two become arguments of ssh, so they must not start with "-".
+_SSH_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}")
+
+
+class _Loader(yaml.SafeLoader):
+    """The safe loader, but a repeated key is an error instead of a silent replacement."""
+
+    def construct_mapping(self, node, deep=False):
+        keys = [self.construct_object(key, deep=True) for key, _ in node.value]
+        if len(set(keys)) != len(keys):
+            raise yaml.YAMLError("repeated key")
+        return super().construct_mapping(node, deep)
+
+
+def load_settings(text: str) -> Settings:
+    try:
+        data = yaml.load(text, Loader=_Loader)
+    except (yaml.YAMLError, ValueError, TypeError, OverflowError, RecursionError):
+        # The parser's message quotes the file, so it is not passed on.
+        raise SettingsError("settings: not valid YAML") from None
+
+    data = _mapping(
+        data,
+        "settings",
+        required=("apps",),
+        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model"),
+    )
+    if not isinstance(data["apps"], list) or not data["apps"]:
+        raise SettingsError("apps: expected a list with at least one application")
+    apps = tuple(_app(item, f"apps[{index}]") for index, item in enumerate(data["apps"]))
+    if len({app.id for app in apps}) != len(apps):
+        raise SettingsError("apps: the same id is used twice")
+
+    values = {}
+    for key in ("max_open_cards", "problems_per_diagnosis"):
+        if key in data:
+            values[key] = _integer(data[key], key, 1)
+    if "monthly_limit_usd" in data:
+        values["monthly_limit_usd"] = _cost(data["monthly_limit_usd"], "monthly_limit_usd")
+    if "model" in data:
+        values["model"] = _text(data["model"], "model")
+    return Settings(apps=apps, **values)
+
+
+def is_sensitive(path: str, app: AppSettings) -> bool:
+    name = _normalise(path)
+    patterns = DEFAULT_SENSITIVE_PATHS + app.sensitive_paths
+    return any(fnmatchcase(name, _normalise(pattern)) for pattern in patterns)
+
+
+def _normalise(path: str) -> str:
+    path = path.replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path.lower()
+
+
+def _app(data: object, where: str) -> AppSettings:
+    data = _mapping(
+        data,
+        where,
+        required=("id", "name", "source", "code_path"),
+        optional=("release_by", "expected_codes", "sensitive_paths", "autonomy"),
+    )
+    app_id = _text(data["id"], f"{where}.id")
+    if not _APP_ID.fullmatch(app_id):
+        raise SettingsError(f"{where}.id: expected [a-z][a-z0-9-]{{0,39}}")
+
+    source = _mapping(data["source"], f"{where}.source", required=("host", "user"), optional=("port",))
+    port = _integer(source.get("port", 22), f"{where}.source.port", 1, 65535)
+
+    release_by = data.get("release_by", "version")
+    if release_by not in ("version", "date"):
+        raise SettingsError(f"{where}.release_by: expected version or date")
+
+    return AppSettings(
+        id=app_id,
+        name=_text(data["name"], f"{where}.name"),
+        source=Source(
+            host=_ssh_name(source["host"], f"{where}.source.host"),
+            user=_ssh_name(source["user"], f"{where}.source.user"),
+            port=port,
+        ),
+        code_path=_text(data["code_path"], f"{where}.code_path"),
+        release_by=release_by,
+        expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
+        sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
+        autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
+    )
+
+
+def _mapping(data: object, where: str, required: tuple[str, ...], optional: tuple[str, ...]) -> dict:
+    if not isinstance(data, dict):
+        raise SettingsError(f"{where}: expected a mapping")
+    for key in data:
+        if key not in required and key not in optional:
+            raise SettingsError(f"{where}: unknown key {key}")
+    for key in required:
+        if key not in data:
+            raise SettingsError(f"{where}: missing key {key}")
+    return data
+
+
+def _text(value: object, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise SettingsError(f"{where}: expected text")
+    return value
+
+
+def _ssh_name(value: object, where: str) -> str:
+    text = _text(value, where)
+    if not _SSH_NAME.fullmatch(text):
+        raise SettingsError(f"{where}: this name cannot be used with ssh")
+    return text
+
+
+def _texts(value: object, where: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise SettingsError(f"{where}: expected a list of texts")
+    return tuple(_text(item, where) for item in value)
+
+
+def _integer(value: object, where: str, least: int, most: int | None = None) -> int:
+    # type() and not isinstance(): true is not a number here.
+    if type(value) is not int or value < least or (most is not None and value > most):
+        limits = f"from {least} to {most}" if most is not None else f"of at least {least}"
+        raise SettingsError(f"{where}: expected a whole number {limits}")
+    return value
+
+
+def _cost(value: object, where: str) -> Decimal:
+    if type(value) in (int, float):
+        cost = Decimal(str(value))
+        if cost.is_finite() and cost >= 0:
+            return cost
+    raise SettingsError(f"{where}: expected a number of at least 0")

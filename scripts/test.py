@@ -17,6 +17,7 @@ def main() -> int:
         if built.returncode:
             return built.returncode
     command = ["docker", "run", "--rm", "--network", "none", "--cap-drop", "ALL",
+               "--tmpfs", "/tmp",
                "--mount", f"type=bind,source={ROOT},target=/app,readonly", image,
                "python", "-m", "pytest", "-p", "no:cacheprovider", *sys.argv[1:]]
     return subprocess.run(command).returncode

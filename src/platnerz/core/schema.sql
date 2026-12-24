@@ -1,0 +1,144 @@
+-- Schema version 1. Days are ISO text, times are UTC ISO text ending in Z.
+-- The CHECK lists repeat the values of the enums in types.py.
+
+CREATE TABLE fetches (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    fetched_at TEXT NOT NULL CHECK (fetched_at GLOB '????-??-??T??:??:??*Z' AND datetime(fetched_at) IS NOT NULL),
+    service_version TEXT,
+    first_day TEXT CHECK (first_day IS date(first_day)),
+    last_day TEXT CHECK (last_day IS date(last_day)),
+    row_count INTEGER NOT NULL,
+    rejected TEXT NOT NULL,
+    error TEXT
+) STRICT;
+
+CREATE TABLE covered_days (
+    app_id TEXT NOT NULL,
+    day TEXT NOT NULL CHECK (day IS date(day)),
+    fetch_id INTEGER NOT NULL REFERENCES fetches (id),
+    PRIMARY KEY (app_id, day)
+) STRICT;
+
+CREATE TABLE signals (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    day TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('daily_count', 'error_count')),
+    hour INTEGER,
+    operation TEXT,
+    channel TEXT,
+    error_type TEXT,
+    level TEXT,
+    module TEXT,
+    code_location TEXT,
+    count INTEGER NOT NULL CHECK (count > 0),
+    avg_duration_ms REAL,
+    distinct_items INTEGER,
+    FOREIGN KEY (app_id, day) REFERENCES covered_days (app_id, day) ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX signals_app_day ON signals (app_id, day);
+
+CREATE TABLE problems (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('error_rate', 'error_volume', 'repeated_work')),
+    operation TEXT,
+    error_type TEXT,
+    module TEXT,
+    code_location TEXT,
+    level TEXT,
+    state TEXT NOT NULL DEFAULT 'queued' CHECK (state IN ('queued', 'has_card', 'rejected', 'solved', 'manual')),
+    failed_fixes INTEGER NOT NULL DEFAULT 0,
+    rejected_measure REAL,
+    first_seen TEXT NOT NULL CHECK (first_seen IS date(first_seen)),
+    UNIQUE (app_id, fingerprint)
+) STRICT;
+
+CREATE TABLE cards (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    problem_id INTEGER NOT NULL REFERENCES problems (id),
+    kind TEXT NOT NULL CHECK (kind IN ('fix', 'needs_data')),
+    evidence TEXT NOT NULL,
+    cause TEXT,
+    cause_location TEXT,
+    confidence TEXT CHECK (confidence IN ('low', 'medium', 'high')),
+    fix TEXT NOT NULL,
+    risk TEXT NOT NULL CHECK (risk IN ('low', 'medium', 'high')),
+    promise_target REAL,
+    promise_days INTEGER,
+    status TEXT NOT NULL DEFAULT 'open'
+        CHECK (status IN ('open', 'later', 'rejected', 'in_repair', 'measuring', 'closed')),
+    created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T??:??:??*Z' AND datetime(created_at) IS NOT NULL),
+    hidden_until TEXT CHECK (hidden_until IS date(hidden_until)),
+    release_version TEXT,
+    release_day TEXT CHECK (release_day IS date(release_day)),
+    reminded_at TEXT CHECK (reminded_at IS NULL OR (reminded_at GLOB '????-??-??T??:??:??*Z' AND datetime(reminded_at) IS NOT NULL))
+) STRICT;
+
+CREATE UNIQUE INDEX cards_one_active_per_problem ON cards (problem_id)
+    WHERE status IN ('open', 'later', 'in_repair', 'measuring');
+
+CREATE TABLE decisions (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    decision TEXT NOT NULL CHECK (decision IN ('yes', 'no', 'later')),
+    reason TEXT CHECK (reason IN ('wrong_cause', 'not_a_problem', 'not_worth_it', 'already_fixed')),
+    decided_at TEXT NOT NULL CHECK (decided_at GLOB '????-??-??T??:??:??*Z' AND datetime(decided_at) IS NOT NULL),
+    CHECK ((reason IS NOT NULL) = (decision = 'no'))
+) STRICT;
+
+CREATE TABLE cause_ratings (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    rating TEXT NOT NULL CHECK (rating IN ('yes', 'no', 'unknown')),
+    rated_at TEXT NOT NULL CHECK (rated_at GLOB '????-??-??T??:??:??*Z' AND datetime(rated_at) IS NOT NULL)
+) STRICT;
+
+CREATE TABLE verdicts (
+    id INTEGER PRIMARY KEY,
+    card_id INTEGER NOT NULL REFERENCES cards (id),
+    verdict TEXT NOT NULL CHECK (verdict IN ('helped', 'worse', 'no_change', 'not_enough_data')),
+    before_value REAL,
+    after_value REAL,
+    before_calls INTEGER,
+    after_calls INTEGER,
+    first_day TEXT NOT NULL CHECK (first_day IS date(first_day)),
+    last_day TEXT NOT NULL CHECK (last_day IS date(last_day)),
+    final INTEGER NOT NULL CHECK (final IN (0, 1)),
+    decided_at TEXT NOT NULL CHECK (decided_at GLOB '????-??-??T??:??:??*Z' AND datetime(decided_at) IS NOT NULL)
+) STRICT;
+
+CREATE TABLE model_calls (
+    id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
+    problem_id INTEGER,
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL,
+    cost_microusd INTEGER NOT NULL CHECK (cost_microusd >= 0),
+    called_at TEXT NOT NULL CHECK (called_at GLOB '????-??-??T??:??:??*Z' AND datetime(called_at) IS NOT NULL)
+) STRICT;
+
+CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER decisions_no_delete BEFORE DELETE ON decisions
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER cause_ratings_no_update BEFORE UPDATE ON cause_ratings
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER cause_ratings_no_delete BEFORE DELETE ON cause_ratings
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER verdicts_no_update BEFORE UPDATE ON verdicts
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER verdicts_no_delete BEFORE DELETE ON verdicts
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+
+CREATE TRIGGER model_calls_no_update BEFORE UPDATE ON model_calls
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
+CREATE TRIGGER model_calls_no_delete BEFORE DELETE ON model_calls
+BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;

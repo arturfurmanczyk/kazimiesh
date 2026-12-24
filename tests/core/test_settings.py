@@ -1,0 +1,200 @@
+from decimal import Decimal
+
+import pytest
+import yaml
+
+from platnerz.core.settings import (
+    DEFAULT_SENSITIVE_PATHS,
+    AppSettings,
+    Settings,
+    SettingsError,
+    Source,
+    is_sensitive,
+    load_settings,
+)
+
+
+def app_data(**changes):
+    data = {
+        "id": "demo-shop",
+        "name": "Demo shop",
+        "source": {"host": "demo.invalid", "user": "reader"},
+        "code_path": "code",
+    }
+    data.update(changes)
+    return data
+
+
+def document(app=None, **top):
+    return yaml.safe_dump({"apps": [app or app_data()], **top})
+
+
+def without(data, key):
+    return {k: v for k, v in data.items() if k != key}
+
+
+def one_app(**changes):
+    return load_settings(document(app_data(**changes))).apps[0]
+
+
+def test_defaults():
+    settings = load_settings(document())
+    assert settings.max_open_cards == 5
+    assert settings.problems_per_diagnosis == 3
+    assert settings.monthly_limit_usd == Decimal("10")
+    assert settings.apps == (
+        AppSettings("demo-shop", "Demo shop", Source("demo.invalid", "reader", 22), "code"),
+    )
+    assert settings.apps[0].autonomy == 1
+    assert settings.apps[0].release_by == "version"
+
+
+def test_all_values_are_read():
+    app = app_data(
+        source={"host": "demo.invalid", "user": "reader", "port": 2222},
+        release_by="date",
+        expected_codes=["forbidden"],
+        sensitive_paths=["shop/vat/*"],
+        autonomy=3,
+    )
+    settings = load_settings(
+        document(app, max_open_cards=1, problems_per_diagnosis=2, monthly_limit_usd=0.1)
+    )
+    assert settings == Settings(
+        apps=(
+            AppSettings(
+                "demo-shop", "Demo shop", Source("demo.invalid", "reader", 2222), "code",
+                "date", ("forbidden",), ("shop/vat/*",), 3,
+            ),
+        ),
+        max_open_cards=1,
+        problems_per_diagnosis=2,
+        monthly_limit_usd=Decimal("0.1"),
+    )
+
+
+def test_cost_limit_of_zero_is_allowed():
+    assert load_settings(document(monthly_limit_usd=0)).monthly_limit_usd == Decimal("0")
+
+
+def test_ac4_default_sensitive_paths_cannot_be_removed():
+    assert is_sensitive("shop/auth/login.py", one_app(sensitive_paths=[]))
+
+
+def test_ac4_windows_and_capital_paths():
+    app = one_app()
+    assert is_sensitive("Shop\\Checkout\\Total.py", app)
+    assert not is_sensitive("shop/search.py", app)
+
+
+@pytest.mark.parametrize(
+    "path", ["CLAUDE.md", "./CLAUDE.md", ".\\docs\\Agents.md", "./.github/workflows/a.yml", ".ENV"]
+)
+def test_leading_dot_slash_and_case_are_ignored(path):
+    assert ".github/*" in DEFAULT_SENSITIVE_PATHS
+    assert is_sensitive(path, one_app())
+
+
+def test_application_pattern_is_added():
+    assert not is_sensitive("shop/vat/rate.py", one_app())
+    assert is_sensitive("shop/vat/rate.py", one_app(sensitive_paths=["shop/vat/*"]))
+    assert is_sensitive("shop/vat/rate.py", one_app(sensitive_paths=["Shop\\VAT\\*"]))
+
+
+def test_error_does_not_show_the_value():
+    with pytest.raises(SettingsError) as error:
+        load_settings(document(app_data(autonomy="hunter2")))
+    assert "autonomy" in str(error.value)
+    assert "hunter2" not in str(error.value)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "apps: [hunter2",
+        "apps: *hunter2",
+        "apps: !!python/name:hunter2",
+        "when: 2026-99-99",
+        "? [hunter2]\n: 1",
+    ],
+)
+def test_unreadable_yaml_does_not_show_the_content(text):
+    with pytest.raises(SettingsError) as error:
+        load_settings(text)
+    assert "hunter2" not in str(error.value)
+    assert error.value.__suppress_context__
+
+
+APP = app_data()
+SOURCE = APP["source"]
+
+BAD = {
+    "empty file": ("", "settings"),
+    "not a mapping": ("- hunter2", "settings"),
+    "unknown top key": (document(extra="hunter2"), "extra"),
+    "unknown app key": (document(app_data(extra="hunter2")), "extra"),
+    "unknown source key": (document(app_data(source={**SOURCE, "password": "hunter2"})), "password"),
+    "missing apps": ("max_open_cards: 5", "apps"),
+    "missing id": (document(without(APP, "id")), "id"),
+    "missing name": (document(without(APP, "name")), "name"),
+    "missing source": (document(without(APP, "source")), "source"),
+    "missing code_path": (document(without(APP, "code_path")), "code_path"),
+    "missing host": (document(app_data(source=without(SOURCE, "host"))), "host"),
+    "missing user": (document(app_data(source=without(SOURCE, "user"))), "user"),
+    "no apps": ("apps: []", "apps"),
+    "apps not a list": ("apps: hunter2", "apps"),
+    "app not a mapping": ("apps: [hunter2]", "apps"),
+    "same id twice": (yaml.safe_dump({"apps": [APP, APP]}), "id"),
+    "id with capitals": (document(app_data(id="Hunter2")), "id"),
+    "id too long": (document(app_data(id="a" * 41)), "id"),
+    "id with newline": (document(app_data(id="shop\n")), "id"),
+    "name not text": (document(app_data(name=7)), "name"),
+    "name empty": (document(app_data(name="")), "name"),
+    "source not a mapping": (document(app_data(source="hunter2")), "source"),
+    "port as text": (document(app_data(source={**SOURCE, "port": "22"})), "port"),
+    "port as bool": (document(app_data(source={**SOURCE, "port": True})), "port"),
+    "port too big": (document(app_data(source={**SOURCE, "port": 65536})), "port"),
+    "release_by": (document(app_data(release_by="hunter2")), "release_by"),
+    "codes not a list": (document(app_data(expected_codes="hunter2")), "expected_codes"),
+    "code not text": (document(app_data(expected_codes=[1])), "expected_codes"),
+    "paths null": (document(app_data(sensitive_paths=None)), "sensitive_paths"),
+    "autonomy 0": (document(app_data(autonomy=0)), "autonomy"),
+    "autonomy 4": (document(app_data(autonomy=4)), "autonomy"),
+    "autonomy true": (document(app_data(autonomy=True)), "autonomy"),
+    "autonomy float": (document(app_data(autonomy=1.0)), "autonomy"),
+    "no open cards": (document(max_open_cards=0), "max_open_cards"),
+    "cards as bool": (document(max_open_cards=True), "max_open_cards"),
+    "no problems": (document(problems_per_diagnosis=0), "problems_per_diagnosis"),
+    "problems as text": (document(problems_per_diagnosis="3"), "problems_per_diagnosis"),
+    "negative cost": (document(monthly_limit_usd=-0.01), "monthly_limit_usd"),
+    "cost as text": (document(monthly_limit_usd="hunter2"), "monthly_limit_usd"),
+    "cost as bool": (document(monthly_limit_usd=True), "monthly_limit_usd"),
+    "cost nan": (document(monthly_limit_usd=float("nan")), "monthly_limit_usd"),
+    "cost infinite": (document(monthly_limit_usd=float("inf")), "monthly_limit_usd"),
+}
+
+
+@pytest.mark.parametrize(("text", "key"), BAD.values(), ids=BAD.keys())
+def test_bad_settings_name_the_key(text, key):
+    with pytest.raises(SettingsError) as error:
+        load_settings(text)
+    assert key in str(error.value)
+    assert "hunter2" not in str(error.value).lower()
+
+
+@pytest.mark.parametrize("key", ["host", "user"])
+@pytest.mark.parametrize("value", ["-oProxyCommand=x", "a b", "a;b"])
+def test_ssh_names_cannot_become_options(key, value):
+    source = {**app_data()["source"], key: value}
+    with pytest.raises(SettingsError, match=key) as error:
+        load_settings(document(app_data(source=source)))
+    assert value not in str(error.value)
+
+
+def test_repeated_key_is_refused():
+    with pytest.raises(SettingsError):
+        load_settings(document() + "\nmax_open_cards: 5\nmax_open_cards: 50\n")
+
+
+def test_model_can_be_chosen():
+    assert load_settings(document(model="some-model")).model == "some-model"
