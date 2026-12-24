@@ -23,6 +23,7 @@ SIGNATURES = {
     ProblemQueue: {
         "refresh": "(self, app_id: 'str', today: 'date') -> 'None'",
         "top": "(self, app_id: 'str', limit: 'int') -> 'list[Problem]'",
+        "prepare_rejection": "(self, problem_id: 'int') -> 'Callable[[], None]'",
         "set_state": (
             "(self, problem_id: 'int', state: 'ProblemState', *, "
             "failed_fix: 'bool' = False) -> 'None'"
@@ -51,8 +52,8 @@ SIGNATURES = {
         "record": "(self, card_id: 'int') -> 'CardRecord'",
     },
     Notifier: {
-        "cards_waiting": "(self, count: 'int', panel_url: 'str') -> 'None'",
-        "releases_waiting": "(self, count: 'int', panel_url: 'str') -> 'None'",
+        "cards_waiting": "(self, count: 'int', panel_url: 'str') -> 'bool'",
+        "releases_waiting": "(self, count: 'int', panel_url: 'str') -> 'bool'",
     },
 }
 

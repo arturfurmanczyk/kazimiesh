@@ -148,6 +148,10 @@ class SqliteCards:
             Decision.LATER: CardStatus.LATER,
         }[decision]
         decided_at = utc_text(now)
+        reject = None
+        if decision == Decision.NO:
+            # Computed before the transaction: the ranking must not hold the write lock.
+            reject = self._queue.prepare_rejection(self._card(card_id).draft.problem_id)
         with transaction(self._conn):
             card = self._card(card_id)
             status = move(card.status, target)
@@ -164,7 +168,7 @@ class SqliteCards:
             )
             if decision == Decision.NO:
                 # In the same transaction: the card and its problem change together or not at all.
-                self._queue.set_state(card.draft.problem_id, ProblemState.REJECTED)
+                reject()
         return self._card(card_id)
 
     def rate_cause(self, card_id: int, rating: CauseRating, now: datetime) -> None:
@@ -273,22 +277,23 @@ class SqliteCards:
         return len(rows)
 
     def reminders(self, today: date) -> Sequence[Card]:
-        """Give the cards that have been in repair for 60 days, each card only once."""
+        """Give the cards in repair for 60 days that the owner was not reminded of."""
         said_yes_until = (today - timedelta(days=REMIND_DAYS)).isoformat()
+        rows = self._conn.execute(
+            "SELECT * FROM cards c WHERE status = 'in_repair' AND reminded_at IS NULL"
+            " AND (SELECT substr(max(decided_at), 1, 10) FROM decisions"
+            "      WHERE card_id = c.id AND decision = 'yes') <= ?"
+            " ORDER BY id",
+            (said_yes_until,),
+        ).fetchall()
+        return [_read(row) for row in rows]
+
+    def mark_reminded(self, cards: Sequence[Card], today: date) -> None:
+        """Each card is reminded of once."""
         reminded_at = utc_text(datetime.combine(today, time(), UTC))
         with transaction(self._conn):
-            rows = self._conn.execute(
-                "SELECT * FROM cards c WHERE status = 'in_repair' AND reminded_at IS NULL"
-                " AND (SELECT substr(max(decided_at), 1, 10) FROM decisions"
-                "      WHERE card_id = c.id AND decision = 'yes') <= ?"
-                " ORDER BY id",
-                (said_yes_until,),
-            ).fetchall()
-            for row in rows:
-                self._conn.execute(
-                    "UPDATE cards SET reminded_at = ? WHERE id = ?", (reminded_at, row["id"])
-                )
-        return [_read(row) for row in rows]
+            for card in cards:
+                self._conn.execute("UPDATE cards SET reminded_at = ? WHERE id = ?", (reminded_at, card.id))
 
     def _card(self, card_id: int) -> Card:
         card = self.get(card_id)

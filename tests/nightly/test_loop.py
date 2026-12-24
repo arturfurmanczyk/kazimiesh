@@ -17,9 +17,11 @@ class Messages:
 
     def cards_waiting(self, count, panel_url):
         self.sent.append(("cards", count, panel_url))
+        return True
 
     def releases_waiting(self, count, panel_url):
         self.sent.append(("releases", count, panel_url))
+        return True
 
 
 def approve_first_card(calendar):
@@ -163,7 +165,7 @@ class CutWhileTelling(Messages):
         if self.cut:
             self.cut = False
             raise service.Interrupted(0)
-        super().cards_waiting(count, panel_url)
+        return super().cards_waiting(count, panel_url)
 
 
 def test_the_message_about_new_cards_is_not_lost_with_an_interrupted_run(tmp_path):
@@ -189,3 +191,45 @@ def test_the_night_compares_an_export_with_the_time_after_the_fetch(tmp_path):
     report = night(calendar.settings, calendar.conn, calendar.fetch_of, started,
                    clock=lambda: calendar.at(0, 0))
     assert report.failed == ()
+
+
+class Unsent(Messages):
+    works = False
+
+    def cards_waiting(self, count, panel_url):
+        super().cards_waiting(count, panel_url)
+        return self.works
+
+    def releases_waiting(self, count, panel_url):
+        super().releases_waiting(count, panel_url)
+        return self.works
+
+
+def test_a_message_that_was_not_sent_goes_with_the_next_night(tmp_path):
+    messages = Unsent()
+    calendar = Calendar(tmp_path, notifier=messages)
+
+    def a_night():
+        night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30),
+              notifier=messages, panel_url=URL)
+
+    a_night()
+    week(calendar.settings, calendar.conn, calendar.model, calendar.at(5, 0),
+         notifier=messages, panel_url=URL)
+    calendar.today += timedelta(days=1)
+    messages.sent.clear()
+    a_night()  # still cannot be sent
+    messages.works = True
+    a_night()
+    a_night()
+    assert messages.sent == [("cards", 1, URL)] * 2
+
+    approve_first_card(calendar)
+    calendar.today += timedelta(days=61)
+    messages.works = False
+    messages.sent.clear()
+    a_night()
+    messages.works = True
+    a_night()
+    a_night()
+    assert [m for m in messages.sent if m[0] == "releases"] == [("releases", 1, URL)] * 2

@@ -359,3 +359,30 @@ def test_the_write_lock_is_not_held_while_the_queue_computes(conn, queue, tmp_pa
     queue.set_state(problem.id, ProblemState.REJECTED)
     queue.refresh("demo-shop", TODAY)
     panel.close()
+
+
+def test_a_rejection_is_ranked_before_the_write_lock(conn, queue, tmp_path, monkeypatch):
+    from platnerz.cards.store import SqliteCards
+    from platnerz.core.types import CardDraft, CardKind, Decision, RejectReason, Risk
+    from platnerz.signals import queue as module
+
+    save(conn, [calls(1, 100), calls(1, 30, error="internal_error")])
+    queue.refresh("demo-shop", TODAY)
+    (problem,) = queue.top("demo-shop", 5)
+    cards = SqliteCards(conn, queue, Settings(apps=(APP,)))
+    card = cards.create("demo-shop", CardDraft(problem.id, CardKind.NEEDS_DATA, "e", None, None, None, "f",
+                                               Risk.LOW, None), NOW)
+    panel = connect(tmp_path / "db")
+    panel.execute("PRAGMA busy_timeout = 0")
+    computed = module._find
+
+    def find(*arguments):
+        with transaction(panel):  # raises while somebody else holds the lock
+            pass
+        return computed(*arguments)
+
+    monkeypatch.setattr(module, "_find", find)
+    cards.decide(card.id, Decision.NO, NOW, reason=RejectReason.NOT_WORTH_IT)
+    row = conn.execute("SELECT state, rejected_measure FROM problems WHERE id = ?", (problem.id,)).fetchone()
+    assert row[0] == ProblemState.REJECTED and row[1] > 0
+    panel.close()

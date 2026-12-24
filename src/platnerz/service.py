@@ -38,7 +38,7 @@ from platnerz.core.db import (
 from platnerz.core.settings import Settings, SettingsError, load_settings
 from platnerz.core.words import LANGUAGES
 from platnerz.diagnosis.model import ClaudeModel, UnknownModel
-from platnerz.nightly import night, week
+from platnerz.nightly import latest_slot, night, week
 from platnerz.notify.telegram import Telegram
 from platnerz.signals.collect import fetch, ssh_command
 from platnerz.signals.queue import SqliteQueue
@@ -267,18 +267,6 @@ def _report(conn: sqlite3.Connection, job: str, settings: Settings, now: datetim
 def _forget(conn: sqlite3.Connection, run_id: int) -> None:
     with transaction(conn):
         conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
-
-
-def latest_slot(job: str, settings: Settings, now: datetime) -> datetime:
-    """The last time, not after `now`, at which the job was to start."""
-    now = now.astimezone(UTC)
-    hour = settings.night_at if job == "night" else settings.diagnosis_at
-    slot = datetime.combine(now.date(), hour, UTC)
-    step = timedelta(days=1)
-    if job == "week":
-        step = timedelta(days=7)
-        slot -= timedelta(days=(now.weekday() - settings.diagnosis_day) % 7)
-    return slot if slot <= now else slot - step
 
 
 def _tries(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime) -> list[sqlite3.Row]:

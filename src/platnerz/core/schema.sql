@@ -148,9 +148,20 @@ CREATE TABLE reservations (
 -- calls do not make the problem rest.
 CREATE TABLE diagnoses (
     id INTEGER PRIMARY KEY,
+    app_id TEXT NOT NULL,
     problem_id INTEGER NOT NULL,
+    slot TEXT NOT NULL, -- the weekly time it belongs to
+    calls INTEGER NOT NULL DEFAULT 0, -- paid ones, and those still under way
     started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
     ended_at TEXT CHECK (ended_at IS NULL OR (ended_at GLOB '????-??-??T??:??:??*Z' AND datetime(ended_at) IS NOT NULL))
+) STRICT;
+
+-- How the last try of a week went for an application. Without a failure it is not run again.
+CREATE TABLE week_apps (
+    slot TEXT NOT NULL,
+    app_id TEXT NOT NULL,
+    failure TEXT,
+    PRIMARY KEY (slot, app_id)
 ) STRICT;
 
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions

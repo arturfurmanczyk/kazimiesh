@@ -15,6 +15,9 @@ from platnerz.core.db import read_utc, transaction, utc_text
 from platnerz.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
 
 
+MOST_PAID_TRIES = 3  # at one problem in one week; then it rests like a failed one
+
+
 class BudgetReached(RuntimeError):
     """No more calls may be made: the next could pass the monthly limit, or the costs cannot be
     written down. str() is a reason code."""
@@ -32,6 +35,7 @@ class Budget:
         self._clock = clock
         self._start: tuple[datetime, float] | None = None
         self.booked = 0  # calls written by this object
+        self._diagnosis: int | None = None
 
     def moment(self, now: datetime) -> datetime:
         """Return the present time: `now` plus the time since `now` was first given here.
@@ -62,13 +66,14 @@ class Budget:
         )
         return {problem_id: read_utc(called_at) for problem_id, called_at in rows}
 
-    def begin(self, problem_id: int, now: datetime) -> int:
+    def begin(self, app_id: str, problem_id: int, slot: datetime, now: datetime) -> int:
         """Note that a diagnosis starts; give the number to end it with."""
         with transaction(self._conn):
-            return self._conn.execute(
-                "INSERT INTO diagnoses (problem_id, started_at) VALUES (?, ?)",
-                (problem_id, utc_text(self.moment(now))),
+            self._diagnosis = self._conn.execute(
+                "INSERT INTO diagnoses (app_id, problem_id, slot, started_at) VALUES (?, ?, ?, ?)",
+                (app_id, problem_id, utc_text(slot), utc_text(self.moment(now))),
             ).lastrowid
+        return self._diagnosis
 
     def end(self, diagnosis: int, now: datetime) -> None:
         with transaction(self._conn):
@@ -77,10 +82,22 @@ class Budget:
             )
 
     def cut_off(self) -> set[int]:
-        """Give the problems whose newest diagnosis never ended."""
+        """Give the problems whose newest diagnosis never ended and is to be made up: those with
+        fewer than MOST_PAID_TRIES paid tries in its week."""
         rows = self._conn.execute(
-            "SELECT problem_id FROM diagnoses WHERE ended_at IS NULL"
-            " AND id IN (SELECT max(id) FROM diagnoses GROUP BY problem_id)"
+            "SELECT d.problem_id FROM diagnoses d WHERE d.ended_at IS NULL"
+            " AND d.id IN (SELECT max(id) FROM diagnoses GROUP BY problem_id)"
+            " AND (SELECT count(*) FROM diagnoses e WHERE e.problem_id = d.problem_id"
+            "      AND e.slot = d.slot AND e.calls > 0) < ?",
+            (MOST_PAID_TRIES,),
+        )
+        return {row[0] for row in rows}
+
+    def paid_problems(self, app_id: str, slot: datetime) -> set[int]:
+        """Give the problems of an application that were paid for in this week."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT problem_id FROM diagnoses WHERE app_id = ? AND slot = ? AND calls > 0",
+            (app_id, utc_text(slot)),
         )
         return {row[0] for row in rows}
 
@@ -109,6 +126,7 @@ class Budget:
                 # It cost nothing. A reservation that cannot be removed only counts too much.
                 with contextlib.suppress(sqlite3.Error), transaction(self._conn):
                     self._release(reservation)
+                    self._count(-1)
             else:
                 self._write(reservation, *booking)
                 self.booked += 1
@@ -122,6 +140,8 @@ class Budget:
                 self._conn.execute("SAVEPOINT trial")
                 self._insert(*booking)
                 self._conn.execute("ROLLBACK TO trial")
+                # Counted before the call, so that a killed process leaves it counted.
+                self._count(1)
                 return self._conn.execute(
                     "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at)"
                     " VALUES (?, ?, ?, ?)",
@@ -129,6 +149,9 @@ class Budget:
                 ).lastrowid
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None
+
+    def _count(self, calls: int) -> None:
+        self._conn.execute("UPDATE diagnoses SET calls = calls + ? WHERE id = ?", (calls, self._diagnosis))
 
     def _release(self, reservation: int) -> None:
         self._conn.execute("DELETE FROM reservations WHERE id = ?", (reservation,))

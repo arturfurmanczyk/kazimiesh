@@ -8,7 +8,7 @@ import pytest
 from platnerz.cards.store import SqliteCards
 from platnerz.core.db import connect, transaction
 from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import CardDraft, CardKind, Confidence, Promise, Risk
+from platnerz.core.types import CardDraft, CardKind, Confidence, Promise, Risk, ProblemState
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
@@ -25,6 +25,9 @@ class FakeQueue:
 
     def set_state(self, problem_id, state, *, failed_fix=False):
         self.calls.append((problem_id, state, failed_fix))
+
+    def prepare_rejection(self, problem_id):
+        return lambda: self.set_state(problem_id, ProblemState.REJECTED)
 
 
 def add_problem(conn, number, kind="error_rate", app_id="demo-shop"):

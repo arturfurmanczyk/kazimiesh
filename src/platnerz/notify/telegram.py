@@ -54,15 +54,16 @@ class Telegram:
         self._http = http
         self._texts = {kind: texts[language] for kind, texts in _TEXTS.items()}
 
-    def cards_waiting(self, count: int, panel_url: str) -> None:
-        self._send("cards", count, panel_url)
+    def cards_waiting(self, count: int, panel_url: str) -> bool:
+        return self._send("cards", count, panel_url)
 
-    def releases_waiting(self, count: int, panel_url: str) -> None:
-        self._send("releases", count, panel_url)
+    def releases_waiting(self, count: int, panel_url: str) -> bool:
+        return self._send("releases", count, panel_url)
 
-    def _send(self, kind: str, count: int, panel_url: str) -> None:
+    def _send(self, kind: str, count: int, panel_url: str) -> bool:
+        """Say whether Telegram took the message."""
         if count < 1:
-            return
+            return False
         try:
             response = self._http.post(
                 f"https://api.telegram.org/bot{self._token}/sendMessage",
@@ -77,6 +78,8 @@ class Telegram:
         except Exception as error:  # a message that cannot be sent must not stop the run
             # Only the class name: the message of an HTTP error quotes the address.
             log.warning("telegram_failed code=%s", type(error).__name__)
-            return
+            return False
         if response.status_code != 200:
             log.warning("telegram_failed code=http_%d", response.status_code)
+            return False
+        return True

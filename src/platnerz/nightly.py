@@ -8,12 +8,13 @@ import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from platnerz.cards.store import SqliteCards
 from platnerz.core.contracts import Notifier
 from platnerz.core.settings import AppSettings, Settings
+from platnerz.core.db import transaction, utc_text
 from platnerz.core.types import CardStatus
 from platnerz.diagnosis.budget import Budget
 from platnerz.diagnosis.code import CodeReader
@@ -53,6 +54,25 @@ class _CardsOf:
         return [card for card in self._cards.list(status) if card.app_id == self._app_id]
 
 
+def latest_slot(job: str, settings: Settings, now: datetime) -> datetime:
+    """The last time, not after `now`, at which the job was to start."""
+    now = now.astimezone(UTC)
+    hour = settings.night_at if job == "night" else settings.diagnosis_at
+    slot = datetime.combine(now.date(), hour, UTC)
+    step = timedelta(days=1)
+    if job == "week":
+        step = timedelta(days=7)
+        slot -= timedelta(days=(now.weekday() - settings.diagnosis_day) % 7)
+    return slot if slot <= now else slot - step
+
+
+def _tell(notifier: Notifier | None, cards: SqliteCards, panel_url: str) -> None:
+    """Say that cards wait, from the cards and not from one run: what was not sent goes again."""
+    if notifier is not None and cards.unannounced():
+        if notifier.cards_waiting(cards.open_count(), panel_url):
+            cards.mark_announced()
+
+
 def night(
     settings: Settings,
     conn: sqlite3.Connection,
@@ -85,11 +105,13 @@ def night(
             _log.error("night failed: app %s, %s", app.id, type(error).__name__)
             failed.append(app.id)
     reminded = 0
-    # Asking marks the cards as reminded, so without a way to tell the owner they are not asked.
+    _tell(notifier, cards, panel_url)
     if notifier is not None:
-        reminded = len(cards.reminders(today))
-        if reminded:
-            notifier.releases_waiting(reminded, panel_url)
+        due = cards.reminders(today)
+        # Marked only once it is sent, so that the next night tries again.
+        if due and notifier.releases_waiting(len(due), panel_url):
+            cards.mark_reminded(due, today)
+            reminded = len(due)
     _log.info("night done: %d failed, %d measured, %d reminded", len(failed), measured, reminded)
     return NightReport(tuple(dict.fromkeys(failed)), measured, reminded)
 
@@ -112,26 +134,47 @@ def week(
     cards = SqliteCards(conn, queue, settings)
     budget = Budget(conn, settings.monthly_limit_usd)
     woken = cards.wake(now.astimezone(UTC).date())
-    failed, made, down = [], 0, []
+    slot = latest_slot("week", settings, now)
+    done = _done_apps(conn, slot)
+    failed, made, failures = [], 0, []
     for app in settings.apps:
+        if app.id in done:
+            continue
+        down = []
         try:
             made += diagnose_application(
                 app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now,
-                unavailable=lambda: down.append(True),
+                unavailable=lambda: down.append(True), slot=slot,
             )
+            failure = None
         except Exception as error:
             _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
             failed.append(app.id)
-    # From the cards, not from this run: one that was interrupted made cards and told nobody.
-    if notifier is not None and cards.unannounced():
-        notifier.cards_waiting(cards.open_count(), panel_url)
-        cards.mark_announced()
+            failure = "diagnosis_failed"
+        if down:
+            failure = "model_unavailable"
+        elif not _has_data(conn, app.id):
+            failure = failure or "no_data"  # before the first collection that brought something
+        _record(conn, slot, app.id, failure)
+        failures.append(failure)
+    _tell(notifier, cards, panel_url)
     _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
-    failure = None
-    if down:
-        failure = "model_unavailable"
-    elif not conn.execute("SELECT EXISTS (SELECT 1 FROM covered_days)").fetchone()[0]:
-        failure = "no_data"  # before the first collection that brought something
-    elif failed:
-        failure = "diagnosis_failed"
-    return WeekReport(tuple(failed), woken, made, failure)
+    worst = next((f for f in ("model_unavailable", "no_data", "diagnosis_failed") if f in failures), None)
+    return WeekReport(tuple(failed), woken, made, worst)
+
+
+def _done_apps(conn: sqlite3.Connection, slot: datetime) -> set[str]:
+    rows = conn.execute("SELECT app_id FROM week_apps WHERE slot = ? AND failure IS NULL", (utc_text(slot),))
+    return {row[0] for row in rows}
+
+
+def _has_data(conn: sqlite3.Connection, app_id: str) -> bool:
+    return bool(conn.execute("SELECT 1 FROM covered_days WHERE app_id = ? LIMIT 1", (app_id,)).fetchone())
+
+
+def _record(conn: sqlite3.Connection, slot: datetime, app_id: str, failure: str | None) -> None:
+    with transaction(conn):
+        conn.execute(
+            "INSERT OR REPLACE INTO week_apps (slot, app_id, failure) VALUES (?, ?, ?)",
+            (utc_text(slot), app_id, failure),
+        )

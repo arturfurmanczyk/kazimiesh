@@ -125,6 +125,7 @@ def run(
     now: datetime,
     *,
     unavailable: Callable[[], None] = lambda: None,
+    slot: datetime | None = None,
 ) -> int:
     """Diagnose the first problems of one application and return the number of new cards.
 
@@ -132,7 +133,11 @@ def run(
     pass the monthly limit and pay twice for the same problem.
 
     A problem whose last diagnosis gave no card rests for PAUSE_DAYS, and the next takes its place.
-    A failure that cost nothing takes no place either. The run ends when the model service is down."""
+    A failure that cost nothing takes no place either. The run ends when the model service is down.
+
+    `slot` is the weekly time the run belongs to. `problems_per_diagnosis` and the limit of paid
+    tries hold for it, however often the run is repeated."""
+    slot = now if slot is None else slot
     free = settings.max_open_cards - cards.open_count()
     if free <= 0:
         return 0
@@ -146,21 +151,25 @@ def run(
         if problem_id not in cut_off
         and not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
     }
-    places = min(free, settings.problems_per_diagnosis)
+    taken = budget.paid_problems(app.id, slot)
     made = paid = looked_at = 0
     # Resting problems and those with a card are passed over and not counted.
     for problem in queue.top(app.id, MAX_LOOKED_AT + len(with_card | resting)):
         # Asked again each time: a diagnosis takes minutes and costs money.
-        if paid == places or looked_at == MAX_LOOKED_AT or cards.open_count() >= settings.max_open_cards:
+        if paid == free or looked_at == MAX_LOOKED_AT or cards.open_count() >= settings.max_open_cards:
             break
         if problem.id in resting and problem.id not in with_card:
+            continue
+        # A problem already paid for this week may be tried again without taking another place.
+        full = len(taken) >= settings.problems_per_diagnosis
+        if full and problem.id not in taken and problem.id not in with_card:
             continue
         booked = budget.booked
         diagnosis = None
         try:
             if problem.id not in with_card:
                 looked_at += 1
-                diagnosis = budget.begin(problem.id, now)
+                diagnosis = budget.begin(app.id, problem.id, slot, now)
                 draft = diagnose(
                     problem, app, signals, cards.history(problem.id), reader, model, budget, now,
                     language=settings.language,
@@ -185,7 +194,9 @@ def run(
         # Not after a break above, and not when the process is told to end: then it is made up.
         if diagnosis is not None:
             budget.end(diagnosis, now)
-        paid += budget.booked > booked
+        if budget.booked > booked:
+            paid += 1
+            taken.add(problem.id)
     return made
 
 

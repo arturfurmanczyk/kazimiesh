@@ -1,7 +1,7 @@
 """Which stored signals are problems, and which of them come first."""
 
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from statistics import mean, median
@@ -87,12 +87,20 @@ class SqliteQueue:
                 ranked.append((-finding.affected, problem.id, problem))
         return [problem for _, _, problem in sorted(ranked, key=lambda item: item[:2])[:limit]]
 
+    def prepare_rejection(self, problem_id: int) -> Callable[[], None]:
+        row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
+        current = None if row is None else self._current_measure(_problem(row))
+        return lambda: self._set(problem_id, ProblemState.REJECTED, current)
+
     def set_state(self, problem_id: int, state: ProblemState, *, failed_fix: bool = False) -> None:
-        current = None
-        if state == ProblemState.REJECTED:
-            row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
-            if row is not None:
-                current = self._current_measure(_problem(row))  # computed before the lock
+        if state == ProblemState.REJECTED and not failed_fix:
+            self.prepare_rejection(problem_id)()
+        else:
+            self._set(problem_id, state, None, failed_fix=failed_fix)
+
+    def _set(
+        self, problem_id: int, state: ProblemState, measured: float | None, *, failed_fix: bool = False
+    ) -> None:
         with writing(self._conn):
             row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
             if row is None:
@@ -100,7 +108,7 @@ class SqliteQueue:
             failed_fixes = row["failed_fixes"] + failed_fix
             if failed_fix and failed_fixes >= 2:
                 state = ProblemState.MANUAL
-            measure = current if state == ProblemState.REJECTED else row["rejected_measure"]
+            measure = measured if state == ProblemState.REJECTED else row["rejected_measure"]
             self._conn.execute(
                 "UPDATE problems SET state = ?, failed_fixes = ?, rejected_measure = ? WHERE id = ?",
                 (state.value, failed_fixes, measure, problem_id),

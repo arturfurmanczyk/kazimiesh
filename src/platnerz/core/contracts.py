@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Protocol, runtime_checkable
@@ -86,6 +86,10 @@ class ProblemQueue(Protocol):
         """Written by S1, called by S2 and S4: give the first queued problems."""
         ...
 
+    def prepare_rejection(self, problem_id: int) -> Callable[[], None]:
+        """Written by S1, called by S4: compute a rejection and give the step that writes it."""
+        ...
+
     def set_state(self, problem_id: int, state: ProblemState, *, failed_fix: bool = False) -> None:
         """Written by S1, called by S2 and S4: change a problem's state and count a failed fix."""
         ...
@@ -144,10 +148,10 @@ class CardStore(Protocol):
 
 @runtime_checkable
 class Notifier(Protocol):
-    def cards_waiting(self, count: int, panel_url: str) -> None:
-        """Written by S3, called by S6: tell the owner that cards wait for a decision."""
+    def cards_waiting(self, count: int, panel_url: str) -> bool:
+        """Written by S3, called by S6: tell the owner that cards wait; say whether it was sent."""
         ...
 
-    def releases_waiting(self, count: int, panel_url: str) -> None:
+    def releases_waiting(self, count: int, panel_url: str) -> bool:
         """Written by S3, called by S6: remind the owner of approved cards without a release."""
         ...

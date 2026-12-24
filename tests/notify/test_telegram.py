@@ -67,7 +67,7 @@ def answering(status, **kwargs):
 ])
 def test_failure_is_quiet_and_logs_only_a_code(handler, code, caplog):
     caplog.set_level(logging.DEBUG)
-    assert Telegram(TOKEN, "42", client(handler)).cards_waiting(1, URL) is None
+    assert Telegram(TOKEN, "42", client(handler)).cards_waiting(1, URL) is False
     assert f"telegram_failed code={code}" in caplog.text
     assert TOKEN not in caplog.text
 
@@ -103,3 +103,9 @@ def test_the_reminder_has_its_own_words(language, start):
 
     Telegram(TOKEN, "42", client(handler), language=language).releases_waiting(2, URL)
     assert sent[0].startswith(start) and sent[0].endswith(f": 2\n{URL}")
+
+
+@pytest.mark.parametrize(("status", "sent"), [(200, True), (500, False)])
+def test_it_says_whether_the_message_was_sent(status, sent):
+    telegram = Telegram(TOKEN, "42", client(lambda request: httpx.Response(status)))
+    assert telegram.cards_waiting(1, URL) is sent and telegram.releases_waiting(1, URL) is sent

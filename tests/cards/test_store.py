@@ -221,7 +221,10 @@ def test_reminds_once_after_60_days_in_repair(cards):
     cards.decide(card.id, Decision.YES, NOW)
     make(cards, 2, NOW - timedelta(days=100))
     assert cards.reminders(TODAY + timedelta(days=59)) == []
-    assert [c.id for c in cards.reminders(TODAY + timedelta(days=60))] == [card.id]
+    due = cards.reminders(TODAY + timedelta(days=60))
+    assert [c.id for c in due] == [card.id]
+    assert cards.reminders(TODAY + timedelta(days=60)) == due  # until it is marked
+    cards.mark_reminded(due, TODAY + timedelta(days=60))
     assert cards.reminders(TODAY + timedelta(days=60)) == []
     assert cards.reminders(TODAY + timedelta(days=200)) == []
 
