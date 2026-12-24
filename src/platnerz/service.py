@@ -42,6 +42,7 @@ OK, FAILED, WRONG_CONFIGURATION, BUSY = 0, 1, 2, 3
 
 _TICK_S = 30
 _AFTER_FAILURE = timedelta(hours=1)
+MOST_TRIES = 24  # of one job for one slot
 _STOP_WAIT_S = 45  # less than the stop_grace_period of compose.yaml
 
 
@@ -194,17 +195,21 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
                 conn = connect(config.database)
                 try:
                     started = _start(conn, job, clock())
+                    failure = None
                     try:
                         if job == "night":
                             night(config.settings, conn, _fetcher(*files), clock(),
                                   notifier=telegram, panel_url=address)
                         else:
-                            week(config.settings, conn, model, clock(),
-                                 notifier=telegram, panel_url=address)
+                            failure = week(config.settings, conn, model, clock(),
+                                           notifier=telegram, panel_url=address).failure
                     except Interrupted:
                         _forget(conn, started)  # cut short: it is made up after the next start
                         raise
-                    _finish(conn, started, clock())
+                    _finish(conn, started, clock(), failure)
+                    if failure:
+                        _report(conn, job, config.settings, clock(), failure)
+                        return FAILED
                 finally:
                     conn.close()
         except Busy:
@@ -226,9 +231,18 @@ def _start(conn: sqlite3.Connection, job: str, now: datetime) -> int:
         ).lastrowid
 
 
-def _finish(conn: sqlite3.Connection, run_id: int, now: datetime) -> None:
+def _finish(conn: sqlite3.Connection, run_id: int, now: datetime, failure: str | None = None) -> None:
     with transaction(conn):
-        conn.execute("UPDATE runs SET finished_at = ? WHERE id = ?", (utc_text(now), run_id))
+        conn.execute(
+            "UPDATE runs SET finished_at = ?, failure = ? WHERE id = ?", (utc_text(now), failure, run_id)
+        )
+
+
+def _report(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime, failure: str) -> None:
+    if len(_tries(conn, job, settings, now)) < MOST_TRIES:
+        _log.warning("%s not done: %s; tried again in an hour", job, failure)
+    else:
+        _log.error("%s not done: %s; given up until the next time after %d tries", job, failure, MOST_TRIES)
 
 
 def _forget(conn: sqlite3.Connection, run_id: int) -> None:
@@ -248,10 +262,24 @@ def latest_slot(job: str, settings: Settings, now: datetime) -> datetime:
     return slot if slot <= now else slot - step
 
 
+def _tries(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime) -> list[sqlite3.Row]:
+    """The runs for the last slot, the newest first."""
+    return conn.execute(
+        "SELECT started_at, finished_at, failure FROM runs"
+        " WHERE job = ? AND started_at >= ? AND started_at <= ? ORDER BY started_at DESC",
+        (job, utc_text(latest_slot(job, settings, now)), utc_text(now)),
+    ).fetchall()
+
+
 def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime) -> bool:
-    """Whether a run is missing for the last slot. However many were missed, one makes them up."""
-    newest = conn.execute("SELECT max(started_at) FROM runs WHERE job = ?", (job,)).fetchone()[0]
-    return newest is None or read_utc(newest) < latest_slot(job, settings, now)
+    """Whether the job is not done for its last slot. However many slots were missed, one run makes
+    them up. A run that was killed or could not do its work is tried again after an hour."""
+    tries = _tries(conn, job, settings, now)
+    if not tries:
+        return True
+    if any(run["finished_at"] and not run["failure"] for run in tries) or len(tries) >= MOST_TRIES:
+        return False
+    return now - read_utc(tries[0]["started_at"]) >= _AFTER_FAILURE
 
 
 class Scheduler:

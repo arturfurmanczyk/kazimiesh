@@ -106,6 +106,8 @@ Your application prints JSON Lines on standard output: one header line, then one
 
 The full rules are in `src/platnerz/core/export.py`.
 
+A weekly run that could not do its work (no data yet, the model service unavailable, an application that failed) or that was killed is tried again after an hour, at most 24 times for one week. The log says why, and `python -m platnerz week` then ends with status 1.
+
 ## Backup and restore
 
 ```

@@ -2,7 +2,7 @@
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
 from platnerz.core.contracts import CardStore, PastFix, ProblemQueue, SignalStore
@@ -123,6 +123,8 @@ def run(
     budget: Budget,
     settings: Settings,
     now: datetime,
+    *,
+    unavailable: Callable[[], None] = lambda: None,
 ) -> int:
     """Diagnose the first problems of one application and return the number of new cards.
 
@@ -170,6 +172,7 @@ def run(
         except (DiagnosisError, ModelError) as error:
             if isinstance(error, ModelError) and error.service_down:
                 _log.warning("diagnosis stopped: %s", error)
+                unavailable()
                 break
             _log.warning("diagnosis failed: problem %d, %s", problem.id, error)
         except Exception as error:

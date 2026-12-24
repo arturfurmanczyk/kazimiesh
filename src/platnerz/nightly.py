@@ -39,6 +39,7 @@ class WeekReport:
     failed: tuple[str, ...]
     woken: int  # postponed cards that wait again
     made: int  # new cards
+    failure: str | None = None  # why the run is not done and has to be tried again
 
 
 class _CardsOf:
@@ -110,11 +111,12 @@ def week(
     cards = SqliteCards(conn, queue, settings)
     budget = Budget(conn, settings.monthly_limit_usd)
     woken = cards.wake(now.astimezone(UTC).date())
-    failed, made = [], 0
+    failed, made, down = [], 0, []
     for app in settings.apps:
         try:
             made += diagnose_application(
-                app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now
+                app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now,
+                unavailable=lambda: down.append(True),
             )
         except Exception as error:
             _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
@@ -122,4 +124,11 @@ def week(
     if notifier is not None and woken + made:
         notifier.cards_waiting(cards.open_count(), panel_url)
     _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
-    return WeekReport(tuple(failed), woken, made)
+    failure = None
+    if down:
+        failure = "model_unavailable"
+    elif not conn.execute("SELECT EXISTS (SELECT 1 FROM covered_days)").fetchone()[0]:
+        failure = "no_data"  # before the first collection that brought something
+    elif failed:
+        failure = "diagnosis_failed"
+    return WeekReport(tuple(failed), woken, made, failure)

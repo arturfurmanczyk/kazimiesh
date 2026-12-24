@@ -129,7 +129,8 @@ CREATE TABLE runs (
     id INTEGER PRIMARY KEY,
     job TEXT NOT NULL CHECK (job IN ('night', 'week')),
     started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
-    finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL))
+    finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL)),
+    failure TEXT -- why a finished run does not count as done
 ) STRICT;
 
 -- The highest cost of a model call that is under way, committed before it is sent. It is

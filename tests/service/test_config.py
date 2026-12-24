@@ -10,7 +10,7 @@ from service_helpers import SECRETS, clock, environment, with_telegram
 
 from platnerz import __main__ as command_line
 from platnerz import service
-from platnerz.core.db import connect, utc_text
+from platnerz.core.db import connect
 
 
 def test_the_code_path_becomes_absolute(tmp_path):
@@ -101,9 +101,9 @@ def test_a_missed_run_is_made_up_once(tmp_path):
     conn = connect(tmp_path / "platnerz.db")
     now = at("2026-03-11T09:00")
     assert service.is_due(conn, "night", config, now)  # a new service
-    conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', ?)", (utc_text(at("2026-03-01T02:30")),))
+    service._finish(conn, service._start(conn, "night", at("2026-03-01T02:30")), at("2026-03-01T02:30"))
     assert service.is_due(conn, "night", config, now)  # ten were missed
-    conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', ?)", (utc_text(now),))
+    service._finish(conn, service._start(conn, "night", now), now)
     assert not service.is_due(conn, "night", config, now + timedelta(hours=1))
     assert service.is_due(conn, "night", config, at("2026-03-12T02:30"))
 
