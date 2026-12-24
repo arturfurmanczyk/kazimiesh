@@ -73,6 +73,7 @@ CREATE TABLE cards (
     status TEXT NOT NULL DEFAULT 'open'
         CHECK (status IN ('open', 'later', 'rejected', 'in_repair', 'measuring', 'closed')),
     language TEXT NOT NULL DEFAULT 'en' CHECK (language IN ('en', 'pl')),
+    announced INTEGER NOT NULL DEFAULT 0 CHECK (announced IN (0, 1)), -- the owner was told it waits
     created_at TEXT NOT NULL CHECK (created_at GLOB '????-??-??T??:??:??*Z' AND datetime(created_at) IS NOT NULL),
     hidden_until TEXT CHECK (hidden_until IS date(hidden_until)),
     release_version TEXT,

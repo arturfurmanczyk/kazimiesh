@@ -121,8 +121,10 @@ def week(
         except Exception as error:
             _log.error("diagnosis failed: app %s, %s", app.id, type(error).__name__)
             failed.append(app.id)
-    if notifier is not None and woken + made:
+    # From the cards, not from this run: one that was interrupted made cards and told nobody.
+    if notifier is not None and cards.unannounced():
         notifier.cards_waiting(cards.open_count(), panel_url)
+        cards.mark_announced()
     _log.info("week done: %d failed, %d woken, %d new cards", len(failed), woken, made)
     failure = None
     if down:

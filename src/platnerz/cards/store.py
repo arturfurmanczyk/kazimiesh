@@ -72,6 +72,15 @@ class SqliteCards:
         query = "SELECT count(*) FROM cards WHERE status = 'open'"
         return self._conn.execute(query).fetchone()[0]
 
+    def unannounced(self) -> int:
+        """Count the waiting cards that the owner was not told about."""
+        query = "SELECT count(*) FROM cards WHERE status = 'open' AND announced = 0"
+        return self._conn.execute(query).fetchone()[0]
+
+    def mark_announced(self) -> None:
+        with transaction(self._conn):
+            self._conn.execute("UPDATE cards SET announced = 1 WHERE status = 'open'")
+
     def create(self, app_id: str, draft: CardDraft, now: datetime) -> Card:
         promise = draft.promise
         if promise is not None and not (
@@ -258,7 +267,7 @@ class SqliteCards:
             for row in rows:
                 status = move(CardStatus(row["status"]), CardStatus.OPEN)
                 self._conn.execute(
-                    "UPDATE cards SET status = ?, hidden_until = NULL WHERE id = ?",
+                    "UPDATE cards SET status = ?, hidden_until = NULL, announced = 0 WHERE id = ?",
                     (status, row["id"]),
                 )
         return len(rows)

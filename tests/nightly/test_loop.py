@@ -154,3 +154,30 @@ def test_a_failed_diagnosis_rests_for_two_weekly_runs(tmp_path):
         calls.append(calendar.conn.execute("SELECT count(*) FROM model_calls").fetchone()[0])
     # The run that failed and the next one pass without a card; the one after takes it again.
     assert calls[0] > 0 and calls[1] == calls[0] and calls[2] > calls[1]
+
+
+class CutWhileTelling(Messages):
+    cut = True
+
+    def cards_waiting(self, count, panel_url):
+        if self.cut:
+            self.cut = False
+            raise service.Interrupted(0)
+        super().cards_waiting(count, panel_url)
+
+
+def test_the_message_about_new_cards_is_not_lost_with_an_interrupted_run(tmp_path):
+    messages = CutWhileTelling()
+    calendar = Calendar(tmp_path, notifier=messages)
+    night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30))
+
+    def again(minute):
+        return week(calendar.settings, calendar.conn, calendar.model, calendar.at(5, minute),
+                    notifier=messages, panel_url=URL)
+
+    with pytest.raises(service.Interrupted):
+        again(0)
+    assert calendar.cards.open_count() == 1 and messages.sent == []
+    assert again(2).made == 0 and messages.sent == [("cards", 1, URL)]
+    again(4)
+    assert messages.sent == [("cards", 1, URL)]  # told once
