@@ -59,11 +59,16 @@ class Hiding:
         """Take it from the settings of an application."""
         return cls(app.hidden_paths, app.shown_paths)
 
+    def _patterns(self) -> list[str]:
+        """Only * and ? are signs: folders are really called [name]. "**/" may also stand for no folder."""
+        given = [pattern.lower().replace("[", "[[]") for pattern in self.hidden]
+        return given + [pattern.replace("**/", "") for pattern in given if "**/" in pattern]
+
     def hides(self, parts: list[str]) -> bool:
         path = "/".join(parts).lower()
         if self.hidden:
             ends = [n for n, char in enumerate(path) if char == "/"] + [len(path)]
-            if any(fnmatchcase(path[:end], pattern.lower()) for end in ends for pattern in self.hidden):
+            if any(fnmatchcase(path[:end], pattern) for pattern in self._patterns() for end in ends):
                 return True
         # A folder on the way to a shown file is open; the other files in it are still judged by name.
         if any(f"{shown.lower()}/".startswith(f"{path}/") for shown in self.shown):

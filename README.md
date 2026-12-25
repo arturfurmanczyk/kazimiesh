@@ -71,7 +71,7 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    | `known_hosts` | the host keys of your servers, checked by you |
    | `telegram_token` | the token of your bot, or an empty file |
 
-   Create the other files, also an empty `password_hash`, before the first command, because Compose wants every file to exist. The container runs as user 10001, which must be able to read them: `chown -R 10001 secrets && chmod 400 secrets/*`.
+   Create the other files, also an empty `password_hash`, before the first command, because Compose wants every file to exist. The container runs as user 10001, which must be able to read them: `chown -R 10001 secrets && chmod -R u=rX,go= secrets`.
 
 3. **The key on your server.** Allow it to run the export and nothing else, in `~/.ssh/authorized_keys`:
 
@@ -234,7 +234,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 
 `reviewer_model` (default `claude-opus-5-6`) stands beside `author_model` (default: `model`) and must be another one; see [Models](#models). All count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
 
-- With `code_path`, the folder must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date, or use `code_remote`: a change made on an old commit is refused when it no longer joins cleanly.
+- With `code_path`, the folder must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date, or use `code_remote`. That copy stands at the version that runs, so a fix can only be released while the main version holds nothing that is not deployed yet: a change made on an old commit is refused when it no longer joins cleanly.
 - The **tester** must run first; see [Isolation](#isolation).
 - The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/kazimiesh/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 

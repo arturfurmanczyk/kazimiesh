@@ -31,11 +31,11 @@ def update(folder: Path, remote: str, version: str | None, tag: str, ssh: str | 
 
     The new copy is made beside the old one and takes its place when it is whole. `ssh` is the
     command with which git reaches the remote; it carries the key."""
-    wanted = reference(version, tag)
     new, old = folder.with_name(f"{folder.name}.new"), folder.with_name(f"{folder.name}.old")
     try:
         if not folder.exists() and old.exists():
             old.rename(folder)  # cut off between the two renames below
+        wanted = reference(version, tag)
         if _is_at(folder, wanted):
             return False
         for left in (new, old):

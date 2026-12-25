@@ -52,3 +52,9 @@ def test_a_shown_file_opens_the_folder_above_it_and_nothing_else():
 
 def test_what_the_owner_hides_wins():
     assert Hiding(hidden=("shop",), shown=("shop/credentials.py",)).hides(["shop", "credentials.py"])
+
+
+def test_brackets_are_part_of_a_name_and_two_stars_may_mean_no_folder():
+    hiding = Hiding(hidden=("app/[slug]/data", "**/customers"))
+    assert hiding.hides(["app", "[slug]", "data", "a.py"]) and not hiding.hides(["app", "s", "data"])
+    assert hiding.hides(["customers", "a.txt"]) and hiding.hides(["x", "customers"]) and not hiding.hides(["x"])

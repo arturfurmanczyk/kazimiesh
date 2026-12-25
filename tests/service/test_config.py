@@ -2,6 +2,7 @@ import logging
 import os
 import sqlite3
 import stat
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from kazimiesh import __main__ as command_line
 from kazimiesh import service
 from kazimiesh.core.db import connect
 from kazimiesh.core.settings import load_settings
+from kazimiesh.source import CopyError
 
 
 def test_the_code_path_becomes_absolute(tmp_path):
@@ -223,3 +225,10 @@ def test_the_copy_from_a_repository_stands_beside_the_database_and_needs_its_key
     (tmp_path / "keys").mkdir()
     (tmp_path / "keys" / "demo-shop").write_text("marker-code-key\n", encoding="utf-8")
     assert service.code_key(env, app) == "marker-code-key"
+
+
+def test_a_key_that_is_gone_leaves_the_copy_and_says_so(tmp_path):
+    app = replace(load_settings(SETTINGS).apps[0], code_remote="git@git.invalid:me/shop.git")
+    update = service._code_updater({"KAZIMIESH_CODE_KEYS_DIR": str(tmp_path)}, tmp_path / "known")
+    with pytest.raises(CopyError, match="no_key"):
+        update(app, "1.0")

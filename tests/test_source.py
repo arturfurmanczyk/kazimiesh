@@ -69,7 +69,7 @@ def test_a_change_that_was_cut_off_is_made_good(remote, tmp_path):
     copy.rename(tmp_path / "copy.old")
     (tmp_path / "copy.new").mkdir()
     with pytest.raises(CopyError):
-        update(copy, str(tmp_path / "gone"), "1.1", "v{version}")
+        update(copy, str(remote), None, "v{version}")
     assert "1.0" in text(copy)
     assert update(copy, str(remote), "1.1", "v{version}") and "1.1" in text(copy)
 

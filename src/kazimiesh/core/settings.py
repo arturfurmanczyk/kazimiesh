@@ -335,7 +335,7 @@ def _paths(value: object, where: str, *, patterns: bool = True) -> tuple[str, ..
     for path in paths:
         if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             raise SettingsError(f"{where}: expected paths from the root of the code, such as docs/notes")
-        if not patterns and any(char in path for char in "*?["):
+        if not patterns and any(char in path for char in "*?"):
             raise SettingsError(f"{where}: expected full paths of files, without patterns")
     return paths
 

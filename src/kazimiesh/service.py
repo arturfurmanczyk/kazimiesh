@@ -199,8 +199,12 @@ def code_key(env: Mapping[str, str], app: AppSettings) -> str:
 
 def _code_updater(env: Mapping[str, str], known_hosts: Path) -> Callable[[AppSettings, str | None], None]:
     def update(app: AppSettings, version: str | None) -> None:
+        try:
+            text = code_key(env, app)
+        except ConfigError:
+            raise source.CopyError("no_key") from None
         with tempfile.TemporaryDirectory(prefix="kazimiesh-") as folder:
-            key = _private(Path(folder) / "code", code_key(env, app))
+            key = _private(Path(folder) / "code", text)
             ssh = shlex.join(ssh_options(key, known_hosts))
             if source.update(Path(app.code_path), app.code_remote, version, app.code_tag, ssh):
                 _log.info("code updated: app %s", app.id)
