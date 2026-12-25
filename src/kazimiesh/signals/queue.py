@@ -13,6 +13,7 @@ from kazimiesh.signals.store import Window, load_window, writing
 
 _WINDOW_DAYS = 28
 _RECENT_DAYS = 7
+_QUIET_DAYS = 14  # without an error: probably over, so no diagnosis is paid for
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,9 @@ def _find(window: Window, key: ProblemKey, today: date, expected: tuple[str, ...
         measure = volume_measure([total.errors for total in totals]) if totals else None
     if qualifies and key.error_type in expected:
         qualifies = _clear_rise(totals, today, rate)
+    if qualifies:
+        last = max(total.day for total in totals if total.errors)
+        qualifies = last >= today - timedelta(days=_QUIET_DAYS)
     return _Finding(
         qualifies,
         measure,

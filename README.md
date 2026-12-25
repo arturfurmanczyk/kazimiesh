@@ -110,6 +110,8 @@ Your application prints JSON Lines on standard output: one header line, then one
 
 The full rules are in `src/kazimiesh/core/export.py`. The service takes at most 20,000 rows from one export; a larger one is refused as `too_many_signals`.
 
+An error that has not occurred for 14 days is not diagnosed: it is probably over. Its problem stays in the queue and has its turn again when the error comes back.
+
 A weekly run that could not do its work (no data yet, the model service unavailable, an application that failed) or that was killed is tried again after an hour, at most 24 times for one week. An application that was finished is not run again in that week, `problems_per_diagnosis` holds for the week, and one problem is paid for at most 3 times in it. The log says why, and `python -m kazimiesh week` then ends with status 1. A week stopped by the monthly limit is not tried again on its own: after raising the limit run `python -m kazimiesh week`, which goes on with the places that are left. A Telegram message that could not be sent goes again with the next nightly run.
 
 ## Backup and restore

@@ -101,6 +101,28 @@ def test_error_volume_needs_5_errors(conn, queue, count, expected):
     assert found(conn, queue, [logged(1, count)]) == expected
 
 
+@pytest.mark.parametrize("last_error, expected", [(14, 2), (15, 0)])
+def test_errors_that_stopped_14_days_ago_are_no_problem(conn, queue, last_error, expected):
+    rows = [calls(n, 100) for n in range(1, 29)]
+    for n in (last_error, 20):
+        rows += [calls(n, 9, error="boom"), logged(n, 9)]
+    assert len(found(conn, queue, rows)) == expected
+
+
+def test_a_queued_problem_waits_while_it_is_quiet_and_returns_with_a_new_error(conn, queue):
+    assert found(conn, queue, [logged(20, 9), logged(14, 1)]) == ["KeyError"]
+    save(conn, [logged(20, 9)])
+    assert queue.top("demo-shop", 10) == []
+    save(conn, [logged(20, 9), logged(1, 1)])
+    assert names(queue.top("demo-shop", 10)) == ["KeyError"]
+
+
+def test_a_rejected_problem_that_went_quiet_stays_rejected(conn, queue):
+    found(conn, queue, [logged(n, 1) for n in range(1, 29)])
+    queue.set_state(queue.top("demo-shop", 1)[0].id, ProblemState.REJECTED)
+    assert found(conn, queue, [logged(n, 9) for n in range(15, 29)]) == []
+
+
 def test_only_the_28_full_days_count(conn, queue):
     rows = [logged(29, 50), logged(0, 50, error="TypeError")]
     assert found(conn, queue, rows, first=29, last=0) == []
