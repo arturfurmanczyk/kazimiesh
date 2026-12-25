@@ -25,7 +25,7 @@ from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, is_migrat
 from kazimiesh.core.settings import AppSettings, is_sensitive
 from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
-from kazimiesh.diagnosis.code import CodeReader, holds_private_key, without_line
+from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, without_line
 from kazimiesh.diagnosis.model import Model, ModelError, Reply
 from kazimiesh.diagnosis.risk import decide_risk
 from kazimiesh.diagnosis.tools import ReadingTools, ToolError
@@ -160,7 +160,7 @@ class Workshop:
             return "tester_failed"
         if base.exit_code != 0:
             return "secret_files_left_out" if run.left_out else "base_tests_fail"
-        tools = ReadingTools(CodeReader(run.copy.path))
+        tools = ReadingTools(CodeReader(run.copy.path, Hiding.of(run.app)))
         author = talk.Talk(
             self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
             talk.task(run.card, run.rules), _AUTHOR_TOKENS,
@@ -208,7 +208,7 @@ class Workshop:
             return _refused("bad_submission", "Each file needs one path and its whole content.")
         files, tests = parsed
         try:
-            check(files, tests, run.copy.tree(), run.rules)
+            check(files, tests, run.copy.tree(), run.rules, Hiding.of(run.app))
         except Refused as error:
             return _refused(str(error), "Nothing was written.")
         run.copy.reset()
@@ -238,7 +238,7 @@ class Workshop:
         run.stages += 1
         stage = run.folder / f"stage-{run.stages}"
         try:
-            run.left_out = run.copy.export(stage)
+            run.left_out = run.copy.export(stage, Hiding.of(run.app))
             return self._runner.run(stage, (*run.rules.command, *selection))
         finally:
             remove(stage)
@@ -267,7 +267,8 @@ def _risk(run: _Run, files: Sequence[str]) -> Risk:
     named = {line[2:].split(" (")[0] for line in draft.fix.splitlines() if line.startswith("- ")}
     named.add(without_line(draft.cause_location or ""))
     opinion = max(draft.risk, Risk.LOW if named.issuperset(changed) else Risk.MEDIUM, key=list(Risk).index)
-    return decide_risk(run.app, CodeReader(run.copy.path), changed, (), changes_existing_test=False, opinion=opinion)
+    return decide_risk(run.app, CodeReader(run.copy.path, Hiding.of(run.app)), changed, (),
+                       changes_existing_test=False, opinion=opinion)
 
 
 def _refused(reason: str, detail: str) -> tuple[str, str]:

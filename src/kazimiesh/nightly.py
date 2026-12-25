@@ -17,13 +17,14 @@ from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.db import transaction, utc_text
 from kazimiesh.core.types import CardStatus
 from kazimiesh.diagnosis.budget import Budget
-from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.code import CodeReader, Hiding
 from kazimiesh.diagnosis.diagnose import run as diagnose_application
 from kazimiesh.diagnosis.model import Model
 from kazimiesh.outcomes.run import measure_releases
 from kazimiesh.signals.collect import collect
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.signals.store import SqliteSignals
+from kazimiesh.source import CopyError
 
 _log = logging.getLogger(__name__)
 
@@ -85,8 +86,11 @@ def night(
     notifier: Notifier | None = None,
     panel_url: str = "",
     clock: Callable[[], datetime] | None = None,
+    update_code: Callable[[AppSettings, str | None], None] | None = None,
 ) -> NightReport:
-    """Collect the export of every application, rank its problems and measure its releases."""
+    """Collect the export of every application, rank its problems and measure its releases.
+
+    `update_code` brings the copy of the code to the version that the export reports."""
     today = now.astimezone(UTC).date()
     signals = SqliteSignals(conn)
     queue = SqliteQueue(conn, settings)
@@ -101,6 +105,12 @@ def night(
             else:
                 _log.info("collected: app %s, %d rows, %d rejected",
                           app.id, collected.row_count, collected.rejected)
+                if update_code is not None and app.code_remote:
+                    try:
+                        update_code(app, signals.latest_version(app.id))
+                    except CopyError as error:  # the old copy stays
+                        _log.warning("code not updated: app %s, %s", app.id, error)
+                        failed.append(app.id)
             queue.refresh(app.id, today)
             measured += len(measure_releases(conn, _CardsOf(cards, app.id), signals, queue, today))
         except Exception as error:
@@ -146,7 +156,7 @@ def week(
         down, spent = [], []
         try:
             made += diagnose_application(
-                app, queue, cards, signals, CodeReader(Path(app.code_path)), model, budget, settings, now,
+                app, queue, cards, signals, CodeReader(Path(app.code_path), Hiding.of(app)), model, budget, settings, now,
                 unavailable=lambda: down.append(True), slot=slot, stopped=spent.append,
             )
             failure = None

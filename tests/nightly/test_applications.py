@@ -1,5 +1,7 @@
 """One broken application next to a healthy one, and cards of an application that is gone."""
 
+from dataclasses import replace
+
 import pytest
 from loop_helpers import Calendar, copy_code
 
@@ -7,6 +9,8 @@ from kazimiesh.core.settings import AppSettings, Source
 from kazimiesh.core.types import CardStatus, Decision, RejectReason
 from kazimiesh.nightly import night, week
 from kazimiesh.signals.collect import FetchError
+from kazimiesh.signals.store import SqliteSignals
+from kazimiesh.source import CopyError
 
 
 def two_apps(tmp_path, broken_code=False):
@@ -46,3 +50,22 @@ def test_rejecting_a_card_of_a_removed_application_still_works(tmp_path):
     removed = Calendar(tmp_path, apps=two_apps(tmp_path)[:1])
     removed.cards.decide(card.id, Decision.NO, calendar.at(9), RejectReason.NOT_WORTH_IT)
     assert removed.cards.get(card.id).status == CardStatus.REJECTED
+
+
+def test_the_code_follows_the_version_and_a_failure_shows(tmp_path, caplog):
+    calendar = Calendar(tmp_path)
+    app = replace(calendar.settings.apps[0], code_remote="git@git.invalid:me/shop.git")
+    settings = replace(calendar.settings, apps=(app,))
+    seen = []
+
+    def run(update):
+        return night(settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30), update_code=update)
+
+    assert run(lambda app, version: seen.append((app.id, version))).failed == ()
+    assert seen == [("demo-shop", SqliteSignals(calendar.conn).latest_version("demo-shop"))] and seen[0][1]
+
+    def fail(app, version):
+        raise CopyError("git_failed")
+
+    assert run(fail).failed == ("demo-shop",)
+    assert "code not updated: app demo-shop, git_failed" in caplog.text

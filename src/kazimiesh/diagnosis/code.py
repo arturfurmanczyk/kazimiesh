@@ -47,6 +47,30 @@ _PLAIN_NAME = re.compile(r"[A-Za-z0-9_.@+-]*[A-Za-z0-9_]")
 _LINE_NUMBER = re.compile(r"(?::[0-9]+){1,2}\Z")
 
 
+@dataclass(frozen=True)
+class Hiding:
+    """What no model may see: the names of secrets, and what the owner hides in the settings."""
+
+    hidden: tuple[str, ...] = ()  # patterns for a path from the root; what is below is hidden too
+    shown: tuple[str, ...] = ()   # full paths of ordinary code with the name of a secret
+
+    @classmethod
+    def of(cls, app) -> "Hiding":
+        """Take it from the settings of an application."""
+        return cls(app.hidden_paths, app.shown_paths)
+
+    def hides(self, parts: list[str]) -> bool:
+        path = "/".join(parts).lower()
+        if self.hidden:
+            ends = [n for n, char in enumerate(path) if char == "/"] + [len(path)]
+            if any(fnmatchcase(path[:end], pattern.lower()) for end in ends for pattern in self.hidden):
+                return True
+        # A folder on the way to a shown file is open; the other files in it are still judged by name.
+        if any(f"{shown.lower()}/".startswith(f"{path}/") for shown in self.shown):
+            return False
+        return _is_hidden(parts)
+
+
 class CodeError(ValueError):
     """The request is refused; str() is a reason code."""
 
@@ -117,7 +141,8 @@ def without_line(path: str) -> str:
 class FileIndex:
     """The files of an application, found by names that people and models write loosely."""
 
-    def __init__(self, files: list[str], more: bool):
+    def __init__(self, files: list[str], more: bool, hiding: Hiding = Hiding()):
+        self._hiding = hiding
         self._files = files
         self._more = more
         self._by_path: dict[str, list[str]] = {}
@@ -145,7 +170,7 @@ class FileIndex:
         wanted = "/".join(parts)
         if not wanted:
             return []
-        if _is_hidden(parts):
+        if self._hiding.hides(parts):
             return None
         exact = self._by_path.get(wanted) or self._folders.get(wanted)
         if exact:
@@ -191,7 +216,8 @@ class CodeReader:
     Known limit: secrets are recognised by the names of files and by the form of private keys. A
     password or token written in an ordinary source file is shown, and so is sent to the model."""
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, hiding: Hiding = Hiding()):
+        self._hiding = hiding
         if not Path(root).is_absolute():
             raise CodeError("root_not_absolute")
         try:
@@ -249,7 +275,7 @@ class CodeReader:
         return SearchResult(tuple(hits), more)
 
     def index(self) -> FileIndex:
-        return FileIndex(*self._files(time.monotonic() + MAX_SECONDS))
+        return FileIndex(*self._files(time.monotonic() + MAX_SECONDS), self._hiding)
 
     def files_meant(self, paths: Iterable[str]) -> dict[str, list[str] | None]:
         """Give for each loosely written path the files it may mean, as FileIndex.meant does."""
@@ -285,7 +311,7 @@ class CodeReader:
         parts = _split(path)
         if ".." in parts:
             raise CodeError("outside")
-        if _is_hidden(parts):
+        if self._hiding.hides(parts):
             raise CodeError("hidden")
         full = str(self._root)
         for part in parts:
@@ -344,7 +370,7 @@ class CodeReader:
                 if entries > MAX_ENTRIES:
                     return sorted(found), True
                 # A name is untrusted text too, and must mean the same file when it comes back.
-                if not name.isprintable() or "\\" in name or _is_hidden([name]):
+                if not name.isprintable() or "\\" in name or self._hiding.hides([*folder, name]):
                     continue
                 if not is_folder:
                     found.append("/".join([*folder, name]))

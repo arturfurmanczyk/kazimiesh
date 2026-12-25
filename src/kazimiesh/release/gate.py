@@ -9,7 +9,7 @@ from enum import StrEnum
 from kazimiesh.core.changes import ReadyChange, is_migration
 from kazimiesh.core.settings import AppSettings, is_sensitive
 from kazimiesh.core.types import Risk
-from kazimiesh.diagnosis.code import is_secret_name
+from kazimiesh.diagnosis.code import Hiding, is_secret_name
 from kazimiesh.diagnosis.risk import is_test
 
 
@@ -82,4 +82,5 @@ def _needs_owner(app: AppSettings, file: ChangedFile) -> bool:
     return (file.special or file.path == ".gitmodules"
             or not file.path.isascii()  # such a letter may look like one of a sensitive name
             or is_sensitive(file.path, app) or is_secret_name(file.path)
+            or Hiding.of(app).hides(file.path.split("/"))
             or (is_test(file.path) and not file.added))

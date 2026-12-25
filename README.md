@@ -40,6 +40,7 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
        release_by: version         # or date
        expected_codes: [forbidden] # correct behaviour, a problem only when it rises
        sensitive_paths: ["billing/*"]  # a change there is always high risk
+       hidden_paths: [docs, "customers/*"]  # no model ever sees these
    monthly_limit_usd: 10           # for the model; no call is made that could pass it
    model: claude-sonnet-5-6
    max_open_cards: 5
@@ -47,6 +48,17 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    night_at: "02:30"               # UTC
    diagnosis_at: "mon 05:00"       # UTC
    ```
+
+   Instead of `code_path`, the service can keep the copy itself. Every night it takes the version that the export reports, as a tag or a full commit:
+
+   ```yaml
+       code_remote: git@git.example.invalid:me/my-app.git
+       code_tag: "v{version}"      # the default
+   ```
+
+   Put a key that may only read this repository in `secrets/code_keys/my-app`, and the host key of the git server in `known_hosts`. When the version cannot be fetched, the old copy stays and the log says `code not updated`.
+
+   Files with the name of a secret, such as `.env` or `credentials.py`, are hidden without any setting. If one of them is ordinary code that the diagnosis or the tests need, name it in `shown_paths: [shop/credentials.py]`. A file that holds a private key stays hidden, and no fix may change a file with such a name.
 
 2. **Secrets.** Each is a file in `secrets/`:
 
@@ -222,7 +234,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 
 `reviewer_model` (default `claude-opus-5-6`) stands beside `author_model` (default: `model`) and must be another one; see [Models](#models). All count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
 
-- `code_path` must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date: a change made on an old commit is refused when it no longer joins cleanly.
+- With `code_path`, the folder must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date, or use `code_remote`: a change made on an old commit is refused when it no longer joins cleanly.
 - The **tester** must run first; see [Isolation](#isolation).
 - The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/kazimiesh/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 

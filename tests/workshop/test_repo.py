@@ -1,5 +1,6 @@
 import pytest
 
+from kazimiesh.diagnosis.code import Hiding
 from kazimiesh.workshop.repo import RepoError, WorkCopy
 
 
@@ -94,3 +95,11 @@ def test_a_moved_file_is_listed_under_both_names(work, git):
     git(work.path, "mv", "shop/cart.py", "shop/basket.py")
     commit = work.commit("Move")
     assert work.files(commit) == ("shop/basket.py", "shop/cart.py")
+
+
+def test_the_export_leaves_out_what_the_owner_hides_and_keeps_what_is_shown(work, tmp_path):
+    work.write({"docs/a.md": "x\n", "shop/credentials.py": "x\n", "lib/credentials.py": "x\n"})
+    assert work.export(tmp_path / "stage", Hiding(hidden=("docs",), shown=("shop/credentials.py",)))
+    assert not (tmp_path / "stage" / "docs").exists()
+    assert (tmp_path / "stage" / "shop" / "credentials.py").exists()
+    assert not (tmp_path / "stage" / "lib" / "credentials.py").exists()

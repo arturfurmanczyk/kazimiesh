@@ -152,6 +152,14 @@ class SqliteSignals:
     def totals(self, problem: Problem, first: date, last: date) -> list[DayTotal]:
         return load_window(self._conn, problem.app_id, first, last).totals(problem.key)
 
+    def latest_version(self, app_id: str) -> str | None:
+        """The version that the last successful download reported."""
+        found = self._conn.execute(
+            "SELECT service_version FROM fetches WHERE app_id = ? AND error IS NULL ORDER BY id DESC LIMIT 1",
+            (app_id,),
+        ).fetchone()
+        return None if found is None else found[0]
+
     def version_first_seen(self, app_id: str, version: str) -> date | None:
         """The day of the first download that reported this version."""
         found = self._conn.execute(

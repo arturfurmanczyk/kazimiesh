@@ -11,7 +11,7 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
-from kazimiesh.diagnosis.code import holds_private_key, is_secret_name
+from kazimiesh.diagnosis.code import Hiding, holds_private_key
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _AUTHOR = ("Kazimiesh workshop", "workshop@kazimiesh.invalid")
@@ -23,7 +23,7 @@ class RepoError(RuntimeError):
     """Git could not do it, or the copy is not as expected; str() is a reason code."""
 
 
-def _git(*args: str, cwd: Path | None = None, config: Path | None = None) -> bytes:
+def run_git(*args: str, cwd: Path | None = None, config: Path | None = None, ssh: str | None = None) -> bytes:
     env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
     env.update(
         GIT_CONFIG_GLOBAL=os.devnull if config is None else str(config),
@@ -32,6 +32,8 @@ def _git(*args: str, cwd: Path | None = None, config: Path | None = None) -> byt
         GIT_TERMINAL_PROMPT="0",
         GIT_LITERAL_PATHSPECS="1",
     )
+    if ssh is not None:
+        env["GIT_SSH_COMMAND"] = ssh
     command = ["git"]
     for setting in (f"core.hooksPath={os.devnull}", "core.fsmonitor=false", "core.autocrlf=false",
                     "core.longpaths=true", "gc.auto=0"):
@@ -53,13 +55,13 @@ def _trust(source: Path, config: Path) -> None:
     only this file, which says so for this one folder."""
     config.write_text("", encoding="utf-8")
     for folder in (source.resolve(), source.resolve() / ".git"):
-        _git("config", "--file", str(config), "--add", "safe.directory", folder.as_posix())
+        run_git("config", "--file", str(config), "--add", "safe.directory", folder.as_posix())
 
 
 def head(source: Path) -> str:
     """Give the commit that the copy of the code is at."""
     source = Path(source).resolve()
-    commit = _git("-c", f"safe.directory={source.as_posix()}", "rev-parse", "--verify", "HEAD^{commit}",
+    commit = run_git("-c", f"safe.directory={source.as_posix()}", "rev-parse", "--verify", "HEAD^{commit}",
                   cwd=source).decode().strip()
     if not _COMMIT.fullmatch(commit):
         raise RepoError("git_failed")
@@ -82,14 +84,14 @@ class WorkCopy:
         trust = path.with_name("source.gitconfig")
         _trust(Path(source), trust)
         # Without --no-local the objects would be hard links into the source.
-        _git("clone", "-q", "--no-local", "--no-checkout", "--no-tags", "--",
+        run_git("clone", "-q", "--no-local", "--no-checkout", "--no-tags", "--",
              str(Path(source).resolve()), str(path), config=trust)
-        _git("checkout", "-q", "-b", branch, f"{base}^{{commit}}", cwd=path)
+        run_git("checkout", "-q", "-b", branch, f"{base}^{{commit}}", cwd=path)
         return cls(path, base, branch)
 
     def tree(self) -> Mapping[str, str]:
         """Give the git mode of every file at the base."""
-        entries = _git("ls-tree", "-r", "-z", "--full-tree", self.base, cwd=self.path).split(b"\0")
+        entries = run_git("ls-tree", "-r", "-z", "--full-tree", self.base, cwd=self.path).split(b"\0")
         tree = {}
         for entry in filter(None, entries):
             meta, _, name = entry.partition(b"\t")
@@ -97,8 +99,8 @@ class WorkCopy:
         return tree
 
     def reset(self) -> None:
-        _git("reset", "-q", "--hard", self.base, cwd=self.path)
-        _git("clean", "-q", "-ffdx", cwd=self.path)
+        run_git("reset", "-q", "--hard", self.base, cwd=self.path)
+        run_git("clean", "-q", "-ffdx", cwd=self.path)
 
     def write(self, files: Mapping[str, str]) -> None:
         """Write and stage files whose paths were already checked."""
@@ -110,30 +112,31 @@ class WorkCopy:
                     raise RepoError("link_in_path")
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content.encode("utf-8"))
-        _git("add", "-f", "--", *files, cwd=self.path)
+        run_git("add", "-f", "--", *files, cwd=self.path)
 
     def commit(self, message: str) -> str:
         name, email = _AUTHOR
-        _git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "--no-verify",
+        run_git("-c", f"user.name={name}", "-c", f"user.email={email}", "commit", "-q", "--no-verify",
              "--no-gpg-sign", "-m", message, cwd=self.path)
         return self._rev("HEAD")
 
     def diff(self, commit: str) -> str:
-        return _git("diff", *_DIFF, "-U20", self.base, commit, "--", cwd=self.path).decode("utf-8", "replace")
+        return run_git("diff", *_DIFF, "-U20", self.base, commit, "--", cwd=self.path).decode("utf-8", "replace")
 
     def files(self, commit: str) -> tuple[str, ...]:
-        out = _git("diff", "--name-only", "-z", "--no-renames", self.base, commit, "--", cwd=self.path)
+        out = run_git("diff", "--name-only", "-z", "--no-renames", self.base, commit, "--", cwd=self.path)
         return tuple(sorted(name.decode("utf-8", "surrogateescape") for name in out.split(b"\0") if name))
 
-    def export(self, stage: Path) -> bool:
-        """Write the staged files, without secrets and nothing of git, to the new folder
-        `stage`. Say whether a secret was left out."""
+    def export(self, stage: Path, hiding: Hiding = Hiding()) -> bool:
+        """Write the staged files, without what is hidden and nothing of git, to the new folder
+        `stage`. Say whether something was left out."""
         left_out = False
         stage.mkdir(parents=True)
-        _git("checkout-index", "-a", "-f", f"--prefix={stage.resolve().as_posix()}/", cwd=self.path)
-        # What a test prints goes to the author, so the code under test does not get the secrets.
+        run_git("checkout-index", "-a", "-f", f"--prefix={stage.resolve().as_posix()}/", cwd=self.path)
+        # What a test prints goes to the author, so the code under test does not get it either.
         for folder, folders, names in os.walk(stage):
-            for name in [n for n in folders if is_secret_name(n)]:
+            above = Path(folder).relative_to(stage).parts
+            for name in [n for n in folders if hiding.hides([*above, n])]:
                 folders.remove(name)
                 left_out = True
                 if os.path.islink(os.path.join(folder, name)):
@@ -142,7 +145,7 @@ class WorkCopy:
                     shutil.rmtree(os.path.join(folder, name))
             for name in names:
                 file = Path(folder, name)
-                if is_secret_name(name) or (not file.is_symlink() and holds_private_key(file.read_bytes())):
+                if hiding.hides([*above, name]) or (not file.is_symlink() and holds_private_key(file.read_bytes())):
                     file.unlink()
                     left_out = True
         # The tests run as another user, whatever the umask of the service is.
@@ -156,9 +159,9 @@ class WorkCopy:
 
     def check_unchanged(self, commit: str) -> None:
         """Raise unless the branch is still exactly at `commit`."""
-        head = _git("symbolic-ref", "HEAD", cwd=self.path).decode().strip()
+        head = run_git("symbolic-ref", "HEAD", cwd=self.path).decode().strip()
         if head != f"refs/heads/{self.branch}" or self._rev(head) != commit:
             raise RepoError("commit_changed")
 
     def _rev(self, name: str) -> str:
-        return _git("rev-parse", "--verify", name, cwd=self.path).decode().strip()
+        return run_git("rev-parse", "--verify", name, cwd=self.path).decode().strip()

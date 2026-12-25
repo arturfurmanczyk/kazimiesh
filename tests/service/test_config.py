@@ -207,3 +207,19 @@ def test_only_the_keys_in_use_are_needed(tmp_path):
     env |= {"KAZIMIESH_OPENROUTER_KEY_FILE": env["KAZIMIESH_MODEL_KEY_FILE"]}
     del env["KAZIMIESH_MODEL_KEY_FILE"]
     assert service._models(settings, env, model=settings.model)[0].name == "maker/model-1.0"
+
+
+def test_the_copy_from_a_repository_stands_beside_the_database_and_needs_its_key(tmp_path):
+    env = environment(tmp_path)
+    (tmp_path / "settings.yaml").write_text(
+        SETTINGS.replace("code_path: app", "code_remote: 'git@git.invalid:me/shop.git'"), encoding="utf-8")
+    (app,) = service.load_config(env).settings.apps
+    assert app.code_path == str(tmp_path / "code" / "demo-shop")
+    with pytest.raises(service.ConfigError, match="KAZIMIESH_CODE_KEYS_DIR is not set"):
+        service.serve(env, clock)
+    env["KAZIMIESH_CODE_KEYS_DIR"] = str(tmp_path / "keys")
+    with pytest.raises(service.ConfigError, match="no key for the application demo-shop"):
+        service.serve(env, clock)
+    (tmp_path / "keys").mkdir()
+    (tmp_path / "keys" / "demo-shop").write_text("marker-code-key\n", encoding="utf-8")
+    assert service.code_key(env, app) == "marker-code-key"

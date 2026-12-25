@@ -50,11 +50,15 @@ class AppSettings:
     id: str                                  # [a-z][a-z0-9-]{0,39}
     name: str
     source: Source
-    code_path: str                           # read-only copy of the code
+    code_path: str                           # read-only copy of the code; with code_remote the service sets it
     release_by: Literal["version", "date"] = "version"
     expected_codes: tuple[str, ...] = ()     # correct behaviour, such as forbidden
     sensitive_paths: tuple[str, ...] = ()    # added to DEFAULT_SENSITIVE_PATHS
     autonomy: Literal[1, 2, 3] = 1
+    code_remote: str = ""                    # the repository, as git writes it, to keep the copy from
+    code_tag: str = "v{version}"             # the tag of a version in it
+    hidden_paths: tuple[str, ...] = ()       # kept from every model, beside the names of secrets
+    shown_paths: tuple[str, ...] = ()        # files of code that only have the name of a secret
     workshop: WorkshopSettings = WorkshopSettings()  # off
     release: ReleaseSettings = ReleaseSettings()     # off
 
@@ -202,8 +206,8 @@ def _app(data: object, where: str) -> AppSettings:
     data = _mapping(
         data,
         where,
-        required=("id", "name", "source", "code_path"),
-        optional=("release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
+        required=("id", "name", "source"),
+        optional=("code_path", "code_remote", "code_tag", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
@@ -213,11 +217,26 @@ def _app(data: object, where: str) -> AppSettings:
     if release_by not in ("version", "date"):
         raise SettingsError(f"{where}.release_by: expected version or date")
 
+    if "code_path" in data and "code_remote" in data:
+        raise SettingsError(f"{where}: expected code_path or code_remote, not both")
+    if "code_path" not in data and "code_remote" not in data:
+        raise SettingsError(f"{where}: missing key code_path")
+    remote = _text(data["code_remote"], f"{where}.code_remote") if "code_remote" in data else ""
+    if remote.startswith("-"):
+        raise SettingsError(f"{where}.code_remote: this name cannot be used with git")
+    tag = _text(data.get("code_tag", "v{version}"), f"{where}.code_tag")
+    if "{version}" not in tag:
+        raise SettingsError(f"{where}.code_tag: expected {{version}} in it")
+
     return AppSettings(
         id=app_id,
         name=_text(data["name"], f"{where}.name"),
         source=_source(data["source"], f"{where}.source"),
-        code_path=_text(data["code_path"], f"{where}.code_path"),
+        code_path="" if remote else _text(data["code_path"], f"{where}.code_path"),
+        code_remote=remote,
+        code_tag=tag,
+        hidden_paths=_paths(data.get("hidden_paths", []), f"{where}.hidden_paths"),
+        shown_paths=_paths(data.get("shown_paths", []), f"{where}.shown_paths", patterns=False),
         release_by=release_by,
         expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
@@ -308,6 +327,17 @@ def _texts(value: object, where: str) -> tuple[str, ...]:
     if not isinstance(value, list):
         raise SettingsError(f"{where}: expected a list of texts")
     return tuple(_text(item, where) for item in value)
+
+
+def _paths(value: object, where: str, *, patterns: bool = True) -> tuple[str, ...]:
+    """Paths from the root of the code. One that could never fit would hide nothing, unnoticed."""
+    paths = _texts(value, where)
+    for path in paths:
+        if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+            raise SettingsError(f"{where}: expected paths from the root of the code, such as docs/notes")
+        if not patterns and any(char in path for char in "*?["):
+            raise SettingsError(f"{where}: expected full paths of files, without patterns")
+    return paths
 
 
 def _integer(value: object, where: str, least: int, most: int | None = None) -> int:

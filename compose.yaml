@@ -38,6 +38,7 @@ services:
       KAZIMIESH_PASSWORD_HASH_FILE: /run/secrets/password_hash
       KAZIMIESH_SSH_KEY_FILE: /run/secrets/ssh_key
       KAZIMIESH_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
+      KAZIMIESH_CODE_KEYS_DIR: /run/code-keys
       KAZIMIESH_TELEGRAM_TOKEN_FILE: /run/secrets/telegram_token
     secrets: [model_key, openrouter_key, password_hash, ssh_key, known_hosts, telegram_token]
     # Only this computer: the proxy with HTTPS in front of it is what others reach.
@@ -45,7 +46,9 @@ services:
     volumes:
       - data:/data
       - ${KAZIMIESH_CONFIG_DIR:-./config}:/config:ro
-      # One read-only line for each watched application, where its code_path points:
+      # One key for each application with code_remote; the file has the id of the application as name.
+      - ${KAZIMIESH_SECRETS_DIR:-./secrets}/code_keys:/run/code-keys:ro
+      # Or one read-only line for each watched application, where its code_path points:
       # - /path/to/my-app:/config/code/my-app:ro
 
 volumes:

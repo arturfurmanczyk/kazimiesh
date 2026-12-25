@@ -270,3 +270,32 @@ def test_the_same_model_through_openrouter_is_not_another_reviewer():
             "\nauthor_model: anthropic/claude-opus-5.6\n")
     with pytest.raises(SettingsError, match="reviewer_model"):
         load_settings(text)
+
+
+def test_the_code_may_come_from_a_repository_instead_of_a_folder():
+    text = APP.replace("code_path: app", "code_remote: 'git@git.invalid:me/shop.git'")
+    (app,) = load_settings(text + "}").apps
+    assert (app.code_remote, app.code_tag, app.code_path) == ("git@git.invalid:me/shop.git", "v{version}", "")
+    assert load_settings(text + ", code_tag: 'release-{version}'}").apps[0].code_tag == "release-{version}"
+
+
+@pytest.mark.parametrize("wrong", [
+    "code_path: app, code_remote: x", "code_remote: '--upload-pack=x'", "code_remote: x, code_tag: v1", "autonomy: 1",
+])
+def test_an_unclear_place_of_the_code_is_refused(wrong):
+    with pytest.raises(SettingsError):
+        load_settings(APP.replace("code_path: app", wrong) + "}")
+
+
+@pytest.mark.parametrize("wrong", [
+    "hidden_paths: docs", "hidden_paths: [/docs]", "hidden_paths: [docs/]", "hidden_paths: ['../x']",
+    "hidden_paths: ['docs\\\\x']", "shown_paths: ['shop/*']",
+])
+def test_a_path_that_could_never_fit_is_refused(wrong):
+    with pytest.raises(SettingsError, match="_paths"):
+        load_settings(f"{APP}, {wrong}}}")
+
+
+def test_hidden_and_shown_paths():
+    (app,) = load_settings(APP + ", hidden_paths: [docs, 'customers/*'], shown_paths: [shop/credentials.py]}").apps
+    assert app.hidden_paths == ("docs", "customers/*") and app.shown_paths == ("shop/credentials.py",)

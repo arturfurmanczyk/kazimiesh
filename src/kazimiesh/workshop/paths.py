@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
-from kazimiesh.diagnosis.code import is_secret_name, is_unseen
+from kazimiesh.diagnosis.code import Hiding, is_secret_name, is_unseen
 
 MAX_FILES = 10  # of the fix and the tests together
 MAX_FILE_BYTES = 200_000
@@ -61,7 +61,8 @@ class RepoRules:
         return any(fnmatchcase(name, pattern) for pattern in self.test_names)
 
 
-def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str, str], rules: RepoRules) -> None:
+def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str, str], rules: RepoRules,
+          hiding: Hiding = Hiding()) -> None:
     """Accept the proposal or raise Refused. `tree` gives the git mode of every file at the base."""
     if not files:
         raise Refused("nothing_to_fix")
@@ -79,6 +80,8 @@ def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str,
     written: dict[str, str] = {}
     for path, content in [*files.items(), *tests.items()]:
         parts = _parts(path)
+        if hiding.hides(parts):
+            raise Refused("hidden_path")
         for end in range(1, len(parts) + 1):
             name = "/".join(parts[:end])
             existing = folders.get(name.lower()) or written.get(name.lower())

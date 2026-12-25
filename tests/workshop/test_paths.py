@@ -1,6 +1,7 @@
 import pytest
 
 from kazimiesh.core.changes import is_migration
+from kazimiesh.diagnosis.code import Hiding
 from kazimiesh.workshop.paths import MAX_FILE_BYTES, MAX_FILES, RepoRules, Refused, check
 
 TREE = {"shop/cart.py": "100644", "tests/test_cart.py": "100644", "linked": "120000", "lib": "160000"}
@@ -137,3 +138,8 @@ def test_a_sign_that_shows_nothing_is_refused(sign):
 @pytest.mark.parametrize("path", ["Setup/Patch/Data/Add.php", "InstallSchema.php", "alembic/env.py", "etc/db_schema.xml"])
 def test_the_workshop_and_the_gate_mean_the_same_migrations(path):
     assert is_migration(path)
+
+
+def test_a_fix_may_not_touch_what_the_owner_hides():
+    with pytest.raises(Refused, match="hidden_path"):
+        check({"docs/a.py": "x = 1\n"}, {"tests/test_new.py": "x = 1\n"}, {}, RepoRules(), Hiding(hidden=("docs",)))

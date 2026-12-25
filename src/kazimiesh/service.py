@@ -27,6 +27,7 @@ import anthropic
 import httpx
 import uvicorn
 
+from kazimiesh import source
 from kazimiesh.analytics.report import report
 from kazimiesh.cards.store import SqliteCards, load_problem
 from kazimiesh.changes.desk import ChangeDesk
@@ -96,7 +97,9 @@ def load_config(env: Mapping[str, str]) -> Config:
     except (OSError, UnicodeDecodeError):
         raise ConfigError("KAZIMIESH_SETTINGS: the settings file cannot be read") from None
     apps = tuple(
-        replace(app, code_path=str(path.parent / app.code_path)) for app in settings.apps
+        replace(app, code_path=str(
+            database_path(env).absolute().parent / "code" / app.id if app.code_remote else path.parent / app.code_path
+        )) for app in settings.apps
     )
     return Config(replace(settings, apps=apps, language=language(env)), database_path(env))
 
@@ -169,13 +172,40 @@ def ssh_files(env: Mapping[str, str], *names: str) -> Iterator[tuple[Path, ...]]
     keys = {name: secret(env, name) for name in names or ("SSH_KEY",)}
     secret(env, "KNOWN_HOSTS")
     with tempfile.TemporaryDirectory(prefix="kazimiesh-") as folder:
-        copies = []
-        for name, key in keys.items():
-            copies.append(Path(folder) / name.lower())
-            with os.fdopen(os.open(copies[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
-                           encoding="utf-8", newline="\n") as file:
-                file.write(key.replace("\r\n", "\n") + "\n")  # ssh needs the last line end
+        copies = [_private(Path(folder) / name.lower(), key) for name, key in keys.items()]
         yield (*copies, Path(env["KAZIMIESH_KNOWN_HOSTS_FILE"]).absolute())
+
+
+def _private(path: Path, key: str) -> Path:
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w",
+                   encoding="utf-8", newline="\n") as file:
+        file.write(key.replace("\r\n", "\n") + "\n")  # ssh needs the last line end
+    return path
+
+
+def code_key(env: Mapping[str, str], app: AppSettings) -> str:
+    """Read the key that may read the application's repository: the file with its id as name."""
+    folder = env.get("KAZIMIESH_CODE_KEYS_DIR")
+    if not folder:
+        raise ConfigError("KAZIMIESH_CODE_KEYS_DIR is not set")
+    try:
+        key = (Path(folder) / app.id).read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        key = ""
+    if not key:
+        raise ConfigError(f"KAZIMIESH_CODE_KEYS_DIR: no key for the application {app.id}")
+    return key
+
+
+def _code_updater(env: Mapping[str, str], known_hosts: Path) -> Callable[[AppSettings, str | None], None]:
+    def update(app: AppSettings, version: str | None) -> None:
+        with tempfile.TemporaryDirectory(prefix="kazimiesh-") as folder:
+            key = _private(Path(folder) / "code", code_key(env, app))
+            ssh = shlex.join(ssh_options(key, known_hosts))
+            if source.update(Path(app.code_path), app.code_remote, version, app.code_tag, ssh):
+                _log.info("code updated: app %s", app.id)
+
+    return update
 
 
 def run_lock(database: Path):
@@ -247,7 +277,8 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
                     try:
                         if job == "night":
                             night(config.settings, conn, _fetcher(*files), clock(),
-                                  notifier=telegram, panel_url=address, clock=clock)
+                                  notifier=telegram, panel_url=address, clock=clock,
+                                  update_code=_code_updater(env, files[-1]))
                         else:
                             failure = week(config.settings, conn, model, clock(),
                                            notifier=telegram, panel_url=address).failure
@@ -539,6 +570,9 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     _models(config.settings, env, model=config.settings.model)
     secret(env, "SSH_KEY")
     secret(env, "KNOWN_HOSTS")
+    for app in config.settings.apps:
+        if app.code_remote:
+            code_key(env, app)
     telegram = notifier(env)
     if any(app.workshop.enabled for app in config.settings.apps):
         _workshop_models(config.settings, env)
