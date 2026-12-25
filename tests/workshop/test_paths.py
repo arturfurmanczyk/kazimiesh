@@ -1,7 +1,7 @@
 import pytest
 
-from platnerz.core.changes import is_migration
-from platnerz.workshop.paths import MAX_FILE_BYTES, MAX_FILES, RepoRules, Refused, check
+from kazimiesh.core.changes import is_migration
+from kazimiesh.workshop.paths import MAX_FILE_BYTES, MAX_FILES, RepoRules, Refused, check
 
 TREE = {"shop/cart.py": "100644", "tests/test_cart.py": "100644", "linked": "120000", "lib": "160000"}
 FIX = {"shop/cart.py": "x = 1\n"}

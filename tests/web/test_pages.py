@@ -8,9 +8,9 @@ from web_helpers import HASH
 from fake_cards import START, fix_draft
 from fastapi.testclient import TestClient
 
-import platnerz.web.app as web_app
-from platnerz.core.contracts import CardStore, PastFix
-from platnerz.core.types import CardStatus, Decision, Promise, RejectReason, Verdict
+import kazimiesh.web.app as web_app
+from kazimiesh.core.contracts import CardStore, PastFix
+from kazimiesh.core.types import CardStatus, Decision, Promise, RejectReason, Verdict
 
 LOCALE = Path(web_app.__file__).parent / "locale"
 

@@ -1,8 +1,8 @@
 from change_helpers import NOW, database
 
-from platnerz.changes.messages import ChangeOwner, Messages
-from platnerz.release.flow import Event, Owner
-from platnerz.release.gate import Code
+from kazimiesh.changes.messages import ChangeOwner, Messages
+from kazimiesh.release.flow import Event, Owner
+from kazimiesh.release.gate import Code
 
 
 class Phone:

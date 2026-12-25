@@ -8,9 +8,9 @@ import threading
 
 import pytest
 
-from platnerz.workshop import tester as process_of
-from platnerz.workshop.runner import Runner, RunnerError, RunResult
-from platnerz.workshop.spool import SpoolRunner, clear
+from kazimiesh.workshop import tester as process_of
+from kazimiesh.workshop.runner import Runner, RunnerError, RunResult
+from kazimiesh.workshop.spool import SpoolRunner, clear
 
 COMMAND = ("python", "-m", "pytest")
 
@@ -158,11 +158,11 @@ def test_it_runs_as_a_process_without_any_package(place, tmp_path):
     docker = tmp_path / "bin" / "docker"
     docker.write_text("#!/bin/sh\necho \"$#\"; exit 5\n")
     docker.chmod(0o755)
-    source = os.path.dirname(os.path.dirname(os.path.dirname(sys.modules["platnerz.workshop.tester"].__file__)))
+    source = os.path.dirname(os.path.dirname(os.path.dirname(sys.modules["kazimiesh.workshop.tester"].__file__)))
     process = subprocess.Popen(
-        [sys.executable, "-S", "-m", "platnerz.workshop.tester"],  # -S: no installed packages
-        env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "PYTHONPATH": source, "PLATNERZ_SPOOL_DIR": str(place.spool),
-             "PLATNERZ_TESTER_DIR": str(place.private), "PLATNERZ_TESTER_SETTINGS": str(settings)},
+        [sys.executable, "-S", "-m", "kazimiesh.workshop.tester"],  # -S: no installed packages
+        env={"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "PYTHONPATH": source, "KAZIMIESH_SPOOL_DIR": str(place.spool),
+             "KAZIMIESH_TESTER_DIR": str(place.private), "KAZIMIESH_TESTER_SETTINGS": str(settings)},
         stderr=subprocess.PIPE, text=True)
     guard = threading.Timer(60, process.kill)
     guard.start()

@@ -3,8 +3,8 @@ from pathlib import Path
 
 import pytest
 
-from platnerz.diagnosis import code
-from platnerz.diagnosis.code import CodeError, CodeReader
+from kazimiesh.diagnosis import code
+from kazimiesh.diagnosis.code import CodeError, CodeReader
 
 KEY = "-----BEGIN PRIVATE KEY-----\n" + "A" * 64 + "\n-----END PRIVATE KEY-----\n"
 

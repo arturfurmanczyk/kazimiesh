@@ -2,6 +2,6 @@
 *
 !requirements.lock
 !requirements-test.lock
-!src/platnerz
+!src/kazimiesh
 **/__pycache__
 **/*.pyc

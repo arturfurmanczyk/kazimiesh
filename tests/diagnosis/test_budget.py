@@ -3,9 +3,9 @@ from decimal import Decimal
 
 import pytest
 
-from platnerz.core.db import SCHEMA_VERSION, connect, transaction
-from platnerz.diagnosis.budget import Budget, BudgetReached
-from platnerz.diagnosis.model import ModelError, Reply, Request, Usage
+from kazimiesh.core.db import SCHEMA_VERSION, connect, transaction
+from kazimiesh.diagnosis.budget import Budget, BudgetReached
+from kazimiesh.diagnosis.model import ModelError, Reply, Request, Usage
 
 NOW = datetime(2026, 1, 31, 2, tzinfo=UTC)
 REQUEST = Request("s", (), [], 100)  # at most 1000 for output; 1000 prompt tokens cost at most 2500
@@ -31,7 +31,7 @@ def reply(**usage):
 
 @pytest.fixture
 def conn(tmp_path):
-    connection = connect(tmp_path / "platnerz.db")
+    connection = connect(tmp_path / "kazimiesh.db")
     yield connection
     connection.close()
 
@@ -110,7 +110,7 @@ def refuse_rows(conn):
 def test_nothing_is_paid_when_its_cost_could_not_be_written(conn, tmp_path):
     model = Fake(reply())
     conn.execute("PRAGMA busy_timeout = 10")
-    other = connect(tmp_path / "platnerz.db")
+    other = connect(tmp_path / "kazimiesh.db")
     with transaction(other), pytest.raises(BudgetReached, match="cost_not_written"):
         call(Budget(conn, Decimal(1)), model)
     other.close()
@@ -182,7 +182,7 @@ def test_a_process_killed_during_a_call_has_the_cost_counted(conn, tmp_path):
 
     class Looking(Fake):
         def turn(self, request):
-            other = connect(tmp_path / "platnerz.db")  # what would be left if the process died now
+            other = connect(tmp_path / "kazimiesh.db")  # what would be left if the process died now
             seen.append((Budget(other, Decimal(1)).spent(NOW), Budget(other, Decimal(1)).last_calls("demo-shop", NOW)))
             other.close()
             return super().turn(request)

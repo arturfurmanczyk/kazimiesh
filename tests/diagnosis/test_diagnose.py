@@ -7,19 +7,19 @@ from importlib import resources
 
 import pytest
 
-from platnerz.core.contracts import DayTotal, PastFix
-from platnerz.core.db import connect, utc_text
-from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import (
+from kazimiesh.core.contracts import DayTotal, PastFix
+from kazimiesh.core.db import connect, utc_text
+from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.types import (
     Card, CardDraft, CardKind, CardStatus, Confidence, Decision, Problem, ProblemKey, ProblemKind, ProblemState,
     Promise, Risk, Verdict,
 )
-from platnerz.core.version import engine_version
-from platnerz.diagnosis.prompt import prompt_version, system_prompt
-from platnerz.diagnosis.budget import Budget, BudgetReached
-from platnerz.diagnosis.code import CodeReader
-from platnerz.diagnosis.diagnose import MAX_TURNS, DiagnosisError, diagnose, run
-from platnerz.diagnosis.model import ModelError, Reply, ToolCall, Usage
+from kazimiesh.core.version import engine_version
+from kazimiesh.diagnosis.prompt import prompt_version, system_prompt
+from kazimiesh.diagnosis.budget import Budget, BudgetReached
+from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.diagnose import MAX_TURNS, DiagnosisError, diagnose, run
+from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
 
 NOW = datetime(2026, 1, 31, 2, tzinfo=UTC)
 APP = AppSettings("demo-shop", "Demo shop", Source("h", "u"), "app")
@@ -82,14 +82,14 @@ def ask(**changes):
 
 @pytest.fixture
 def root(tmp_path):
-    with resources.as_file(resources.files("platnerz.demo") / "app") as source:
+    with resources.as_file(resources.files("kazimiesh.demo") / "app") as source:
         shutil.copytree(source, tmp_path / "app")
     return tmp_path / "app"
 
 
 @pytest.fixture
 def conn(tmp_path):
-    connection = connect(tmp_path / "platnerz.db")
+    connection = connect(tmp_path / "kazimiesh.db")
     yield connection
     connection.close()
 

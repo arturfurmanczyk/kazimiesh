@@ -2,7 +2,7 @@ import sys
 
 import pytest
 
-from platnerz.workshop.runner import MAX_OUTPUT_BYTES, ContainerRunner, Runner
+from kazimiesh.workshop.runner import MAX_OUTPUT_BYTES, ContainerRunner, Runner
 
 FAKE_DOCKER = """
 import sys, time
@@ -98,7 +98,7 @@ def test_only_the_end_of_a_long_output_is_kept(stage, fake):
 def test_a_run_that_takes_too_long_is_killed(stage, fake, tmp_path):
     result = ContainerRunner("demo-image:1", docker=fake, timeout_s=1).run(stage, ("sleep",))
     assert result.timed_out and result.exit_code != 0
-    assert "['kill', 'platnerz-test-" in (tmp_path / "docker.log").read_text()
+    assert "['kill', 'kazimiesh-test-" in (tmp_path / "docker.log").read_text()
 
 
 def test_a_folder_that_would_change_the_mount_is_refused(tmp_path):
@@ -110,7 +110,7 @@ def test_a_container_that_cannot_be_killed_is_removed(stage, fake, tmp_path):
     (tmp_path / "docker.stuck").write_text("")
     result = ContainerRunner("demo-image:1", docker=fake, timeout_s=1).run(stage, ("sleep",))
     assert result.timed_out
-    assert "['rm', '-f', 'platnerz-test-" in (tmp_path / "docker.log").read_text()
+    assert "['rm', '-f', 'kazimiesh-test-" in (tmp_path / "docker.log").read_text()
 
 
 @pytest.mark.parametrize("code", [125, 126, 127])

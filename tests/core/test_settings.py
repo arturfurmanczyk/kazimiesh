@@ -3,7 +3,7 @@ from decimal import Decimal
 import pytest
 import yaml
 
-from platnerz.core.settings import (
+from kazimiesh.core.settings import (
     DEFAULT_SENSITIVE_PATHS,
     AppSettings,
     Settings,

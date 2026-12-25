@@ -7,12 +7,12 @@ import pytest
 from loop_helpers import Shop, search_fix
 from service_helpers import environment
 
-from platnerz import service
-from platnerz.core.db import connect
-from platnerz.core.export import parse_export
-from platnerz.demo.model import ScriptedModel
-from platnerz.diagnosis.model import ModelError
-from platnerz.signals.store import SqliteSignals
+from kazimiesh import service
+from kazimiesh.core.db import connect
+from kazimiesh.core.export import parse_export
+from kazimiesh.demo.model import ScriptedModel
+from kazimiesh.diagnosis.model import ModelError
+from kazimiesh.signals.store import SqliteSignals
 
 MONDAY = datetime(2026, 3, 2, 5, 0, 5, tzinfo=UTC)
 
@@ -25,7 +25,7 @@ class Down(ScriptedModel):
 @pytest.fixture
 def week(tmp_path, monkeypatch):
     env = environment(tmp_path)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     model = [ScriptedModel({"search.query": search_fix()})]
     monkeypatch.setattr(service.anthropic, "Anthropic", lambda **options: None)
     monkeypatch.setattr(service, "ClaudeModel", lambda *args, **options: model[0])
@@ -57,7 +57,7 @@ def week(tmp_path, monkeypatch):
 
 
 def not_done(week, reason, caplog):
-    with caplog.at_level(logging.WARNING, "platnerz"):
+    with caplog.at_level(logging.WARNING, "kazimiesh"):
         assert week.run() == service.FAILED
     assert reason in caplog.text
     assert not week.due(timedelta(minutes=59))  # at most once an hour
@@ -80,14 +80,14 @@ def test_a_run_stopped_by_an_unavailable_model_is_not_done(week, caplog):
 
 def test_a_run_in_which_an_application_failed_is_not_done(week, caplog, monkeypatch):
     week.collect()
-    monkeypatch.setattr("platnerz.nightly.CodeReader", None)  # any failure outside one problem
+    monkeypatch.setattr("kazimiesh.nightly.CodeReader", None)  # any failure outside one problem
     not_done(week, "diagnosis_failed", caplog)
 
 
 def test_after_24_tries_it_waits_for_the_next_week(week, caplog):
     for number in range(24):
         assert week.due(), number
-        with caplog.at_level(logging.ERROR, "platnerz"):
+        with caplog.at_level(logging.ERROR, "kazimiesh"):
             assert week.run() == service.FAILED
         week.now += timedelta(hours=1)
     assert "given up" in caplog.text
@@ -106,9 +106,9 @@ def test_a_week_stopped_by_the_budget_waits_for_a_run_by_hand(week, tmp_path, ca
     plain = settings.read_text(encoding="utf-8")
     settings.write_text(plain + "monthly_limit_usd: 0\n", encoding="utf-8")
     week.collect()
-    with caplog.at_level(logging.WARNING, "platnerz"):
+    with caplog.at_level(logging.WARNING, "kazimiesh"):
         assert week.run() == service.FAILED
-    assert "budget_reached" in caplog.text and "python -m platnerz week" in caplog.text
+    assert "budget_reached" in caplog.text and "python -m kazimiesh week" in caplog.text
     assert week.cards() == 0
     assert not week.due(timedelta(hours=1)) and not week.due(timedelta(days=5))  # no retry on its own
     assert week.due(timedelta(days=7))

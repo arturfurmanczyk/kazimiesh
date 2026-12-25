@@ -1,0 +1,200 @@
+"""The monthly limit for the model. Every call goes through here and is written down.
+
+Two diagnoses must not run at the same time on one database: each would see only the other's
+finished calls, so together they could pass the limit by the cost of one call.
+"""
+
+import contextlib
+import sqlite3
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+
+from kazimiesh.core.db import read_utc, transaction, utc_text
+from kazimiesh.core.version import engine_version
+from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
+
+
+MOST_PAID_TRIES = 3  # at one problem in one week; then it rests like a failed one
+
+
+class BudgetReached(RuntimeError):
+    """No more calls may be made: the next could pass the monthly limit, or the costs cannot be
+    written down. str() is a reason code."""
+
+
+class Budget:
+    def __init__(
+        self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic,
+        repair_id: int | None = None,
+    ):
+        """`clock` gives running seconds, not the time of day."""
+        if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
+            raise ValueError("the monthly limit must be a number of at least 0")
+        self._conn = conn
+        self._limit = monthly_limit_usd * 1_000_000
+        self._clock = clock
+        self._start: tuple[datetime, float] | None = None
+        self.booked = 0  # calls written by this object
+        self._diagnosis: int | None = None
+        self._repair = repair_id  # of the workshop, whose calls belong to no diagnosis
+
+    def moment(self, now: datetime) -> datetime:
+        """Return the present time: `now` plus the time since `now` was first given here.
+
+        A run gets one `now` but may last for hours, also over the end of a month."""
+        if self._start is None or self._start[0] != now:
+            self._start = (now, self._clock())
+        return now + timedelta(seconds=self._clock() - self._start[1])
+
+    def spent(self, now: datetime) -> int:
+        """Return the cost of the calls in the UTC month of `now`, in millionths of a dollar, with
+        those that never came back."""
+        month = now.astimezone(UTC).strftime("%Y-%m")
+        row = self._conn.execute(
+            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT cost_microusd, called_at FROM model_calls"
+            " UNION ALL SELECT cost_microusd, called_at FROM reservations) WHERE substr(called_at, 1, 7) = ?",
+            (month,),
+        ).fetchone()
+        return row[0]
+
+    def last_calls(self, app_id: str, since: datetime) -> dict[int, datetime]:
+        """Give the time of the last call for each problem that had one at `since` or later."""
+        rows = self._conn.execute(
+            "SELECT problem_id, max(called_at) FROM (SELECT app_id, problem_id, called_at FROM model_calls"
+            " UNION ALL SELECT app_id, problem_id, called_at FROM reservations)"
+            " WHERE app_id = ? AND called_at >= ? AND problem_id IS NOT NULL GROUP BY problem_id",
+            (app_id, utc_text(since)),
+        )
+        return {problem_id: read_utc(called_at) for problem_id, called_at in rows}
+
+    def begin(
+        self, app_id: str, problem_id: int, slot: datetime, now: datetime, *,
+        model: str | None = None, prompt: str | None = None,
+    ) -> int:
+        """Note that a diagnosis starts; give the number to end it with."""
+        with transaction(self._conn):
+            self._diagnosis = self._conn.execute(
+                "INSERT INTO diagnoses (app_id, problem_id, slot, started_at, engine_version, prompt_version,"
+                " model) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (app_id, problem_id, utc_text(slot), utc_text(self.moment(now)), engine_version(), prompt, model),
+            ).lastrowid
+        return self._diagnosis
+
+    def end(self, diagnosis: int, now: datetime, reason: str | None = None, card_id: int | None = None) -> None:
+        with transaction(self._conn):
+            self._conn.execute(
+                "UPDATE diagnoses SET ended_at = ?, reason = ?, card_id = ? WHERE id = ?",
+                (utc_text(self.moment(now)), reason, card_id, diagnosis),
+            )
+
+    def stop(self, diagnosis: int, reason: str) -> None:
+        """Say why a diagnosis was left without an end: it is still to be made up."""
+        with transaction(self._conn):
+            self._conn.execute("UPDATE diagnoses SET reason = ? WHERE id = ?", (reason, diagnosis))
+
+    def cut_off(self) -> set[int]:
+        """Give the problems whose newest diagnosis never ended and is to be made up: those with
+        fewer than MOST_PAID_TRIES paid tries in its week."""
+        rows = self._conn.execute(
+            "SELECT d.problem_id FROM diagnoses d WHERE d.ended_at IS NULL"
+            " AND d.id IN (SELECT max(id) FROM diagnoses GROUP BY problem_id)"
+            " AND (SELECT count(*) FROM diagnoses e WHERE e.problem_id = d.problem_id"
+            "      AND e.slot = d.slot AND e.calls > 0) < ?",
+            (MOST_PAID_TRIES,),
+        )
+        return {row[0] for row in rows}
+
+    def paid_problems(self, app_id: str, slot: datetime) -> set[int]:
+        """Give the problems of an application that were paid for in this week."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT problem_id FROM diagnoses WHERE app_id = ? AND slot = ? AND calls > 0",
+            (app_id, utc_text(slot)),
+        )
+        return {row[0] for row in rows}
+
+    def call(
+        self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int, now: datetime
+    ) -> Reply:
+        """Make one call, or raise BudgetReached. `prompt_tokens` is an upper bound for the request."""
+        highest = highest_cost(model.name, prompt_tokens, request.max_tokens)
+        moment = self.moment(now)
+        if self.spent(moment) + highest > self._limit:
+            raise BudgetReached("budget_reached")
+        lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
+        reservation = self._reserve(*lost)
+        booking: tuple | None = lost  # until a cheaper result is certain
+        try:
+            reply = model.turn(request)
+            booking = (app_id, problem_id, model.name, reply.usage, cost(model.name, reply.usage), moment)
+            return reply
+        except ModelError as error:
+            if not error.maybe_billed:
+                booking = None
+            raise
+        finally:
+            # Also when the process is told to end during the call.
+            if booking is None:
+                # It cost nothing. A reservation that cannot be removed only counts too much.
+                with contextlib.suppress(sqlite3.Error), transaction(self._conn):
+                    self._release(reservation)
+                    self._count(-1)
+            else:
+                self._write(reservation, *booking)
+                self.booked += 1
+
+    def _reserve(self, *booking) -> int:
+        """Commit the highest cost before anything is paid, so that even a killed process leaves
+        it behind, and prove that the call itself can be written down."""
+        app_id, problem_id, _, _, highest, moment = booking
+        try:
+            with transaction(self._conn):
+                self._conn.execute("SAVEPOINT trial")
+                self._insert(*booking)
+                self._conn.execute("ROLLBACK TO trial")
+                # Counted before the call, so that a killed process leaves it counted.
+                self._count(1)
+                return self._conn.execute(
+                    "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at, diagnosis_id,"
+                    " repair_id) VALUES (?, ?, ?, ?, ?, ?)",
+                    (app_id, problem_id, highest, utc_text(moment), self._diagnosis, self._repair),
+                ).lastrowid
+        except sqlite3.Error:
+            raise BudgetReached("cost_not_written") from None
+
+    def _count(self, calls: int) -> None:
+        self._conn.execute("UPDATE diagnoses SET calls = calls + ? WHERE id = ?", (calls, self._diagnosis))
+
+    def _release(self, reservation: int) -> None:
+        self._conn.execute("DELETE FROM reservations WHERE id = ?", (reservation,))
+
+    def _write(self, reservation: int, *booking) -> None:
+        """Put the call's row in the place of its reservation."""
+
+        def settle() -> None:
+            with transaction(self._conn):
+                self._insert(*booking)
+                self._release(reservation)
+
+        try:
+            try:
+                settle()
+            except sqlite3.Error:
+                raise
+            except BaseException:
+                # The process is told to end just now. Counting a call twice is safer than losing it.
+                settle()
+                raise
+        except sqlite3.Error:
+            raise BudgetReached("cost_not_written") from None
+
+    def _insert(
+        self, app_id: str, problem_id: int, model: str, usage: Usage, cost_microusd: int, moment: datetime
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
+            " cost_microusd, called_at, diagnosis_id, repair_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
+             utc_text(moment), self._diagnosis, self._repair),
+        )

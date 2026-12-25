@@ -17,7 +17,7 @@ anthropic==2.25.0 \
     --hash=sha256:9e0c638dd9a94676220197762e23d85757c2e176e58100b8a3d46d1e99dcd6b5
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 anyio==4.16.0 \
     --hash=sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb \
     --hash=sha256:c66ae634e0b8228396b801741beb3294326d4b6102f7bba4041c0dfb58c29026
@@ -33,7 +33,7 @@ argon2-cffi==25.1.0 \
     --hash=sha256:fdc8b074db390fccb6eb4a3604ae7231f219aa669a2652e0f20e16ba513d5741
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 argon2-cffi-bindings==26.2.0 \
     --hash=sha256:02086528488a85d374655e2f2f83fea03f49764587ac49d8e10bf6471df9f163 \
     --hash=sha256:0605c024d02be0896112f4dc90a896df69464c634ec578ef6b0fe6caf9777e69 \
@@ -207,7 +207,7 @@ fastapi==0.168.4 \
     --hash=sha256:93a769d406576581ac037d6f4b6a16f065b6a010f4749175a11a20506cafaf66
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 h11==0.16.0 \
     --hash=sha256:4e35b956cf45792e4caa5885e69fba00bdbc6ffafbfa020300e549b208ee5ff1 \
     --hash=sha256:63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86
@@ -233,7 +233,7 @@ httpx==0.29.0 \
     --hash=sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 httpx2==2.18.2 \
     --hash=sha256:2efbda213d2f2d3dc92516b7269b18f038fde2abdaaec9a57f14fa169fee22db \
     --hash=sha256:fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9
@@ -253,7 +253,7 @@ jinja2==3.1.6 \
     --hash=sha256:85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 jiter==0.21.0 \
     --hash=sha256:052e8b126559fd43161285d5f0da262fe110a1e78c633ffcf465eda26d949899 \
     --hash=sha256:05a41dc6f2bc6c27d436384b9fd4f564e9ac411f0955d46fe3b3f3321319a061 \
@@ -687,7 +687,7 @@ python-multipart==0.0.37 \
     --hash=sha256:fb853e2f2e160cd6139a296c638bb656ab78c5fd37ae07b73e50801b7d936808
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 pyyaml==6.0.5 \
     --hash=sha256:00c1e74dbc5ce2b78be70ec547d311b31b7598f8eb5b0375a5925431f7e6e71b \
     --hash=sha256:01bc28a0460b74fb5125d953cb8fcbccb5ecf56e8d8774d9f0f9e9e366181fb5 \
@@ -766,7 +766,7 @@ pyyaml==6.0.5 \
     --hash=sha256:ffdb7956c5bca882b520fa9c5a1e48393211028b32bd2220b10f26d001d7ae03
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)
 sniffio==1.3.1 \
     --hash=sha256:2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2 \
     --hash=sha256:f4324edc670a0f49750a81b895f35c3adb843cca46f0530f79fc1babb23789dc
@@ -812,4 +812,4 @@ uvicorn==0.58.0 \
     --hash=sha256:fa388b2da85283ab6fe2d656cff2c5e067c510b10db907ef71b5903deca4c62f
     # via
     #   -c requirements-test.lock
-    #   platnerz (pyproject.toml)
+    #   kazimiesh (pyproject.toml)

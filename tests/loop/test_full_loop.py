@@ -6,14 +6,14 @@ from datetime import datetime, timedelta
 import pytest
 from change_helpers import NOW, add_card, cards_of
 
-from platnerz.changes.store import SqliteChanges
-from platnerz.core.changes import ReleaseStep as Step
-from platnerz.core.db import connect, transaction
-from platnerz.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
-from platnerz.core.types import CardStatus, NotAllowed, Risk
-from platnerz.demo.loop import COMMAND, Shop
-from platnerz.nightly import night
-from platnerz.release.connector import Health
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.changes import ReleaseStep as Step
+from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
+from kazimiesh.core.types import CardStatus, NotAllowed, Risk
+from kazimiesh.demo.loop import COMMAND, Shop
+from kazimiesh.nightly import night
+from kazimiesh.release.connector import Health
 
 
 class Crash(BaseException):
@@ -29,7 +29,7 @@ class World:
             workshop=WorkshopSettings(enabled=True, command=COMMAND),
             release=ReleaseSettings(**({"enabled": True, "remote": str(self.shop.shared)} | release)))
         self.settings = Settings(apps=(app,))
-        self.conn = connect(tmp_path / "platnerz.db")
+        self.conn = connect(tmp_path / "kazimiesh.db")
         self.store = SqliteChanges(self.conn)
         self.now = NOW
         self.card = add_card(self.conn, settings=self.settings, risk=risk)
@@ -120,7 +120,7 @@ def test_a_process_that_dies_is_made_up_after_the_start(world, at, monkeypatch):
 
 
 def test_a_process_that_dies_before_the_card_is_told_makes_it_up(world, monkeypatch):
-    from platnerz.releases import ReleasePart
+    from kazimiesh.releases import ReleasePart
 
     world.repair()
     world.approve()
@@ -278,15 +278,15 @@ def test_a_lock_that_git_left_behind_stops_no_rollback(world, monkeypatch):
         world.release()
     monkeypatch.undo()
     world.server.sick = False
-    for place in world.shop.folder.rglob("platnerz.config"):
-        for name in ("platnerz.config.lock", "config.lock", "packed-refs.lock"):
+    for place in world.shop.folder.rglob("kazimiesh.config"):
+        for name in ("kazimiesh.config.lock", "config.lock", "packed-refs.lock"):
             place.with_name(name).write_text("")
     assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
     assert world.server.running == world.base
 
 
 def test_a_repository_that_cannot_be_used_stops_no_rollback(world, monkeypatch):
-    from platnerz.release.repository import GitError, GitRepository
+    from kazimiesh.release.repository import GitError, GitRepository
 
     world.repair()
     world.approve()
@@ -306,7 +306,7 @@ def test_a_repository_that_cannot_be_used_stops_no_rollback(world, monkeypatch):
 
 def stuck(world, monkeypatch):
     """A push that is always refused."""
-    from platnerz.release.repository import GitError, GitRepository
+    from kazimiesh.release.repository import GitError, GitRepository
 
     def refused(self, *_):
         raise GitError("push")
@@ -342,7 +342,7 @@ def test_a_no_after_the_merge_brings_main_back(world, monkeypatch):
 
 
 def test_a_level_that_was_lowered_on_the_way_asks_again(tmp_path, monkeypatch):
-    from platnerz.release.repository import GitError, GitRepository
+    from kazimiesh.release.repository import GitError, GitRepository
 
     world = World(tmp_path, level=3)
     world.repair()

@@ -5,16 +5,16 @@
 services:
   service:
     environment:
-      PLATNERZ_SPOOL_DIR: /spool
+      KAZIMIESH_SPOOL_DIR: /spool
     volumes:
       # The workshop writes only requests; only the tester writes results.
-      - ${PLATNERZ_SPOOL_DIR:?the folder shared with the tester}/requests:/spool/requests
-      - ${PLATNERZ_SPOOL_DIR}/results:/spool/results:ro
+      - ${KAZIMIESH_SPOOL_DIR:?the folder shared with the tester}/requests:/spool/requests
+      - ${KAZIMIESH_SPOOL_DIR}/results:/spool/results:ro
 
   # The only container with the keys to production. No port, no model key, no password.
   releases:
     build: .
-    image: platnerz:local
+    image: kazimiesh:local
     profiles: [live]
     command: [releases]
     restart: unless-stopped
@@ -29,23 +29,23 @@ services:
     stop_grace_period: 65m
     healthcheck: {disable: true}
     environment:
-      PLATNERZ_LANGUAGE: "${PLATNERZ_LANGUAGE:-en}"
-      PLATNERZ_DEPLOY_KEY_FILE: /run/secrets/deploy_key
-      PLATNERZ_HEALTH_KEY_FILE: /run/secrets/health_key
-      PLATNERZ_ROLLBACK_KEY_FILE: /run/secrets/rollback_key
-      PLATNERZ_PUSH_KEY_FILE: /run/secrets/push_key
-      PLATNERZ_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
+      KAZIMIESH_LANGUAGE: "${KAZIMIESH_LANGUAGE:-en}"
+      KAZIMIESH_DEPLOY_KEY_FILE: /run/secrets/deploy_key
+      KAZIMIESH_HEALTH_KEY_FILE: /run/secrets/health_key
+      KAZIMIESH_ROLLBACK_KEY_FILE: /run/secrets/rollback_key
+      KAZIMIESH_PUSH_KEY_FILE: /run/secrets/push_key
+      KAZIMIESH_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
     secrets: [deploy_key, health_key, rollback_key, push_key, known_hosts]
     volumes:
       - data:/data
       - release:/release
-      - ${PLATNERZ_CONFIG_DIR:-./config}:/config:ro
+      - ${KAZIMIESH_CONFIG_DIR:-./config}:/config:ro
 
 volumes:
   release:
 
 secrets:
-  deploy_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/deploy_key"}
-  health_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/health_key"}
-  rollback_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/rollback_key"}
-  push_key: {file: "${PLATNERZ_SECRETS_DIR:-./secrets}/push_key"}
+  deploy_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/deploy_key"}
+  health_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/health_key"}
+  rollback_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/rollback_key"}
+  push_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/push_key"}

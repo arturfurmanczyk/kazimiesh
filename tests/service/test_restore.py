@@ -9,8 +9,8 @@ import sys
 import pytest
 from service_helpers import environment, free_port, start
 
-from platnerz import service
-from platnerz.core.db import connect
+from kazimiesh import service
+from kazimiesh.core.db import connect
 
 
 def add_run(conn):
@@ -27,7 +27,7 @@ def runs(path):
 
 def restore(env, content: bytes):
     return subprocess.run(
-        [sys.executable, "-m", "platnerz", "restore"], env=os.environ | env, input=content,
+        [sys.executable, "-m", "kazimiesh", "restore"], env=os.environ | env, input=content,
         capture_output=True, timeout=120,
     )
 
@@ -36,7 +36,7 @@ def restore(env, content: bytes):
 def made(tmp_path):
     """A backup with one run, taken before two more were written."""
     env = environment(tmp_path)
-    database = tmp_path / "platnerz.db"
+    database = tmp_path / "kazimiesh.db"
     conn = connect(database)
     add_run(conn)
     service.backup(database, tmp_path / "copy.db")
@@ -45,19 +45,19 @@ def made(tmp_path):
 
 
 def kept(database):
-    return [p for p in database.parent.glob("platnerz.db.before-restore-*") if not p.name.endswith(("-wal", "-shm"))]
+    return [p for p in database.parent.glob("kazimiesh.db.before-restore-*") if not p.name.endswith(("-wal", "-shm"))]
 
 
 def test_restore_after_an_unclean_stop(made):
     env, database, copy = made
     # Killed with rows that are only in the write-ahead log.
     code = (
-        "import os, signal; from platnerz.core.db import connect; c = connect(os.environ['PLATNERZ_DATABASE']);"
+        "import os, signal; from kazimiesh.core.db import connect; c = connect(os.environ['KAZIMIESH_DATABASE']);"
         "[c.execute(\"INSERT INTO runs (job, started_at) VALUES ('night', '2026-03-02T02:30:00Z')\")"
         " for _ in range(2)]; os.kill(os.getpid(), signal.SIGKILL)"
     )
     assert subprocess.run([sys.executable, "-c", code], env=os.environ | env).returncode == -signal.SIGKILL
-    assert database.with_name("platnerz.db-wal").stat().st_size > 0
+    assert database.with_name("kazimiesh.db-wal").stat().st_size > 0
     result = restore(env, copy)
     assert result.returncode == service.OK, result.stderr
     conn = connect(database)
@@ -115,7 +115,7 @@ def test_restore_refuses_while_a_job_runs(made):
 
 def test_restore_refuses_while_the_service_runs(made, tmp_path):
     env, database, copy = made
-    env |= {"PLATNERZ_PORT": str(free_port())}
+    env |= {"KAZIMIESH_PORT": str(free_port())}
     service_process = start(["serve"], env)
     try:
         for line in iter(service_process.stdout.readline, ""):

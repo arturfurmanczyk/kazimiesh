@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from platnerz.core.db import connect
-from platnerz.core.settings import AppSettings, Source
-from platnerz.demo.data import demo_export
-from platnerz.signals.collect import CollectResult, FetchError, collect, fetch, ssh_command
-from platnerz.signals.store import SqliteSignals
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.demo.data import demo_export
+from kazimiesh.signals.collect import CollectResult, FetchError, collect, fetch, ssh_command
+from kazimiesh.signals.store import SqliteSignals
 
 NOW = datetime(2026, 1, 31, 3, tzinfo=UTC)
 APP = AppSettings("demo-shop", "Demo shop", Source("shop.invalid", "reader", 2222), "app")

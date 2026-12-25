@@ -4,7 +4,7 @@ import re
 
 from card_helpers import NOW, add_problem, draft
 
-from platnerz.core.types import CardKind, Promise
+from kazimiesh.core.types import CardKind, Promise
 
 PROHIBITIONS = (
     "Do not remove or weaken tests.",

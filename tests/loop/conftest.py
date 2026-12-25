@@ -1,6 +1,6 @@
 import pytest
 
-from platnerz.demo.loop import _git
+from kazimiesh.demo.loop import _git
 
 
 @pytest.fixture

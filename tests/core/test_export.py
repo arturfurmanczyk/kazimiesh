@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from platnerz.core.export import (
+from kazimiesh.core.export import (
     MAX_DAYS,
     MAX_ROWS,
     SCHEMA,
@@ -314,7 +314,7 @@ def test_rejected_row_does_not_claim_its_key():
     ("[]\n", "bad_header"),
     ("\n" + json.dumps(header()), "bad_header"),
     (lines(head=without(header(), "schema")), "wrong_schema"),
-    (lines(head=header(schema="platnerz.signals/2")), "wrong_schema"),
+    (lines(head=header(schema="kazimiesh.signals/2")), "wrong_schema"),
     (lines(head=header(extra="x")), "bad_header"),
     *[(lines(head=without(header(), name)), "bad_header") for name in (
         "service.name", "deployment.environment.name", "generated_at", "first_day", "last_day")],
@@ -368,8 +368,8 @@ def test_version_may_be_a_date_or_a_build(version):
 
 
 def test_a_very_long_line_is_refused_before_it_is_read():
-    from platnerz.core.export import MAX_LINE, ExportError, parse_export
-    from platnerz.demo.data import demo_export
+    from kazimiesh.core.export import MAX_LINE, ExportError, parse_export
+    from kazimiesh.demo.data import demo_export
 
     header = demo_export(date(2026, 1, 31), days=1).split("\n")[0]
     nested = "[" * MAX_LINE + "]" * MAX_LINE
@@ -382,8 +382,8 @@ def test_a_very_long_line_is_refused_before_it_is_read():
 def test_reading_stops_at_the_row_limit(monkeypatch):
     import tracemalloc
 
-    from platnerz.core import export as module
-    from platnerz.demo.data import demo_export
+    from kazimiesh.core import export as module
+    from kazimiesh.demo.data import demo_export
 
     monkeypatch.setattr(module, "MAX_ROWS", 100)
     # Kept as they are read, 200 000 lines would take over 10 MB.

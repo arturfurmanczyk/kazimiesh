@@ -5,14 +5,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import resources
 
-from platnerz.cards.store import SqliteCards
-from platnerz.core.db import connect
-from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import CardStatus
-from platnerz.demo.model import ScriptedModel, fix
-from platnerz.demo.world import calls, export
-from platnerz.nightly import night, week
-from platnerz.signals.queue import SqliteQueue
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.types import CardStatus
+from kazimiesh.demo.model import ScriptedModel, fix
+from kazimiesh.demo.world import calls, export
+from kazimiesh.nightly import night, week
+from kazimiesh.signals.queue import SqliteQueue
 
 START = date(2026, 1, 5)  # a Monday
 URL = "https://panel.demo-shop.invalid"
@@ -28,7 +28,7 @@ def search_fix(promise=0.01):
 
 
 def copy_code(folder):
-    with resources.as_file(resources.files("platnerz.demo") / "app") as source:
+    with resources.as_file(resources.files("kazimiesh.demo") / "app") as source:
         shutil.copytree(source, folder, dirs_exist_ok=True)
     return folder
 
@@ -64,7 +64,7 @@ class Calendar:
         code = copy_code(tmp_path / "app")
         apps = apps or (AppSettings("demo-shop", "Demo shop", Source("h", "u"), str(code)),)
         self.settings = Settings(apps=apps, **settings)
-        self.conn = connect(tmp_path / "platnerz.db")
+        self.conn = connect(tmp_path / "kazimiesh.db")
         self.shop = shop or Shop()
         self.notifier = notifier
         self.model = model or ScriptedModel({"search.query": search_fix()})

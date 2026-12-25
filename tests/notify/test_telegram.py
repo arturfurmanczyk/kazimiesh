@@ -4,8 +4,8 @@ import logging
 import httpx
 import pytest
 
-from platnerz.core.contracts import Notifier
-from platnerz.notify.telegram import Telegram
+from kazimiesh.core.contracts import Notifier
+from kazimiesh.notify.telegram import Telegram
 
 TOKEN = "123456:TEST-token_not_real"
 URL = "https://panel.demo-shop.invalid/"
@@ -112,9 +112,9 @@ def test_it_says_whether_the_message_was_sent(status, sent):
 
 
 def test_every_event_has_a_text_without_content():
-    from platnerz.changes import messages
-    from platnerz.notify.telegram import _EVENTS
-    from platnerz.release.flow import Event
+    from kazimiesh.changes import messages
+    from kazimiesh.notify.telegram import _EVENTS
+    from kazimiesh.release.flow import Event
 
     assert set(_EVENTS) == {*map(str, Event), messages.READY, messages.NOT_REPAIRED, messages.ROLLBACK_PROPOSED}
     for texts in _EVENTS.values():

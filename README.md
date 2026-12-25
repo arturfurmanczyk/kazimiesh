@@ -1,4 +1,6 @@
-# Płatnerz (working name)
+# Kazimiesh
+
+*Say "kah-ZEE-myesh".* Named after King Casimir the Great (in Polish, Kazimierz), who, as the saying goes, found Poland built of wood and left it built of stone.
 
 A self-hosted service that watches your applications, finds out why things fail, proposes fixes for you to approve, and checks after the release whether they helped.
 
@@ -21,7 +23,7 @@ You need Docker. No key, no account and no file of yours:
 docker compose up --build
 ```
 
-Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `PLATNERZ_DEMO_PORT`.
+Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `KAZIMIESH_DEMO_PORT`.
 
 ## Install
 
@@ -33,7 +35,7 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    apps:
      - id: my-app                  # lower case letters, digits and hyphens
        name: My application
-       source: {host: my-app.example.invalid, user: platnerz}   # port: 22
+       source: {host: my-app.example.invalid, user: kazimiesh}   # port: 22
        code_path: code/my-app      # relative to this folder
        release_by: version         # or date
        expected_codes: [forbidden] # correct behaviour, a problem only when it rises
@@ -61,10 +63,10 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
 3. **The key on your server.** Allow it to run the export and nothing else, in `~/.ssh/authorized_keys`:
 
    ```
-   command="/path/to/export",restrict ssh-ed25519 AAAA... platnerz
+   command="/path/to/export",restrict ssh-ed25519 AAAA... kazimiesh
    ```
 
-4. **Environment.** Copy `.env.example` to `.env` and set `PLATNERZ_PUBLIC_URL`, the https address of the panel. For a message about new cards also set `PLATNERZ_TELEGRAM_CHAT_ID`.
+4. **Environment.** Copy `.env.example` to `.env` and set `KAZIMIESH_PUBLIC_URL`, the https address of the panel. For a message about new cards also set `KAZIMIESH_TELEGRAM_CHAT_ID`.
 
 5. **Start.**
 
@@ -78,20 +80,20 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
 A new service collects at once and then diagnoses. A run missed while it was off is made up once. To run one by hand:
 
 ```
-docker compose --profile live exec service python -m platnerz night
-docker compose --profile live exec service python -m platnerz week
+docker compose --profile live exec service python -m kazimiesh night
+docker compose --profile live exec service python -m kazimiesh week
 ```
 
 ## Language
 
-`PLATNERZ_LANGUAGE=pl` or `en` (the default) is the language of new cards, work orders and the Telegram message; it works for the demo too. A card keeps the language it was written in. The language button in the panel changes only the panel: its labels and buttons, not the texts of the cards.
+`KAZIMIESH_LANGUAGE=pl` or `en` (the default) is the language of new cards, work orders and the Telegram message; it works for the demo too. A card keeps the language it was written in. The language button in the panel changes only the panel: its labels and buttons, not the texts of the cards.
 
 ## The export
 
 Your application prints JSON Lines on standard output: one header line, then one line per row. Count full past days only (UTC), at most 92 days; the service replaces every day of the period you name. Export at least the last 35.
 
 ```
-{"schema":"platnerz.signals/1","service.name":"my-app","service.version":"1.4.0","deployment.environment.name":"production","generated_at":"2026-03-10T02:00:00Z","first_day":"2026-02-03","last_day":"2026-03-09"}
+{"schema":"kazimiesh.signals/1","service.name":"my-app","service.version":"1.4.0","deployment.environment.name":"production","generated_at":"2026-03-10T02:00:00Z","first_day":"2026-02-03","last_day":"2026-03-09"}
 {"kind":"daily_count","day":"2026-03-09","operation":"search.query","channel":"web","error.type":null,"count":230}
 {"kind":"daily_count","day":"2026-03-09","operation":"search.query","channel":"web","error.type":"internal_error","count":20}
 {"kind":"daily_count","day":"2026-03-09","operation":"thumbnail.make","error.type":null,"count":360,"distinct_items":12}
@@ -104,14 +106,14 @@ Your application prints JSON Lines on standard output: one header line, then one
 - Optional: `hour`, `channel`, `avg_duration_ms`. Names use letters, digits and `_ . : / \ -`.
 - **No personal data**: no names, addresses, order or account numbers, message texts or tokens. A row with seven digits in a row in a name is refused, which catches only some of them.
 
-The full rules are in `src/platnerz/core/export.py`. The service takes at most 20,000 rows from one export; a larger one is refused as `too_many_signals`.
+The full rules are in `src/kazimiesh/core/export.py`. The service takes at most 20,000 rows from one export; a larger one is refused as `too_many_signals`.
 
-A weekly run that could not do its work (no data yet, the model service unavailable, an application that failed) or that was killed is tried again after an hour, at most 24 times for one week. An application that was finished is not run again in that week, `problems_per_diagnosis` holds for the week, and one problem is paid for at most 3 times in it. The log says why, and `python -m platnerz week` then ends with status 1. A week stopped by the monthly limit is not tried again on its own: after raising the limit run `python -m platnerz week`, which goes on with the places that are left. A Telegram message that could not be sent goes again with the next nightly run.
+A weekly run that could not do its work (no data yet, the model service unavailable, an application that failed) or that was killed is tried again after an hour, at most 24 times for one week. An application that was finished is not run again in that week, `problems_per_diagnosis` holds for the week, and one problem is paid for at most 3 times in it. The log says why, and `python -m kazimiesh week` then ends with status 1. A week stopped by the monthly limit is not tried again on its own: after raising the limit run `python -m kazimiesh week`, which goes on with the places that are left. A Telegram message that could not be sent goes again with the next nightly run.
 
 ## Backup and restore
 
 ```
-docker compose --profile live exec service python -m platnerz backup /data/backup-2026-03-10.db
+docker compose --profile live exec service python -m kazimiesh backup /data/backup-2026-03-10.db
 docker compose --profile live cp service:/data/backup-2026-03-10.db .
 ```
 
@@ -125,9 +127,9 @@ docker compose --profile live start service
 
 With the full loop, stop and start `releases` together with `service`.
 
-Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `platnerz.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
+Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `kazimiesh.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
 
-## How Płatnerz itself does
+## How Kazimiesh itself does
 
 The panel has a screen for this: how often the named cause was right (also by the confidence on the card and by application), what became of the cards, what it costs, where diagnoses and workshop runs stop. Plain code counts it from the database; no model is asked and nothing is sent anywhere. It can be filtered by period, application and engine version, two versions can be set side by side, and the numbers can be downloaded as JSON, without any text of a card or note. Under 10 ratings there are only counts. Cards that only ask for data, and cards of an application called `demo-shop`, do not count towards right causes.
 
@@ -135,10 +137,10 @@ The engine version is a number made of the code itself, so it is also known in a
 
 ## Updating
 
-A new version converts a database of the schema before when it first opens it, and keeps a copy beside it, `platnerz.db.before-v4`. Stop the services, make your own backup, build the new image and start again:
+A new version converts a database of the schema before when it first opens it, and keeps a copy beside it, `kazimiesh.db.before-v4`. Stop the services, make your own backup, build the new image and start again:
 
 ```
-docker compose --profile live exec service python -m platnerz backup /data/backup-before-update.db
+docker compose --profile live exec service python -m kazimiesh backup /data/backup-before-update.db
 docker compose --profile live stop service
 docker compose --profile live build service
 docker compose --profile live up -d service
@@ -198,7 +200,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 
 - `code_path` must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date: a change made on an old commit is refused when it no longer joins cleanly.
 - The **tester** must run first; see [Isolation](#isolation).
-- The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/platnerz/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
+- The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/kazimiesh/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 
 ```
 docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build service releases
@@ -229,14 +231,14 @@ What a test prints is shown to the model. So files that are secret by their name
 
 **Whoever may talk to an ordinary Docker engine is root on that server.** Therefore run the tester under a user of its own with [rootless Docker](https://docs.docker.com/engine/security/rootless/), or better on another machine that mounts the same folder:
 
-1. Create a user, for example `platnerz-tester`, without sudo and not in the group `docker`, and install rootless Docker for it.
-2. Create the shared folder with `requests` (owner 10001) and `results` (owner `platnerz-tester`), both mode 755, in a parent that no other user can enter: the requests hold your code.
-3. As that user, set `PLATNERZ_SPOOL_DIR`, `PLATNERZ_TESTER_DIR` and `PLATNERZ_TESTER_SOCKET` (usually `/run/user/<uid>/docker.sock`), and start `docker compose -f compose.tester.yaml up -d --build`.
-4. Set the same `PLATNERZ_SPOOL_DIR` for the service.
+1. Create a user, for example `kazimiesh-tester`, without sudo and not in the group `docker`, and install rootless Docker for it.
+2. Create the shared folder with `requests` (owner 10001) and `results` (owner `kazimiesh-tester`), both mode 755, in a parent that no other user can enter: the requests hold your code.
+3. As that user, set `KAZIMIESH_SPOOL_DIR`, `KAZIMIESH_TESTER_DIR` and `KAZIMIESH_TESTER_SOCKET` (usually `/run/user/<uid>/docker.sock`), and start `docker compose -f compose.tester.yaml up -d --build`.
+4. Set the same `KAZIMIESH_SPOOL_DIR` for the service.
 
 What remains:
 
-- A hole in the kernel can let code out of a container. With rootless Docker it then has the rights of `platnerz-tester`, not of root. On a separate machine it does not reach the service at all.
+- A hole in the kernel can let code out of a container. With rootless Docker it then has the rights of `kazimiesh-tester`, not of root. On a separate machine it does not reach the service at all.
 - Rootless Docker limits memory and processors only with cgroup v2 and delegation. Check `docker info`: a warning about missing limits means that a test can use up the server.
 - Whoever takes over the tester can report tests as passed. A green result is a hint for you, not a proof.
 - The panel and the releases share the database. Whoever takes over the service can record an approval; the forced commands and the protected branch of your git server are the last line.

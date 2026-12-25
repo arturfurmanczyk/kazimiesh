@@ -5,10 +5,10 @@ from datetime import timedelta
 import pytest
 from loop_helpers import START, URL, Calendar, Shop, search_fix
 
-from platnerz import service
-from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
-from platnerz.demo.model import ScriptedModel
-from platnerz.nightly import night, week
+from kazimiesh import service
+from kazimiesh.core.types import CardKind, CardStatus, Decision, Verdict
+from kazimiesh.demo.model import ScriptedModel
+from kazimiesh.nightly import night, week
 
 
 class Messages:

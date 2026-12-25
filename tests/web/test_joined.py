@@ -8,10 +8,10 @@ import pytest
 from web_helpers import BASE, HASH, PASSWORD, Panel
 from fastapi.testclient import TestClient
 
-from platnerz.core.contracts import CardRecord, CardResult
-from platnerz.core.types import CardStatus, CauseRating, Decision, RejectReason, Verdict
-from platnerz.web.app import WebConfig
-from platnerz.web.security import Attempts
+from kazimiesh.core.contracts import CardRecord, CardResult
+from kazimiesh.core.types import CardStatus, CauseRating, Decision, RejectReason, Verdict
+from kazimiesh.web.app import WebConfig
+from kazimiesh.web.security import Attempts
 
 PROXY = "172.20.0.1"
 

@@ -5,7 +5,7 @@ from dataclasses import fields
 
 import pytest
 
-from platnerz.core.contracts import (
+from kazimiesh.core.contracts import (
     CardStore,
     DayTotal,
     Notifier,

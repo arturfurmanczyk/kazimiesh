@@ -8,14 +8,14 @@ from decimal import Decimal
 
 import pytest
 
-from platnerz.core.db import connect
-from platnerz.core.settings import AppSettings, Source
-from platnerz.core.types import Card, CardDraft, CardKind, CardStatus, Confidence, Promise, Risk
-from platnerz.diagnosis.budget import Budget
-from platnerz.diagnosis.model import ModelError, Reply, ToolCall, Usage
-from platnerz.workshop.repair import Workshop
-from platnerz.workshop.runner import RunnerError, RunResult
-from platnerz.workshop.talk import yes
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import Card, CardDraft, CardKind, CardStatus, Confidence, Promise, Risk
+from kazimiesh.diagnosis.budget import Budget
+from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
+from kazimiesh.workshop.repair import Workshop
+from kazimiesh.workshop.runner import RunnerError, RunResult
+from kazimiesh.workshop.talk import yes
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
 APP = AppSettings(id="demo-shop", name="Demo shop", source=Source("demo.invalid", "demo"), code_path="/code")
@@ -126,7 +126,7 @@ def test_a_fix_is_tested_reviewed_and_saved(shop, git):
     assert change.base_commit == shop.base and change.card_id == 7 and change.app_id == "demo-shop"
     assert change.files == ("shop/cart.py", "tests/test_quantity.py")
     assert (change.author_model, change.reviewer_model) == ("claude-sonnet-5-6", "claude-opus-5-6")
-    assert git(outcome.path, "rev-parse", "platnerz/card-7") == change.commit
+    assert git(outcome.path, "rev-parse", "kazimiesh/card-7") == change.commit
     assert git(shop.source, "rev-parse", "HEAD") == shop.base and git(shop.source, "status", "--porcelain") == ""
     assert "price * count" in shop.reviewer.requests[0].messages[0]["content"]
     assert shop.calls() == 2
@@ -297,7 +297,7 @@ def test_tests_that_cannot_run_cost_nothing(shop):
 
 
 def test_no_secret_reaches_a_model_through_the_tests_or_the_diff(shop, git, tmp_path):
-    from platnerz.workshop.repo import WorkCopy, head
+    from kazimiesh.workshop.repo import WorkCopy, head
 
     code = tmp_path / "secret"
     git(tmp_path, "init", "-q", "-b", "main", str(code))
@@ -356,7 +356,7 @@ def test_tests_that_miss_a_secret_file_say_so(shop, git):
 
 
 def test_a_link_with_a_secret_name_is_removed_as_a_link(shop, git, tmp_path):
-    from platnerz.workshop.repo import WorkCopy
+    from kazimiesh.workshop.repo import WorkCopy
 
     (shop.source / ".aws").symlink_to("shop", target_is_directory=True)
     commit_all(shop, git, {})

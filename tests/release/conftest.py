@@ -5,13 +5,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from platnerz.core.changes import ReadyChange
-from platnerz.core.settings import AppSettings, ReleaseSettings, Source
-from platnerz.core.types import Risk
-from platnerz.release.connector import ConnectorError, Health
-from platnerz.release.flow import Releases
-from platnerz.release.gate import ChangedFile
-from platnerz.release.repository import GitError
+from kazimiesh.core.changes import ReadyChange
+from kazimiesh.core.settings import AppSettings, ReleaseSettings, Source
+from kazimiesh.core.types import Risk
+from kazimiesh.release.connector import ConnectorError, Health
+from kazimiesh.release.flow import Releases
+from kazimiesh.release.gate import ChangedFile
+from kazimiesh.release.repository import GitError
 
 BASE, COMMIT, REVERT, OTHER = "a" * 40, "b" * 40, "c" * 40, "d" * 40
 

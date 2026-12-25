@@ -57,7 +57,7 @@ def test_only_the_test_stage_installs_the_test_packages():
 def test_the_demo_gets_the_language():
     services = yaml.safe_load(read("compose.yaml"))["services"]
     for name in ("demo", "service"):
-        assert services[name]["environment"]["PLATNERZ_LANGUAGE"] == "${PLATNERZ_LANGUAGE:-en}"
+        assert services[name]["environment"]["KAZIMIESH_LANGUAGE"] == "${KAZIMIESH_LANGUAGE:-en}"
 
 
 def test_only_the_tester_reaches_docker_and_it_holds_nothing_else():

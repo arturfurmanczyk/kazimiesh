@@ -5,7 +5,7 @@ from itertools import product
 
 import pytest
 
-from platnerz.core.types import (
+from kazimiesh.core.types import (
     CardDraft,
     CardKind,
     CardStatus,

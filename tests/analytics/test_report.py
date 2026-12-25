@@ -3,8 +3,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from platnerz.analytics.report import Filters, report
-from platnerz.core.db import connect, utc_text
+from kazimiesh.analytics.report import Filters, report
+from kazimiesh.core.db import connect, utc_text
 
 NOW = datetime(2026, 6, 1, 12, tzinfo=UTC)
 

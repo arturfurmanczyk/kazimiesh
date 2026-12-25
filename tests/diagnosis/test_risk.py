@@ -1,9 +1,9 @@
 import pytest
 
-from platnerz.core.settings import AppSettings, Source
-from platnerz.core.types import Risk
-from platnerz.diagnosis.code import CodeReader
-from platnerz.diagnosis.risk import decide_risk
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import Risk
+from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.risk import decide_risk
 
 APP = AppSettings("demo-shop", "Demo", Source("h", "u"), "app", sensitive_paths=("shop/vault/*",))
 
@@ -65,7 +65,7 @@ def test_a_loosely_written_text_is_understood(reader, text):
 
 
 def test_a_name_that_a_cut_list_cannot_explain_is_high(reader, monkeypatch):
-    monkeypatch.setattr("platnerz.diagnosis.code.MAX_ENTRIES", 1)
+    monkeypatch.setattr("kazimiesh.diagnosis.code.MAX_ENTRIES", 1)
     assert risk(reader, files=(), texts=("Change billing_rules.check",)) == Risk.HIGH
 
 

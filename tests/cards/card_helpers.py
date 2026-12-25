@@ -5,10 +5,10 @@ from decimal import Decimal
 
 import pytest
 
-from platnerz.cards.store import SqliteCards
-from platnerz.core.db import connect, transaction
-from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import CardDraft, CardKind, Confidence, Promise, Risk, ProblemState
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.types import CardDraft, CardKind, Confidence, Promise, Risk, ProblemState
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
@@ -62,7 +62,7 @@ def settings(max_open_cards=5):
 
 @pytest.fixture
 def database(tmp_path):
-    return tmp_path / "platnerz.db"
+    return tmp_path / "kazimiesh.db"
 
 
 @pytest.fixture

@@ -6,12 +6,12 @@ from pathlib import Path
 
 import pytest
 
-import platnerz.demo
-from platnerz.core.export import DailyCount, ErrorCount, parse_export
-from platnerz.core.settings import load_settings
-from platnerz.demo.data import demo_export
+import kazimiesh.demo
+from kazimiesh.core.export import DailyCount, ErrorCount, parse_export
+from kazimiesh.core.settings import load_settings
+from kazimiesh.demo.data import demo_export
 
-DEMO = Path(platnerz.demo.__file__).parent
+DEMO = Path(kazimiesh.demo.__file__).parent
 TODAY = date(2026, 1, 31)
 FIRST = TODAY - timedelta(days=35)
 DAYS = [FIRST + timedelta(days=n) for n in range(35)]

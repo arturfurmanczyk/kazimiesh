@@ -1,5 +1,5 @@
 [project]
-name = "platnerz"
+name = "kazimiesh"
 version = "0.0.0"
 description = "Finds out why your applications fail, proposes fixes and checks whether they helped."
 requires-python = ">=3.12"
@@ -25,7 +25,7 @@ build-backend = "setuptools.build_meta"
 where = ["src"]
 
 [tool.setuptools.package-data]
-platnerz = ["**/*.sql", "**/*.yaml", "**/*.html", "**/*.css", "**/*.json"]
+kazimiesh = ["**/*.sql", "**/*.yaml", "**/*.html", "**/*.css", "**/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

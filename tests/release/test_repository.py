@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from platnerz.release.repository import GitError, GitRepository
+from kazimiesh.release.repository import GitError, GitRepository
 
 NOW = datetime(2026, 1, 31, 7, tzinfo=UTC)
 

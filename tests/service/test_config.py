@@ -8,15 +8,15 @@ from pathlib import Path
 import pytest
 from service_helpers import SECRETS, clock, environment, with_telegram
 
-from platnerz import __main__ as command_line
-from platnerz import service
-from platnerz.core.db import connect
+from kazimiesh import __main__ as command_line
+from kazimiesh import service
+from kazimiesh.core.db import connect
 
 
 def test_the_code_path_becomes_absolute(tmp_path):
     config = service.load_config(environment(tmp_path))
     assert config.settings.apps[0].code_path == str(tmp_path / "app")
-    assert config.database == tmp_path / "platnerz.db"
+    assert config.database == tmp_path / "kazimiesh.db"
 
 
 @pytest.mark.parametrize("name", ["PASSWORD_HASH", "MODEL_KEY", "SSH_KEY", "KNOWN_HOSTS"])
@@ -24,33 +24,33 @@ def test_the_code_path_becomes_absolute(tmp_path):
 def test_serve_needs_every_secret_and_says_which(tmp_path, name, how):
     env = environment(tmp_path)
     if how == "unset":
-        del env[f"PLATNERZ_{name}_FILE"]
+        del env[f"KAZIMIESH_{name}_FILE"]
     elif how == "missing":
         (tmp_path / name).unlink()
     else:
         (tmp_path / name).write_text("\n", encoding="utf-8")
-    with pytest.raises(service.ConfigError, match=f"PLATNERZ_{name}_FILE") as error:
+    with pytest.raises(service.ConfigError, match=f"KAZIMIESH_{name}_FILE") as error:
         service.serve(env, clock)
     assert "marker" not in str(error.value) and str(tmp_path) not in str(error.value)
 
 
 @pytest.mark.parametrize("url", ["", "http://panel.demo-shop.invalid", "http://127.0.0.1:8000", "panel"])
 def test_the_public_address_must_be_https_or_localhost(url):
-    with pytest.raises(service.ConfigError, match="PLATNERZ_PUBLIC_URL"):
-        service.public_url({"PLATNERZ_PUBLIC_URL": url})
+    with pytest.raises(service.ConfigError, match="KAZIMIESH_PUBLIC_URL"):
+        service.public_url({"KAZIMIESH_PUBLIC_URL": url})
 
 
 def test_telegram_may_be_absent(tmp_path):
     env = environment(tmp_path)
     assert service.notifier(env) is None
     (tmp_path / "empty").write_text("", encoding="utf-8")
-    assert service.notifier(env | {"PLATNERZ_TELEGRAM_TOKEN_FILE": str(tmp_path / "empty")}) is None
+    assert service.notifier(env | {"KAZIMIESH_TELEGRAM_TOKEN_FILE": str(tmp_path / "empty")}) is None
     assert service.notifier(with_telegram(tmp_path, env)) is not None
 
 
 def test_half_of_telegram_is_an_error(tmp_path):
     env = with_telegram(tmp_path, environment(tmp_path))
-    for gone in ("PLATNERZ_TELEGRAM_TOKEN_FILE", "PLATNERZ_TELEGRAM_CHAT_ID"):
+    for gone in ("KAZIMIESH_TELEGRAM_TOKEN_FILE", "KAZIMIESH_TELEGRAM_CHAT_ID"):
         with pytest.raises(service.ConfigError, match="Telegram"):
             service.notifier({k: v for k, v in env.items() if k != gone})
 
@@ -68,12 +68,12 @@ def test_the_ssh_key_is_copied_for_this_user_only(tmp_path):
 
 def test_a_second_run_leaves_without_changes(tmp_path):
     env = environment(tmp_path)
-    with service.run_lock(tmp_path / "platnerz.db"):
+    with service.run_lock(tmp_path / "kazimiesh.db"):
         for job in ("night", "week"):
             assert service.run_job(job, env, clock) == service.BUSY
-    assert not (tmp_path / "platnerz.db").exists()
+    assert not (tmp_path / "kazimiesh.db").exists()
     assert service.run_job("night", env, clock) == service.OK
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     assert conn.execute("SELECT job, finished_at IS NOT NULL FROM runs").fetchall()[0][:] == ("night", 1)
 
 
@@ -98,7 +98,7 @@ def test_the_slots(tmp_path, job, now, slot):
 
 def test_a_missed_run_is_made_up_once(tmp_path):
     config = settings(tmp_path)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     now = at("2026-03-11T09:00")
     assert service.is_due(conn, "night", config, now)  # a new service
     service._finish(conn, service._start(conn, "night", at("2026-03-01T02:30")), at("2026-03-01T02:30"))
@@ -110,25 +110,25 @@ def test_a_missed_run_is_made_up_once(tmp_path):
 
 def test_backup_and_restore(tmp_path):
     env = environment(tmp_path)
-    conn = connect(tmp_path / "platnerz.db")  # stays open, as a running service would
+    conn = connect(tmp_path / "kazimiesh.db")  # stays open, as a running service would
     conn.execute("INSERT INTO runs (job, started_at) VALUES ('night', '2026-03-01T02:30:00Z')")
-    service.backup(tmp_path / "platnerz.db", tmp_path / "copy.db")
+    service.backup(tmp_path / "kazimiesh.db", tmp_path / "copy.db")
     restored = connect(tmp_path / "copy.db")
     assert restored.execute("SELECT count(*) FROM runs").fetchone()[0] == 1
     assert stat.S_IMODE((tmp_path / "copy.db").stat().st_mode) == 0o600
     assert list(tmp_path.glob("*.part")) == []
     with pytest.raises(service.ConfigError, match="exists"):
-        service.backup(tmp_path / "platnerz.db", tmp_path / "copy.db")
+        service.backup(tmp_path / "kazimiesh.db", tmp_path / "copy.db")
     with pytest.raises(service.ConfigError, match="no database"):
         service.backup(tmp_path / "other.db", tmp_path / "copy2.db")
 
 
 def test_the_command_line_says_what_is_wrong_without_values(tmp_path, monkeypatch, capsys):
     env = environment(tmp_path)
-    del env["PLATNERZ_MODEL_KEY_FILE"]
+    del env["KAZIMIESH_MODEL_KEY_FILE"]
     monkeypatch.setattr(os, "environ", env)
     assert command_line.main(["serve"]) == service.WRONG_CONFIGURATION
-    assert capsys.readouterr().err.strip() == "error: PLATNERZ_MODEL_KEY_FILE is not set"
+    assert capsys.readouterr().err.strip() == "error: KAZIMIESH_MODEL_KEY_FILE is not set"
     logging.getLogger().handlers.clear()
 
 
@@ -174,7 +174,7 @@ def test_serve_warns_when_all_visitors_would_share_one_limit(tmp_path, monkeypat
 
 def test_a_start_with_a_wrong_clock_does_not_stop_the_schedule(tmp_path):
     config = settings(tmp_path)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     real = at("2026-03-02T06:00")
     for job in ("night", "week"):
         wrong = real + timedelta(days=365)

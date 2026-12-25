@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from platnerz import service
-from platnerz.analytics.report import Filters, report
-from platnerz.cards.store import SqliteCards
-from platnerz.changes.store import SqliteChanges
-from platnerz.core.types import CardKind, CardStatus, Decision, Verdict
-from platnerz.demo.run import build, demo
-from platnerz.signals.queue import SqliteQueue
+from kazimiesh import service
+from kazimiesh.analytics.report import Filters, report
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.types import CardKind, CardStatus, Decision, Verdict
+from kazimiesh.demo.run import build, demo
+from kazimiesh.signals.queue import SqliteQueue
 
 
 @pytest.mark.parametrize("now", ["2026-03-10T09:00:00Z", "2027-01-01T00:00:00Z", "2026-12-24T23:59:59Z"])
@@ -42,7 +42,7 @@ def test_the_demo_shows_every_state(tmp_path, now):
 
 def test_the_demo_refuses_an_address_of_others():
     with pytest.raises(service.ConfigError):
-        demo({"PLATNERZ_PUBLIC_URL": "https://panel.demo-shop.invalid"}, lambda: datetime.now(UTC))
+        demo({"KAZIMIESH_PUBLIC_URL": "https://panel.demo-shop.invalid"}, lambda: datetime.now(UTC))
 
 
 def test_the_demo_runs_as_a_command(tmp_path):
@@ -50,8 +50,8 @@ def test_the_demo_runs_as_a_command(tmp_path):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     process = subprocess.Popen(
-        [sys.executable, "-m", "platnerz", "demo"],
-        env=os.environ | {"PLATNERZ_PORT": str(port), "TMPDIR": str(tmp_path)},
+        [sys.executable, "-m", "kazimiesh", "demo"],
+        env=os.environ | {"KAZIMIESH_PORT": str(port), "TMPDIR": str(tmp_path)},
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
     try:

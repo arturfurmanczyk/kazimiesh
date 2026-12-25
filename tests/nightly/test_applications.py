@@ -3,10 +3,10 @@
 import pytest
 from loop_helpers import Calendar, copy_code
 
-from platnerz.core.settings import AppSettings, Source
-from platnerz.core.types import CardStatus, Decision, RejectReason
-from platnerz.nightly import night, week
-from platnerz.signals.collect import FetchError
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import CardStatus, Decision, RejectReason
+from kazimiesh.nightly import night, week
+from kazimiesh.signals.collect import FetchError
 
 
 def two_apps(tmp_path, broken_code=False):

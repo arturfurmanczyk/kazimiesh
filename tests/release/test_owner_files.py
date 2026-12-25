@@ -2,7 +2,7 @@
 
 import pytest
 
-from platnerz.core.settings import AppSettings, Source, is_sensitive
+from kazimiesh.core.settings import AppSettings, Source, is_sensitive
 
 
 @pytest.mark.parametrize("path", [

@@ -6,20 +6,20 @@ from importlib import resources
 
 import pytest
 
-from platnerz.core.contracts import DayTotal
-from platnerz.core.settings import AppSettings, Source
-from platnerz.core.types import CardKind, ProblemKind, Risk
-from platnerz.diagnosis.code import CodeReader
-from platnerz.diagnosis.measure import describe
-from platnerz.diagnosis.prompt import system_prompt
-from platnerz.diagnosis.risk import decide_risk
+from kazimiesh.core.contracts import DayTotal
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import CardKind, ProblemKind, Risk
+from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.measure import describe
+from kazimiesh.diagnosis.prompt import system_prompt
+from kazimiesh.diagnosis.risk import decide_risk
 
 APP = AppSettings("demo-shop", "Demo shop", Source("h", "u"), "app")
 
 
 @pytest.fixture
 def root(tmp_path):
-    with resources.as_file(resources.files("platnerz.demo") / "app") as source:
+    with resources.as_file(resources.files("kazimiesh.demo") / "app") as source:
         shutil.copytree(source, tmp_path / "app")
     return tmp_path / "app"
 

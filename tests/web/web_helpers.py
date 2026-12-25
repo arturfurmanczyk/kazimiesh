@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 from fake_cards import PROBLEMS, sample_cards
 from fastapi.testclient import TestClient
 
-from platnerz.web.app import WebConfig, create_app
+from kazimiesh.web.app import WebConfig, create_app
 
 PASSWORD = "only-for-tests"
 HASH = PasswordHasher(time_cost=1, memory_cost=64, parallelism=1).hash(PASSWORD)

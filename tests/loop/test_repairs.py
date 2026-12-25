@@ -6,14 +6,14 @@ from datetime import timedelta
 import pytest
 from change_helpers import APP, MATERIAL, NOW, add_card, cards_of, change, commit
 
-from platnerz import repairs
-from platnerz.changes.store import SqliteChanges
-from platnerz.core.db import connect
-from platnerz.core.settings import Settings, WorkshopSettings
-from platnerz.core.types import Decision
-from platnerz.core.version import engine_version
-from platnerz.workshop import talk
-from platnerz.workshop.repair import Outcome
+from kazimiesh import repairs
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import Settings, WorkshopSettings
+from kazimiesh.core.types import Decision
+from kazimiesh.core.version import engine_version
+from kazimiesh.workshop import talk
+from kazimiesh.workshop.repair import Outcome
 
 ON = Settings(apps=(replace(APP, workshop=WorkshopSettings(enabled=True)),))
 OFF = Settings(apps=(APP,))
@@ -21,7 +21,7 @@ OFF = Settings(apps=(APP,))
 
 class World:
     def __init__(self, tmp_path, monkeypatch):
-        self.conn = connect(tmp_path / "platnerz.db")
+        self.conn = connect(tmp_path / "kazimiesh.db")
         self.work = tmp_path / "work"
         self.now = NOW
         self.outcomes = []

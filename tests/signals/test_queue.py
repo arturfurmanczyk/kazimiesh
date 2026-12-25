@@ -3,14 +3,14 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from platnerz.core.contracts import ProblemQueue
-from platnerz.core.db import connect, transaction
-from platnerz.core.export import SCHEMA, parse_export
-from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import ProblemKind, ProblemState
-from platnerz.demo.data import demo_export
-from platnerz.signals.queue import SqliteQueue, volume_measure
-from platnerz.signals.store import SqliteSignals
+from kazimiesh.core.contracts import ProblemQueue
+from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.export import SCHEMA, parse_export
+from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.types import ProblemKind, ProblemState
+from kazimiesh.demo.data import demo_export
+from kazimiesh.signals.queue import SqliteQueue, volume_measure
+from kazimiesh.signals.store import SqliteSignals
 
 TODAY = date(2026, 1, 31)
 NOW = datetime(2026, 1, 31, 3, tzinfo=UTC)
@@ -341,7 +341,7 @@ def test_unknown_problem_and_application(queue):
 
 
 def test_the_write_lock_is_not_held_while_the_queue_computes(conn, queue, tmp_path, monkeypatch):
-    from platnerz.signals import queue as module
+    from kazimiesh.signals import queue as module
 
     save(conn, [calls(1, 100), calls(1, 30, error="internal_error")])
     panel = connect(tmp_path / "db")
@@ -362,9 +362,9 @@ def test_the_write_lock_is_not_held_while_the_queue_computes(conn, queue, tmp_pa
 
 
 def test_a_rejection_is_ranked_before_the_write_lock(conn, queue, tmp_path, monkeypatch):
-    from platnerz.cards.store import SqliteCards
-    from platnerz.core.types import CardDraft, CardKind, Decision, RejectReason, Risk
-    from platnerz.signals import queue as module
+    from kazimiesh.cards.store import SqliteCards
+    from kazimiesh.core.types import CardDraft, CardKind, Decision, RejectReason, Risk
+    from kazimiesh.signals import queue as module
 
     save(conn, [calls(1, 100), calls(1, 30, error="internal_error")])
     queue.refresh("demo-shop", TODAY)

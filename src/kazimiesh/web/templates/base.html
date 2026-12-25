@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="{{ language }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Kazimiesh</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% if demo %}<p class="demo" role="note">{{ t("demo.banner") }}</p>{% endif %}
+<header>
+  <a class="brand" href="/">Kazimiesh</a>
+  <div class="tools">
+    {% if csrf %}
+    <form method="post" action="/language">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input type="hidden" name="next" value="{{ here }}">
+      <input type="hidden" name="lang" value="{{ other_language }}">
+      <button class="quiet" lang="{{ other_language }}">{{ t("language.other") }}</button>
+    </form>
+    {% endif %}
+    {% if signed_in and has_analytics %}<a class="link" href="/analytics">{{ t("stats.title") }}</a>{% endif %}
+    {% if csrf and signed_in %}
+    <form method="post" action="/logout">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button class="quiet">{{ t("signout") }}</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+<main>
+{% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
+{% block content %}{% endblock %}
+</main>
+</body>
+</html>

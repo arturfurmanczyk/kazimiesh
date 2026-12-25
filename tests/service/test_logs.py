@@ -8,14 +8,14 @@ import httpx
 from loop_helpers import MARKER, URL, Calendar, search_fix
 from service_helpers import HASH, PASSWORD, SECRETS
 
-from platnerz import service
-from platnerz.cards.store import load_problem
-from platnerz.core.types import CardStatus
-from platnerz.demo.model import ScriptedModel
-from platnerz.diagnosis.model import ModelError
-from platnerz.notify.telegram import Telegram
-from platnerz.signals.collect import FetchError
-from platnerz.web.app import WebConfig, create_app
+from kazimiesh import service
+from kazimiesh.cards.store import load_problem
+from kazimiesh.core.types import CardStatus
+from kazimiesh.demo.model import ScriptedModel
+from kazimiesh.diagnosis.model import ModelError
+from kazimiesh.notify.telegram import Telegram
+from kazimiesh.signals.collect import FetchError
+from kazimiesh.web.app import WebConfig, create_app
 
 
 class Troubled:

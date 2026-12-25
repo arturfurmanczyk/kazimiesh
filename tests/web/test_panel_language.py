@@ -2,7 +2,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from platnerz.core.contracts import CardRecord
+from kazimiesh.core.contracts import CardRecord
 
 
 @pytest.mark.parametrize(("language", "asked", "measuring"), [

@@ -9,8 +9,8 @@ from fastapi.routing import APIRoute
 from argon2 import PasswordHasher
 from fastapi.testclient import TestClient
 
-from platnerz.web.app import WebConfig
-from platnerz.web.security import Attempts
+from kazimiesh.web.app import WebConfig
+from kazimiesh.web.security import Attempts
 
 HASH = PasswordHasher(time_cost=1, memory_cost=64, parallelism=1).hash("x")
 
@@ -67,12 +67,12 @@ def test_health_answers_without_signing_in_and_shows_nothing_else(anonymous):
 
 def test_sign_in_gives_a_new_session_and_a_careful_cookie(anonymous):
     anonymous.client.get("/login")
-    before = anonymous.client.cookies["__Host-platnerz-signin"]
+    before = anonymous.client.cookies["__Host-kazimiesh-signin"]
     answer = anonymous.sign_in()
     assert answer.status_code == 303 and answer.headers["location"] == "/"
-    after = anonymous.client.cookies["__Host-platnerz"]
+    after = anonymous.client.cookies["__Host-kazimiesh"]
     assert after != before
-    assert "__Host-platnerz-signin" not in anonymous.client.cookies
+    assert "__Host-kazimiesh-signin" not in anonymous.client.cookies
     cookie = answer.headers["set-cookie"].lower()
     for part in ("httponly", "secure", "samesite=strict", "max-age=43200", "path=/"):
         assert part in cookie
@@ -82,18 +82,18 @@ def test_sign_in_gives_a_new_session_and_a_careful_cookie(anonymous):
 
 def test_the_cookie_from_before_signing_in_opens_nothing(anonymous):
     anonymous.client.get("/login")
-    before = anonymous.client.cookies["__Host-platnerz-signin"]
+    before = anonymous.client.cookies["__Host-kazimiesh-signin"]
     anonymous.sign_in()
     anonymous.client.cookies.clear()
-    anonymous.client.cookies.set("__Host-platnerz", before)
+    anonymous.client.cookies.set("__Host-kazimiesh", before)
     assert anonymous.client.get("/").status_code == 303
 
 
 def test_signing_in_again_ends_the_old_session(panel):
-    old = panel.client.cookies["__Host-platnerz"]
+    old = panel.client.cookies["__Host-kazimiesh"]
     panel.client.post("/login", data={"csrf": panel.csrf(), "password": "only-for-tests"})
     panel.client.cookies.clear()
-    panel.client.cookies.set("__Host-platnerz", old)
+    panel.client.cookies.set("__Host-kazimiesh", old)
     assert panel.client.get("/").status_code == 303
 
 
@@ -105,11 +105,11 @@ def test_a_session_lasts_12_hours(panel):
 
 
 def test_sign_out_ends_the_session_on_the_server(panel):
-    cookie = panel.client.cookies["__Host-platnerz"]
+    cookie = panel.client.cookies["__Host-kazimiesh"]
     answer = panel.client.post("/logout", data={"csrf": panel.csrf()})
     assert answer.status_code == 303 and answer.headers["location"] == "/login"
     panel.client.cookies.clear()
-    panel.client.cookies.set("__Host-platnerz", cookie)
+    panel.client.cookies.set("__Host-kazimiesh", cookie)
     assert panel.client.get("/").status_code == 303
 
 
@@ -145,12 +145,12 @@ def test_good_sign_ins_are_not_counted(anonymous):
 
 def test_attempts_at_the_same_time_cannot_pass_the_limit(anonymous):
     token = anonymous.csrf("/login")
-    cookie = anonymous.client.cookies["__Host-platnerz-signin"]
+    cookie = anonymous.client.cookies["__Host-kazimiesh-signin"]
     start = threading.Barrier(12)
 
     def attempt(_):
         client = TestClient(anonymous.app, base_url="https://panel.demo-shop.invalid")
-        client.cookies.set("__Host-platnerz-signin", cookie)
+        client.cookies.set("__Host-kazimiesh-signin", cookie)
         start.wait()
         return client.post("/login", data={"csrf": token, "password": "guess"}).status_code
 
@@ -166,13 +166,13 @@ def test_every_change_needs_the_token(panel, path, token):
             "lang": "pl"}
     if token is not None:
         data["csrf"] = token
-    cookie = panel.client.cookies["__Host-platnerz"]
+    cookie = panel.client.cookies["__Host-kazimiesh"]
     answer = panel.client.post(path, data=data)
     assert answer.status_code == 403
     assert "set-cookie" not in answer.headers
     assert panel.cards.decisions == [(3, "yes", None)]
     assert panel.cards.ratings == [] and panel.cards.releases == []
-    assert panel.client.cookies["__Host-platnerz"] == cookie
+    assert panel.client.cookies["__Host-kazimiesh"] == cookie
     assert panel.client.get("/").status_code == 200
 
 
@@ -254,7 +254,7 @@ def test_on_localhost_the_cookie_may_be_plain(make_panel):
     local = make_panel(base="http://localhost:8000", secure_cookies=False)
     answer = local.sign_in()
     cookie = answer.headers["set-cookie"].lower()
-    assert cookie.startswith("platnerz=") and "secure" not in cookie
+    assert cookie.startswith("kazimiesh=") and "secure" not in cookie
     assert "httponly" in cookie and "samesite=strict" in cookie
     assert "strict-transport-security" not in answer.headers
     assert local.client.get("/").status_code == 200
@@ -281,14 +281,14 @@ def test_an_unexpected_error_shows_and_logs_only_its_kind(panel, caplog):
 
 def test_the_sign_in_page_never_replaces_the_session_cookie(panel):
     # A link followed from another site arrives without a Strict cookie.
-    session = panel.client.cookies["__Host-platnerz"]
+    session = panel.client.cookies["__Host-kazimiesh"]
     panel.client.cookies.clear()
     answer = panel.client.get("/login")
-    assert "__Host-platnerz-signin" in panel.client.cookies
-    assert "__Host-platnerz=" not in answer.headers["set-cookie"]
+    assert "__Host-kazimiesh-signin" in panel.client.cookies
+    assert "__Host-kazimiesh=" not in answer.headers["set-cookie"]
     # The browser sends both cookies with the form, which is on our own site.
     token = re.search(r'name="csrf" value="([^"]+)"', answer.text).group(1)
-    panel.client.cookies.set("__Host-platnerz", session)
+    panel.client.cookies.set("__Host-kazimiesh", session)
     answer = panel.client.post("/login", data={"csrf": token, "password": "only-for-tests"})
     assert answer.status_code == 303
 

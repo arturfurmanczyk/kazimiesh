@@ -2,14 +2,14 @@ from datetime import time
 
 import pytest
 
-from platnerz.core.db import connect
-from platnerz.core.settings import SettingsError, load_settings
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import SettingsError, load_settings
 
 APPS = """
 apps:
   - id: demo-shop
     name: Demo shop
-    source: {host: demo-shop.invalid, user: platnerz}
+    source: {host: demo-shop.invalid, user: kazimiesh}
     code_path: app
 """
 

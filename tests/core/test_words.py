@@ -5,12 +5,12 @@ import re
 from datetime import date
 from importlib import resources
 
-from platnerz.core import words
-from platnerz.core.settings import Settings
+from kazimiesh.core import words
+from kazimiesh.core.settings import Settings
 
 
 def lists():
-    folder = resources.files("platnerz.core") / "wordlists"
+    folder = resources.files("kazimiesh.core") / "wordlists"
     return {name: json.loads((folder / f"{name}.json").read_text(encoding="utf-8")) for name in words.LANGUAGES}
 
 

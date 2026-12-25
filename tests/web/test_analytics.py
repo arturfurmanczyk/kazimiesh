@@ -6,9 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 from web_helpers import BASE, HASH, PASSWORD, Clock
 
-from platnerz.analytics.report import Filters, report
-from platnerz.core.db import connect
-from platnerz.web.app import WebConfig, create_app
+from kazimiesh.analytics.report import Filters, report
+from kazimiesh.core.db import connect
+from kazimiesh.web.app import WebConfig, create_app
 
 NOW = "2026-03-09T08:00:00Z"
 
@@ -65,7 +65,7 @@ def test_only_the_signed_in_owner_sees_the_numbers(tmp_path, path):
 
 
 @pytest.mark.parametrize("language,title,missing", [
-    ("en", "How Płatnerz works", "no data"), ("pl", "Jak działa Płatnerz", "brak danych"),
+    ("en", "How Kazimiesh works", "no data"), ("pl", "Jak działa Kazimiesh", "brak danych"),
 ])
 def test_an_empty_screen_in_both_languages(screen, language, title, missing):
     page = screen.client.get("/analytics", headers={"accept-language": language}).text
@@ -104,7 +104,7 @@ def test_two_versions_side_by_side(screen):
 def test_the_export_is_a_file_of_numbers_only(screen):
     screen.card(rating="yes")
     answer = screen.client.get("/analytics/export.json?app=shop")
-    assert answer.headers["content-disposition"].startswith('attachment; filename="platnerz-numbers-')
+    assert answer.headers["content-disposition"].startswith('attachment; filename="kazimiesh-numbers-')
     assert answer.headers["cache-control"] == "no-store"
     assert "SECRET" not in answer.text
     assert json.loads(answer.text)["filters"]["app"] == "shop"

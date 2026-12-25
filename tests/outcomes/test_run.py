@@ -4,10 +4,10 @@ from datetime import date, timedelta
 
 import pytest
 from card_helpers import NOW, FakeQueue, add_problem, draft, settings
-from platnerz.cards.store import SqliteCards
-from platnerz.core.contracts import DayTotal
-from platnerz.core.db import connect
-from platnerz.core.types import (
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.core.contracts import DayTotal
+from kazimiesh.core.db import connect
+from kazimiesh.core.types import (
     CardKind,
     CardStatus,
     Decision,
@@ -16,7 +16,7 @@ from platnerz.core.types import (
     RejectReason,
     Verdict,
 )
-from platnerz.outcomes.run import Measured, measure_releases
+from kazimiesh.outcomes.run import Measured, measure_releases
 
 RELEASE = date(2026, 3, 5)
 DUE = RELEASE + timedelta(days=15)  # 14 full days after the release
@@ -45,7 +45,7 @@ class FakeSignals:
 
 @pytest.fixture
 def conn(tmp_path):
-    connection = connect(tmp_path / "platnerz.db")
+    connection = connect(tmp_path / "kazimiesh.db")
     add_problem(connection, 1)
     add_problem(connection, 2, "error_volume")
     yield connection

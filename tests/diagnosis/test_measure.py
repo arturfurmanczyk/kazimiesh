@@ -2,9 +2,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from platnerz.core.contracts import DayTotal
-from platnerz.core.types import ProblemKind
-from platnerz.diagnosis.measure import describe, measure
+from kazimiesh.core.contracts import DayTotal
+from kazimiesh.core.types import ProblemKind
+from kazimiesh.diagnosis.measure import describe, measure
 
 FIRST = date(2026, 1, 1)
 

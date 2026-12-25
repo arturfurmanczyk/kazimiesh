@@ -4,9 +4,9 @@ import threading
 
 import pytest
 
-from platnerz.core import db
-from platnerz.core.db import SCHEMA_VERSION, DatabaseError, connect, transaction
-from platnerz.core.types import (
+from kazimiesh.core import db
+from kazimiesh.core.db import SCHEMA_VERSION, DatabaseError, connect, transaction
+from kazimiesh.core.types import (
     CardKind,
     CardStatus,
     CauseRating,
@@ -26,7 +26,7 @@ HISTORY = ("decisions", "cause_ratings", "verdicts", "model_calls")
 
 @pytest.fixture
 def conn(tmp_path):
-    connection = connect(tmp_path / "platnerz.db")
+    connection = connect(tmp_path / "kazimiesh.db")
     yield connection
     connection.close()
 
@@ -138,7 +138,7 @@ def test_failed_commit_is_rolled_back(conn):
 
 
 def test_transaction_takes_the_write_lock_at_once(conn, tmp_path):
-    other = sqlite3.connect(tmp_path / "platnerz.db", isolation_level=None, timeout=0)
+    other = sqlite3.connect(tmp_path / "kazimiesh.db", isolation_level=None, timeout=0)
     with transaction(conn):
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             other.execute("BEGIN IMMEDIATE")
@@ -160,7 +160,7 @@ def test_signal_count_is_positive(conn, count):
 def test_covered_day_without_signals_is_kept(conn, tmp_path):
     with transaction(conn):
         add_day(conn)
-    again = connect(tmp_path / "platnerz.db")
+    again = connect(tmp_path / "kazimiesh.db")
     assert [row["day"] for row in again.execute("SELECT day FROM covered_days")] == [DAY]
     again.close()
 

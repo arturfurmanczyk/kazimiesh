@@ -5,8 +5,8 @@ import anthropic
 import httpx2
 import pytest
 
-from platnerz.core.settings import Settings
-from platnerz.diagnosis.model import (
+from kazimiesh.core.settings import Settings
+from kazimiesh.diagnosis.model import (
     PRICES, ClaudeModel, Model, ModelError, Request, UnknownModel, Usage, cost, highest_cost,
 )
 

@@ -21,12 +21,12 @@ FROM base AS tester
 RUN apt-get update \
     && apt-get install -y --no-install-recommends docker-cli \
     && rm -rf /var/lib/apt/lists/*
-COPY src/platnerz/__init__.py /app/src/platnerz/__init__.py
-COPY src/platnerz/diagnosis/__init__.py src/platnerz/diagnosis/code.py /app/src/platnerz/diagnosis/
-COPY src/platnerz/workshop /app/src/platnerz/workshop
+COPY src/kazimiesh/__init__.py /app/src/kazimiesh/__init__.py
+COPY src/kazimiesh/diagnosis/__init__.py src/kazimiesh/diagnosis/code.py /app/src/kazimiesh/diagnosis/
+COPY src/kazimiesh/workshop /app/src/kazimiesh/workshop
 ENV PYTHONPATH=/app/src
 USER app
-ENTRYPOINT ["python", "-m", "platnerz.workshop.tester"]
+ENTRYPOINT ["python", "-m", "kazimiesh.workshop.tester"]
 
 # The last stage: what a build without a target gives.
 FROM with-git AS runtime
@@ -38,13 +38,13 @@ RUN pip install --no-cache-dir --require-hashes -r requirements.lock \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
-COPY src/platnerz /app/src/platnerz
+COPY src/kazimiesh /app/src/kazimiesh
 # A new named volume takes the owner of the folder in the image.
 RUN mkdir /data /release && chown app:app /data /release && python -m compileall -q /app/src
-ENV PYTHONPATH=/app/src PLATNERZ_BIND=0.0.0.0
+ENV PYTHONPATH=/app/src KAZIMIESH_BIND=0.0.0.0
 USER app
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
-ENTRYPOINT ["python", "-m", "platnerz"]
+ENTRYPOINT ["python", "-m", "kazimiesh"]
 CMD ["serve"]

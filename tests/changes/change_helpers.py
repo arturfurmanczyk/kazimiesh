@@ -3,12 +3,12 @@
 from datetime import UTC, datetime
 from pathlib import Path
 
-from platnerz.cards.store import SqliteCards
-from platnerz.core.changes import Material, ReadyChange
-from platnerz.core.db import connect, transaction
-from platnerz.core.settings import AppSettings, Settings, Source
-from platnerz.core.types import CardDraft, CardKind, Confidence, Decision, Promise, Risk
-from platnerz.signals.queue import SqliteQueue
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.core.changes import Material, ReadyChange
+from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.types import CardDraft, CardKind, Confidence, Decision, Promise, Risk
+from kazimiesh.signals.queue import SqliteQueue
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
 APP = AppSettings("demo-shop", "Demo shop", Source("demo.invalid", "demo"), "/code")
@@ -46,6 +46,6 @@ def add_card(conn, *, name="cart.add", decision=Decision.YES, risk=Risk.LOW, set
 
 
 def database(folder):
-    conn = connect(folder / "platnerz.db")
+    conn = connect(folder / "kazimiesh.db")
     add_card(conn)
     return conn

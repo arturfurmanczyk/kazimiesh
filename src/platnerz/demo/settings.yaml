@@ -1,9 +1,0 @@
-# The invented application used by the demo and the tests.
-apps:
-  - id: demo-shop
-    name: Demo shop
-    source:
-      host: demo-shop.invalid
-      user: platnerz
-    code_path: app            # relative to this folder
-    expected_codes: [forbidden]

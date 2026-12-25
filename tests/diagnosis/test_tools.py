@@ -1,8 +1,8 @@
 import pytest
 
-from platnerz.diagnosis import tools as module
-from platnerz.diagnosis.code import CodeReader
-from platnerz.diagnosis.tools import ReadingTools, ToolError
+from kazimiesh.diagnosis import tools as module
+from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.tools import ReadingTools, ToolError
 
 
 @pytest.fixture
@@ -22,7 +22,7 @@ def test_read_numbers_the_lines_and_remembers_them(tools):
 
 def test_the_model_is_told_when_a_result_is_incomplete(tools, monkeypatch):
     ticks = iter(range(0, 1000, 11))
-    monkeypatch.setattr("platnerz.diagnosis.code.time.monotonic", lambda: next(ticks))
+    monkeypatch.setattr("kazimiesh.diagnosis.code.time.monotonic", lambda: next(ticks))
     assert "incomplete" in tools.run("search_code", {"text": "one", "pattern": "*"})
 
 

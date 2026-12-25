@@ -7,18 +7,18 @@ import pytest
 from loop_helpers import search_fix
 from service_helpers import SETTINGS, environment
 
-from platnerz import nightly, service
-from platnerz.core.db import connect
-from platnerz.demo.model import ScriptedModel
-from platnerz.demo.world import calls, export
-from platnerz.diagnosis.model import ModelError
-from platnerz.signals.collect import FetchError
+from kazimiesh import nightly, service
+from kazimiesh.core.db import connect
+from kazimiesh.demo.model import ScriptedModel
+from kazimiesh.demo.world import calls, export
+from kazimiesh.diagnosis.model import ModelError
+from kazimiesh.signals.collect import FetchError
 
 FIRST = date(2026, 3, 2)  # a Monday
 TWO_APPS = SETTINGS + """\
   - id: broken-shop
     name: Broken shop
-    source: {host: broken-shop.invalid, user: platnerz}
+    source: {host: broken-shop.invalid, user: kazimiesh}
     code_path: broken
 max_open_cards: 40
 problems_per_diagnosis: 5
@@ -64,7 +64,7 @@ class World:
         self.env = environment(folder)
         (folder / "settings.yaml").write_text(TWO_APPS, encoding="utf-8")
         self.config = service.load_config(self.env)
-        self.conn = connect(folder / "platnerz.db")
+        self.conn = connect(folder / "kazimiesh.db")
         self.model = Flaky(self.operations, **flaky)
         self.messages = Messages()
         self.now = datetime.combine(FIRST, time(5, 30), UTC)  # just after the weekly time

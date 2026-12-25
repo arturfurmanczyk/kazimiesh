@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from platnerz.core.settings import Source
-from platnerz.core.types import ConnectorCommand as Command
-from platnerz.release.connector import ConnectorError, Health, SshConnector
-from platnerz.signals.collect import FetchError, fetch
+from kazimiesh.core.settings import Source
+from kazimiesh.core.types import ConnectorCommand as Command
+from kazimiesh.release.connector import ConnectorError, Health, SshConnector
+from kazimiesh.signals.collect import FetchError, fetch
 
 COMMIT = "b" * 40
 KEYS = {Command.DEPLOY: Path("/keys/deploy"), Command.HEALTH: Path("/keys/health"),

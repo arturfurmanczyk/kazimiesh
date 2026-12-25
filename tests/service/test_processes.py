@@ -14,17 +14,17 @@ import pytest
 from loop_helpers import Shop
 from service_helpers import PASSWORD, clock, environment, free_port, start
 
-from platnerz import service
-from platnerz.core.db import connect
-from platnerz.core.export import parse_export
-from platnerz.diagnosis.budget import Budget
-from platnerz.diagnosis.model import Request
-from platnerz.signals.store import SqliteSignals
+from kazimiesh import service
+from kazimiesh.core.db import connect
+from kazimiesh.core.export import parse_export
+from kazimiesh.diagnosis.budget import Budget
+from kazimiesh.diagnosis.model import Request
+from kazimiesh.signals.store import SqliteSignals
 
 
 def seed(tmp_path):
     """A database with stored searches that fail, so that a diagnosis has something to do."""
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     now = clock()
     SqliteSignals(conn).save("demo-shop", parse_export(Shop().fetch(now.date())), now)
     return conn
@@ -94,7 +94,7 @@ def handlers():
 
 
 def test_the_signal_ends_a_call_as_systemexit_and_a_second_is_ignored(tmp_path, handlers):
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     service.stop_on_signals()
     with pytest.raises(SystemExit):
         Budget(conn, Decimal(10)).call(KillingModel(), Request("", (), (), 100), prompt_tokens=1000,
@@ -108,8 +108,8 @@ def test_the_service_answers_and_stops_with_its_job(tmp_path):
     seed(tmp_path)
     model = SilentModelService()
     port = free_port()
-    env = environment(tmp_path, ANTHROPIC_BASE_URL=model.url, NO_PROXY="*", PLATNERZ_PORT=str(port),
-                      PLATNERZ_PUBLIC_URL=f"http://localhost:{port}")
+    env = environment(tmp_path, ANTHROPIC_BASE_URL=model.url, NO_PROXY="*", KAZIMIESH_PORT=str(port),
+                      KAZIMIESH_PUBLIC_URL=f"http://localhost:{port}")
     process = start(["serve"], env)
     try:
         # The night runs first, at once on a new service; then the diagnosis, which hangs.
@@ -133,7 +133,7 @@ def test_the_service_answers_and_stops_with_its_job(tmp_path):
         process.kill()
         model.server.close()
     assert process.returncode == 0, output
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     assert len(calls(conn)) == 1, output
     assert [row["job"] for row in conn.execute("SELECT job FROM runs")] == ["night"]
     for secret in ("marker", PASSWORD, "argon2"):

@@ -3,11 +3,11 @@ from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from platnerz.core.contracts import DayTotal, SignalStore
-from platnerz.core.db import connect
-from platnerz.core.export import SCHEMA, parse_export
-from platnerz.core.types import Problem, ProblemKey, ProblemKind, ProblemState
-from platnerz.signals.store import SqliteSignals
+from kazimiesh.core.contracts import DayTotal, SignalStore
+from kazimiesh.core.db import connect
+from kazimiesh.core.export import SCHEMA, parse_export
+from kazimiesh.core.types import Problem, ProblemKey, ProblemKind, ProblemState
+from kazimiesh.signals.store import SqliteSignals
 
 FIRST = date(2026, 1, 1)
 NOW = datetime(2026, 1, 10, 3, tzinfo=UTC)

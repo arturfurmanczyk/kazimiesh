@@ -1,18 +1,18 @@
 import pytest
 
-from platnerz.workshop.repo import RepoError, WorkCopy
+from kazimiesh.workshop.repo import RepoError, WorkCopy
 
 
 @pytest.fixture
 def work(demo_shop, tmp_path):
     root, base = demo_shop
-    return WorkCopy.create(root, base, tmp_path / "work", "platnerz/card-7")
+    return WorkCopy.create(root, base, tmp_path / "work", "kazimiesh/card-7")
 
 
 def test_the_copy_is_on_its_own_branch_at_the_commit_and_the_source_stays(demo_shop, work, git):
     root, base = demo_shop
     assert git(work.path, "rev-parse", "HEAD") == base
-    assert git(work.path, "rev-parse", "--abbrev-ref", "HEAD") == "platnerz/card-7"
+    assert git(work.path, "rev-parse", "--abbrev-ref", "HEAD") == "kazimiesh/card-7"
     work.write({"shop/cart.py": "changed\n"})
     work.commit("Fix card 7")
     assert git(root, "rev-parse", "HEAD") == base
@@ -23,7 +23,7 @@ def test_the_copy_is_on_its_own_branch_at_the_commit_and_the_source_stays(demo_s
 @pytest.mark.parametrize("commit", ["main", "HEAD", "abc123", "0" * 40, "--upload-pack=x"])
 def test_only_a_full_commit_that_exists_is_taken(demo_shop, tmp_path, commit):
     with pytest.raises(RepoError):
-        WorkCopy.create(demo_shop[0], commit, tmp_path / "w", "platnerz/card-7")
+        WorkCopy.create(demo_shop[0], commit, tmp_path / "w", "kazimiesh/card-7")
 
 
 def test_the_commit_the_diff_and_the_files_say_what_changed(demo_shop, work):
@@ -44,7 +44,7 @@ def test_a_file_the_repository_ignores_is_committed_and_an_attribute_cannot_hide
     (root / ".gitattributes").write_text("*.py -diff\n")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "Rules")
-    work = WorkCopy.create(root, git(root, "rev-parse", "HEAD"), tmp_path / "w", "platnerz/card-1")
+    work = WorkCopy.create(root, git(root, "rev-parse", "HEAD"), tmp_path / "w", "kazimiesh/card-1")
     work.write({"shop/a.log": "kept\n", "shop/cart.py": "shown\n"})
     commit = work.commit("Fix")
     assert work.files(commit) == ("shop/a.log", "shop/cart.py")

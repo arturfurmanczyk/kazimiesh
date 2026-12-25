@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import date, datetime, timedelta
 
-from platnerz.core.contracts import CardRecord, PastFix
-from platnerz.core.types import (
+from kazimiesh.core.contracts import CardRecord, PastFix
+from kazimiesh.core.types import (
     Card,
     CardDraft,
     CardKind,

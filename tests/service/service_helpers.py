@@ -23,7 +23,7 @@ SETTINGS = """\
 apps:
   - id: demo-shop
     name: Demo shop
-    source: {host: demo-shop.invalid, user: platnerz}
+    source: {host: demo-shop.invalid, user: kazimiesh}
     code_path: app
 """
 
@@ -38,26 +38,26 @@ def environment(folder: Path, **more) -> dict[str, str]:
     copy_code(folder / "app")
     (folder / "settings.yaml").write_text(SETTINGS, encoding="utf-8")
     env = {
-        "PLATNERZ_SETTINGS": str(folder / "settings.yaml"),
-        "PLATNERZ_DATABASE": str(folder / "platnerz.db"),
-        "PLATNERZ_PUBLIC_URL": "https://panel.demo-shop.invalid",
+        "KAZIMIESH_SETTINGS": str(folder / "settings.yaml"),
+        "KAZIMIESH_DATABASE": str(folder / "kazimiesh.db"),
+        "KAZIMIESH_PUBLIC_URL": "https://panel.demo-shop.invalid",
     }
     for name, value in SECRETS.items():
         if name != "TELEGRAM_TOKEN":
             (folder / name).write_text(value + "\n", encoding="utf-8")
-            env[f"PLATNERZ_{name}_FILE"] = str(folder / name)
+            env[f"KAZIMIESH_{name}_FILE"] = str(folder / name)
     return env | more
 
 
 def with_telegram(folder: Path, env: dict[str, str]) -> dict[str, str]:
     (folder / "TELEGRAM_TOKEN").write_text(SECRETS["TELEGRAM_TOKEN"], encoding="utf-8")
-    return env | {"PLATNERZ_TELEGRAM_TOKEN_FILE": str(folder / "TELEGRAM_TOKEN"),
-                  "PLATNERZ_TELEGRAM_CHAT_ID": "42"}
+    return env | {"KAZIMIESH_TELEGRAM_TOKEN_FILE": str(folder / "TELEGRAM_TOKEN"),
+                  "KAZIMIESH_TELEGRAM_CHAT_ID": "42"}
 
 
 def start(command: list[str], env: dict[str, str]) -> subprocess.Popen:
     return subprocess.Popen(
-        [sys.executable, "-m", "platnerz", *command],
+        [sys.executable, "-m", "kazimiesh", *command],
         env=os.environ | env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
     )
 

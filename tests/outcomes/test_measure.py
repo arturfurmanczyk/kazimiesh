@@ -5,9 +5,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from platnerz.core.contracts import DayTotal
-from platnerz.core.types import ProblemKind, Promise, Verdict
-from platnerz.outcomes.measure import judge
+from kazimiesh.core.contracts import DayTotal
+from kazimiesh.core.types import ProblemKind, Promise, Verdict
+from kazimiesh.outcomes.measure import judge
 
 RATE = ProblemKind.ERROR_RATE
 VOLUME = ProblemKind.ERROR_VOLUME

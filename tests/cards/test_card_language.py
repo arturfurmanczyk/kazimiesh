@@ -2,7 +2,7 @@ from datetime import timedelta
 
 from card_helpers import NOW, draft
 
-from platnerz.core.types import CardKind, Decision
+from kazimiesh.core.types import CardKind, Decision
 
 
 def test_a_card_keeps_its_language(cards):

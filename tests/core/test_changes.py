@@ -2,7 +2,7 @@ from dataclasses import replace
 
 import pytest
 
-from platnerz.core.changes import ReadyChange
+from kazimiesh.core.changes import ReadyChange
 
 CHANGE = ReadyChange(
     card_id=1, app_id="demo-shop", base_commit="a" * 40, commit="b" * 40,

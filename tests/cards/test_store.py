@@ -6,10 +6,10 @@ from datetime import UTC, date, datetime, timedelta
 import pytest
 from card_helpers import NOW, FakeQueue, draft, settings
 
-from platnerz.cards.store import CardNotFound, QueueFull, SqliteCards
-from platnerz.core.contracts import CardStore, PastFix
-from platnerz.core.db import connect, transaction
-from platnerz.core.types import (
+from kazimiesh.cards.store import CardNotFound, QueueFull, SqliteCards
+from kazimiesh.core.contracts import CardStore, PastFix
+from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.types import (
     CardKind,
     CardStatus,
     CauseRating,

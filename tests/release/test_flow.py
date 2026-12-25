@@ -3,10 +3,10 @@ from datetime import time
 
 import pytest
 
-from platnerz.core.types import Verdict
-from platnerz.release.flow import app_lock
-from platnerz.release.gate import ChangedFile, Code
-from platnerz.release.window import Window
+from kazimiesh.core.types import Verdict
+from kazimiesh.release.flow import app_lock
+from kazimiesh.release.gate import ChangedFile, Code
+from kazimiesh.release.window import Window
 
 
 def changes_nothing(world, code, commit="b" * 40):

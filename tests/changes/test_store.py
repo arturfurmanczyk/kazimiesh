@@ -4,10 +4,10 @@ from dataclasses import replace
 import pytest
 from change_helpers import MATERIAL, NOW, add_card, cards_of, change, commit, database
 
-from platnerz.changes.store import Order, SqliteChanges
-from platnerz.core.changes import UNFINISHED, ChangeStore, ReleaseStep as Step
-from platnerz.core.db import connect
-from platnerz.core.types import NotAllowed, Risk
+from kazimiesh.changes.store import Order, SqliteChanges
+from kazimiesh.core.changes import UNFINISHED, ChangeStore, ReleaseStep as Step
+from kazimiesh.core.db import connect
+from kazimiesh.core.types import NotAllowed, Risk
 
 B, C = commit("b"), commit("c")
 
@@ -38,7 +38,7 @@ def test_a_change_survives_a_restart(store, conn, tmp_path):
     save(store, risk=Risk.MEDIUM, has_migration=True)
     store.approve("demo-shop", B, NOW)
     go(store, Step.MERGING, Step.MERGED)
-    other = SqliteChanges(connect(tmp_path / "platnerz.db"))
+    other = SqliteChanges(connect(tmp_path / "kazimiesh.db"))
     assert other.get("demo-shop", B) == change(risk=Risk.MEDIUM, has_migration=True)
     view = other.view("demo-shop", B)
     assert view.material == MATERIAL and view.saved_at == NOW and view.answer == Order.APPROVE

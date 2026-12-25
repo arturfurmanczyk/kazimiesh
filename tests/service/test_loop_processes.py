@@ -11,35 +11,35 @@ import pytest
 from change_helpers import add_card, cards_of
 from service_helpers import SETTINGS, clock, environment, start
 
-from platnerz import service
-from platnerz.changes.messages import Messages
-from platnerz.changes.store import SqliteChanges
-from platnerz.core.db import connect
-from platnerz.demo.loop import Shop
+from kazimiesh import service
+from kazimiesh.changes.messages import Messages
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.db import connect
+from kazimiesh.demo.loop import Shop
 
 KEYS = ("DEPLOY_KEY", "HEALTH_KEY", "ROLLBACK_KEY", "PUSH_KEY")
 WORKSHOP = "    workshop: {enabled: true}\n"
 
 
 def prepared(folder, *, settings="", spool=True, keys=False):
-    env = environment(folder, PLATNERZ_SPOOL_DIR=str(folder / "spool"), PLATNERZ_RELEASE_DIR=str(folder / "release"))
+    env = environment(folder, KAZIMIESH_SPOOL_DIR=str(folder / "spool"), KAZIMIESH_RELEASE_DIR=str(folder / "release"))
     (folder / "settings.yaml").write_text(SETTINGS + settings, encoding="utf-8")
     if spool:
         for name in ("requests", "results"):
             (folder / "spool" / name).mkdir(parents=True)
     for name in KEYS if keys else ():
         (folder / name).write_text(f"marker-{name}\n")
-        env[f"PLATNERZ_{name}_FILE"] = str(folder / name)
+        env[f"KAZIMIESH_{name}_FILE"] = str(folder / name)
     return env
 
 
 def test_nothing_of_the_loop_runs_unless_it_is_switched_on(tmp_path):
     env = prepared(tmp_path, spool=False)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     add_card(conn)
     config = service.load_config(env)
     assert not service.is_due(conn, "repair", config.settings, clock())
-    del env["PLATNERZ_MODEL_KEY_FILE"]  # it is not even asked for
+    del env["KAZIMIESH_MODEL_KEY_FILE"]  # it is not even asked for
     assert service.run_job("repair", env, clock) == service.OK
     assert conn.execute("SELECT count(*) FROM repairs").fetchone()[0] == 0
     with pytest.raises(service.ConfigError, match="release"):
@@ -47,18 +47,18 @@ def test_nothing_of_the_loop_runs_unless_it_is_switched_on(tmp_path):
 
 
 def test_a_workshop_that_is_on_needs_its_folder(tmp_path):
-    with pytest.raises(service.ConfigError, match="PLATNERZ_SPOOL_DIR"):
+    with pytest.raises(service.ConfigError, match="KAZIMIESH_SPOOL_DIR"):
         service.serve(prepared(tmp_path, settings=WORKSHOP, spool=False), clock)
 
 
 def test_the_workshop_shares_the_lock_of_the_diagnosis(tmp_path, monkeypatch):
     env = prepared(tmp_path, settings=WORKSHOP)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     add_card(conn)
     assert service.is_due(conn, "repair", service.load_config(env).settings, clock())
     seen = []
     monkeypatch.setattr(service, "repair_next", lambda *given: seen.append(given))
-    with service.run_lock(tmp_path / "platnerz.db"):
+    with service.run_lock(tmp_path / "kazimiesh.db"):
         assert service.run_job("repair", env, clock) == service.BUSY
         assert service.run_job("week", env, clock) == service.BUSY
     assert seen == []
@@ -74,7 +74,7 @@ def test_a_stopped_repair_leaves_nothing_behind_and_goes_on_later(tmp_path):
     shop_folder.mkdir()
     Shop(shop_folder)
     (tmp_path / "settings.yaml").write_text(SETTINGS.replace("code_path: app", "code_path: shop/code") + WORKSHOP)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     add_card(conn)
     process = start(["repair"], env)
     requests = tmp_path / "spool" / "requests"
@@ -104,7 +104,7 @@ def test_the_release_part_needs_four_different_keys(tmp_path):
         service.run_releases(env, clock, threading.Event())
     assert "marker" not in str(error.value)
     (tmp_path / "PUSH_KEY").unlink()
-    with pytest.raises(service.ConfigError, match="PLATNERZ_PUSH_KEY_FILE"):
+    with pytest.raises(service.ConfigError, match="KAZIMIESH_PUSH_KEY_FILE"):
         service.run_releases(env, clock, threading.Event())
 
 
@@ -126,19 +126,19 @@ def test_the_release_part_as_a_process(tmp_path, monkeypatch):
     release = RELEASE.format(remote=shop.shared)
     env = prepared(tmp_path, settings=release, keys=True)
     for name in ("MODEL_KEY", "SSH_KEY", "PASSWORD_HASH"):
-        del env[f"PLATNERZ_{name}_FILE"]
+        del env[f"KAZIMIESH_{name}_FILE"]
     tools = tmp_path / "bin"
     tools.mkdir()
     running, log = tmp_path / "running", tmp_path / "log"
     running.write_text(shop.main())
     (tools / "ssh").write_text(FAKE_SSH.format(running=running, log=log))
     (tools / "ssh").chmod(0o755)
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     settings = service.load_config(env).settings
     from dataclasses import replace
 
-    from platnerz.core.settings import WorkshopSettings
-    from platnerz.demo.loop import COMMAND
+    from kazimiesh.core.settings import WorkshopSettings
+    from kazimiesh.demo.loop import COMMAND
 
     on = replace(settings, apps=(replace(settings.apps[0], code_path=str(shop.code),
                                          workshop=WorkshopSettings(enabled=True, command=COMMAND)),))
@@ -154,7 +154,7 @@ def test_the_release_part_as_a_process(tmp_path, monkeypatch):
             assert time.monotonic() < deadline and process.poll() is None
             time.sleep(0.1)
         with pytest.raises(service.Busy):  # no backup is put in place under it
-            service.restore(tmp_path / "platnerz.db", BytesIO(b"x"), clock())
+            service.restore(tmp_path / "kazimiesh.db", BytesIO(b"x"), clock())
         process.send_signal(signal.SIGTERM)
         output = process.communicate(timeout=60)[0]
     finally:
@@ -165,7 +165,7 @@ def test_the_release_part_as_a_process(tmp_path, monkeypatch):
 
 
 def test_messages_are_sent_beside_the_jobs_until_they_arrive(tmp_path):
-    conn = connect(tmp_path / "platnerz.db")
+    conn = connect(tmp_path / "kazimiesh.db")
     add_card(conn)
     Messages(conn, clock).write("change 1", 1, "failed", "migration")
     arrived = threading.Event()
@@ -182,7 +182,7 @@ def test_messages_are_sent_beside_the_jobs_until_they_arrive(tmp_path):
                 arrived.set()
             return answer
 
-    sender = service.Sender(tmp_path / "platnerz.db", Phone(), "https://panel.demo-shop.invalid", clock, tick_s=0.01)
+    sender = service.Sender(tmp_path / "kazimiesh.db", Phone(), "https://panel.demo-shop.invalid", clock, tick_s=0.01)
     sender.start()
     assert arrived.wait(30)
     sender.stop()

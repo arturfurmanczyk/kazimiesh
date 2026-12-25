@@ -1,4 +1,4 @@
 def test_package_can_be_imported():
-    import platnerz
+    import kazimiesh
 
-    assert platnerz.__doc__
+    assert kazimiesh.__doc__

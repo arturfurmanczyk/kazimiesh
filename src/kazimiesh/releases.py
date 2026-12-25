@@ -1,0 +1,175 @@
+"""One pass of the release part: finish what was cut off, take back what has to go, release what may.
+
+It runs in a process of its own, the only one that holds the keys to production. It talks to the
+panel and the workshop through the database, and works only for applications where releases are
+switched on.
+"""
+
+import logging
+import sqlite3
+from collections.abc import Callable
+from datetime import UTC, date, datetime
+from pathlib import Path
+
+from kazimiesh.cards.store import SqliteCards
+from kazimiesh.changes.messages import READY, ROLLBACK_PROPOSED, ChangeOwner, Messages
+from kazimiesh.changes.store import ChangeView, Order, SqliteChanges
+from kazimiesh.core.changes import UNFINISHED, ReleaseStep
+from kazimiesh.core.db import transaction
+from kazimiesh.core.settings import AppSettings, Settings
+from kazimiesh.core.types import Card, CardStatus, NotAllowed, ProblemState, Risk, Verdict, move
+from kazimiesh.release.flow import Connector, Event, Releases, Repository, Result
+from kazimiesh.release.gate import Code
+from kazimiesh.release.window import Window
+from kazimiesh.signals.queue import SqliteQueue
+
+# Something outside the change stands in the way; the owner is told once and it is tried again.
+_BLOCKED = (Code.REPOSITORY, Code.PRODUCTION_UNHEALTHY, Code.PRODUCTION_DIFFERS)
+_AGAIN = (*_BLOCKED, Code.BUSY, Code.OUTSIDE_WINDOW, Code.UNFINISHED)
+_log = logging.getLogger(__name__)
+
+
+class ReleasePart:
+    def __init__(
+        self,
+        settings: Settings,
+        conn: sqlite3.Connection,
+        repository_of: Callable[[AppSettings, Path], Repository],
+        connector_of: Callable[[AppSettings], Connector],
+        locks: Path,
+        clock: Callable[[], datetime],
+    ) -> None:
+        """`repository_of` gets the application and the workshop's clone that holds the change."""
+        self._settings = settings
+        self._conn = conn
+        self._repository_of = repository_of
+        self._connector_of = connector_of
+        self._locks = locks
+        self._clock = clock
+        self._store = SqliteChanges(conn)
+        self._queue = SqliteQueue(conn, settings)
+        self._cards = SqliteCards(conn, self._queue, settings)
+        self._messages = Messages(conn, clock)
+
+    def run(self, stopping: Callable[[], bool] = lambda: False) -> None:
+        for app in self._settings.apps:
+            if not app.release.remote:
+                continue
+            # Switched off, nothing is deployed: what is on its way is stopped or taken back.
+            new = (self._release_new,) if app.release.enabled else ()
+            for step in (self._finish, self._take_back, self._judge, *new, self._tell_cards):
+                if stopping():
+                    return
+                try:
+                    step(app, stopping)
+                except Exception as error:
+                    # Only the type: the message of an unknown error may contain anything.
+                    _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
+                    if not isinstance(error, NotAllowed):  # the owner said no; the next pass acts on it
+                        self._tell_stuck(app)
+
+    def _tell_stuck(self, app: AppSettings) -> None:
+        """An unfinished release holds up all others and may be a sick version, so it is not silent."""
+        try:
+            for commit in self._store.unfinished(app.id):
+                view = self._store.view(app.id, commit)
+                self._messages.write(f"change {view.id}", view.change.card_id, str(Event.WAITING))
+        except Exception as error:
+            _log.error("owner not told: app %s, %s", app.id, type(error).__name__)
+
+    def _finish(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        for commit in self._store.unfinished(app.id):
+            view = self._store.view(app.id, commit)
+            self._try(app, view, lambda releases: releases.release(commit))
+
+    def _take_back(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        for view in self._changes(app):
+            if view.rollback_asked and view.last_step not in UNFINISHED:
+                self._try(app, view, lambda releases: releases.roll_back(view.change.commit), ordered=True)
+
+    def _judge(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Act once on the verdict "worse" of a released change."""
+        for view in self._store.newest_of_cards(app.id):
+            if view.last_step != ReleaseStep.HEALTHY or view.rollback_asked or (
+                    view.code is not None and view.code not in _AGAIN):
+                continue
+            card = self._cards.get(view.change.card_id)
+            result = self._cards.record(card.id).result
+            if (card.status != CardStatus.CLOSED or result is None or result.verdict != Verdict.WORSE
+                    or card.release_day != _released_on(view)):
+                continue
+            result = self._try(app, view, lambda releases: releases.judged(view.change.commit, Verdict.WORSE))
+            if result.code == Code.ROLLBACK_PROPOSED:
+                self._messages.write(f"change {view.id}", card.id, ROLLBACK_PROPOSED)
+
+    def _release_new(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        for view in self._store.newest_of_cards(app.id):
+            if stopping():
+                return
+            view = self._store.view(app.id, view.change.commit)  # an earlier release took its time
+            card = self._cards.get(view.change.card_id)
+            unasked = app.autonomy == 3 and view.answer is None and view.code != Code.NOT_APPROVED
+            if (not view.decidable or view.steps or not (view.answer == Order.APPROVE or unasked)
+                    or card.status != CardStatus.IN_REPAIR or card.release_day or card.release_version):
+                continue
+            if unasked and view.change.risk != Risk.LOW:  # the gate says the same; this saves the way there
+                self._store.record_try(view, Code.NOT_APPROVED, self._clock())
+                self._messages.write(f"change {view.id}", card.id, READY)
+                continue
+            result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+            if result.code == Code.NOT_APPROVED:
+                self._messages.write(f"change {view.id}", card.id, READY)
+            elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER):
+                self._messages.write(f"change {view.id}", card.id, str(Event.WAITING), str(result.code))
+
+    def _try(self, app: AppSettings, view: ChangeView, act: Callable[[Releases], Result], *,
+             ordered: bool = False) -> Result:
+        """`ordered`: the owner asked for it, and the order stays open while something outside is in the way."""
+        known = self._store.newest_order()
+        hours = app.release.window
+        releases = Releases(
+            app, store=self._store, repository=self._repository_of(app, view.material.path),
+            connector=self._connector_of(app), owner=ChangeOwner(self._messages, view.id), locks=self._locks,
+            clock=self._clock, window=Window(*hours, app.release.zone) if hours else None)
+        result = act(releases)
+        code = None if result.code is None else str(result.code)
+        answered = ordered and not (result.step is None and result.code in _AGAIN)
+        self._store.record_try(view, code, self._clock(), known if answered else None)
+        _log.info("release: app %s, change %d, step %s, code %s", app.id, view.id, result.step, code)
+        return result
+
+    def _changes(self, app: AppSettings) -> list[ChangeView]:
+        """Every change of the application, for an older one may have to go as well."""
+        return [view for newest in self._store.newest_of_cards(app.id)
+                for view in self._store.of_card(newest.change.card_id)]
+
+    def _tell_cards(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Bring the cards in line with the steps. Done from the history, so nothing is lost when a
+        process dies between a step and the card."""
+        for view in self._store.newest_of_cards(app.id):
+            card = self._cards.get(view.change.card_id)
+            released = _released_on(view)
+            if released is None:
+                continue
+            if view.last_step == ReleaseStep.HEALTHY:
+                if card.status == CardStatus.IN_REPAIR and not card.release_day and not card.release_version:
+                    self._cards.set_release(card.id, day=released)
+            elif view.last_step == ReleaseStep.ROLLED_BACK and card.release_day == released:
+                self._undo_release(card)
+
+    def _undo_release(self, card: Card) -> None:
+        """There is nothing to measure any more: the numbers are again those of the old version."""
+        with transaction(self._conn):
+            if card.status == CardStatus.IN_REPAIR:
+                self._conn.execute("UPDATE cards SET release_day = NULL WHERE id = ? AND status = 'in_repair'", (card.id,))
+            elif card.status == CardStatus.MEASURING:
+                changed = self._conn.execute(
+                    "UPDATE cards SET status = ? WHERE id = ? AND status = 'measuring'",
+                    (move(card.status, CardStatus.CLOSED), card.id))
+                if changed.rowcount == 1:
+                    self._queue.set_state(card.draft.problem_id, ProblemState.QUEUED, failed_fix=True)
+
+
+def _released_on(view: ChangeView) -> date | None:
+    """The day of the first healthy check, in UTC like the days of the export."""
+    return next((moment.astimezone(UTC).date() for step, moment in view.steps if step == ReleaseStep.HEALTHY), None)

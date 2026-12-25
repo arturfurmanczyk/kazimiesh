@@ -10,15 +10,15 @@ from web_helpers import BASE, HASH, Clock, Panel
 
 from dataclasses import replace
 
-from platnerz.changes.desk import ChangeDesk, reason_text
-from platnerz.changes.store import SqliteChanges
-from platnerz.core.changes import Material, ReleaseStep as Step
-from platnerz.core.db import connect
-from platnerz.core.settings import ReleaseSettings, Settings, WorkshopSettings
-from platnerz.release.gate import Code
-from platnerz.web.app import WebConfig, create_app
-from platnerz.web.diff import parse
-from platnerz.web.texts import _TEXTS
+from kazimiesh.changes.desk import ChangeDesk, reason_text
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.changes import Material, ReleaseStep as Step
+from kazimiesh.core.db import connect
+from kazimiesh.core.settings import ReleaseSettings, Settings, WorkshopSettings
+from kazimiesh.release.gate import Code
+from kazimiesh.web.app import WebConfig, create_app
+from kazimiesh.web.diff import parse
+from kazimiesh.web.texts import _TEXTS
 
 B, C = commit("b"), commit("c")
 HOSTILE = (
@@ -37,7 +37,7 @@ class RealPanel(Panel):
         settings = Settings(apps=(app,))
         # The test client answers in a thread of its own.
         self.folder = folder
-        self.conn = connect(folder / "platnerz.db")
+        self.conn = connect(folder / "kazimiesh.db")
         self.store = SqliteChanges(self.conn)
         self.settings = settings
         add_card(self.conn, settings=settings)
@@ -46,7 +46,7 @@ class RealPanel(Panel):
     def open(self):
         import sqlite3
 
-        conn = sqlite3.connect(self.folder / "platnerz.db", isolation_level=None, check_same_thread=False)
+        conn = sqlite3.connect(self.folder / "kazimiesh.db", isolation_level=None, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         self.app = create_app(cards_of(conn, self.settings), WebConfig(password_hash=HASH, public_url=BASE), self.clock,
                               desk=ChangeDesk(conn, self.settings))
@@ -201,7 +201,7 @@ def test_the_first_yes_says_what_follows(tmp_path, on, hint):
 
 
 def test_every_code_has_a_text_in_both_languages():
-    from platnerz.changes import desk
+    from kazimiesh.changes import desk
 
     assert set(_TEXTS["en"]) == set(_TEXTS["pl"])
     needed = {f"code.{code}" for code in Code if code != Code.NOT_APPROVED} | {f"step.{step}" for step in Step}

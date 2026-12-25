@@ -10,7 +10,7 @@ from urllib.parse import urlencode
 import pytest
 from web_helpers import BASE, PASSWORD
 
-import platnerz.web.app as web_app
+import kazimiesh.web.app as web_app
 
 ACTIONS = [
     ("/cards/1/decision", {"decision": "yes"}),
@@ -25,7 +25,7 @@ def untouched(cards):
 
 def held_post(panel, path, fields, meanwhile):
     """Send a POST whose body arrives only after `meanwhile` has happened."""
-    cookie = panel.client.cookies["__Host-platnerz"]
+    cookie = panel.client.cookies["__Host-kazimiesh"]
     body = urlencode({"csrf": panel.csrf(), **fields}).encode()
     sent = []
 
@@ -50,7 +50,7 @@ def held_post(panel, path, fields, meanwhile):
             "scheme": "https", "path": path, "raw_path": path.encode(), "root_path": "",
             "query_string": b"", "client": ("127.0.0.1", 1), "server": ("panel", 443),
             "headers": [(b"host", b"panel.demo-shop.invalid"),
-                        (b"cookie", f"__Host-platnerz={cookie}".encode())],
+                        (b"cookie", f"__Host-kazimiesh={cookie}".encode())],
         }
         request = asyncio.create_task(panel.app(scope, receive, send))
         await waiting.wait()

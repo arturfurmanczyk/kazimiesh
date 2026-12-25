@@ -2,7 +2,7 @@ from datetime import date
 
 import pytest
 
-from platnerz.core.types import CardStatus, NotAllowed
+from kazimiesh.core.types import CardStatus, NotAllowed
 
 
 def test_yes(panel):

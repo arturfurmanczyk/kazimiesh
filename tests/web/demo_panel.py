@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def in_docker(port: int) -> int:
     parts = [(ROOT / name).read_bytes() for name in ("Dockerfile", "requirements-test.lock")]
-    image = f"platnerz-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
+    image = f"kazimiesh-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
         print("Run the tests once first: python scripts/test.py -q")
         return 1
@@ -32,7 +32,7 @@ def serve(port: int) -> None:
     from argon2 import PasswordHasher
     from fake_cards import PROBLEMS, sample_cards
 
-    from platnerz.web.app import WebConfig, create_app
+    from kazimiesh.web.app import WebConfig, create_app
 
     password = secrets.token_urlsafe(9)
     config = WebConfig(PasswordHasher().hash(password), f"http://localhost:{port}",

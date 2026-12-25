@@ -2,10 +2,10 @@ from dataclasses import replace
 
 import pytest
 
-from platnerz.core.changes import ReadyChange
-from platnerz.core.settings import AppSettings, Source
-from platnerz.core.types import Risk
-from platnerz.release.gate import ChangedFile, Code, has_migration, refusal
+from kazimiesh.core.changes import ReadyChange
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import Risk
+from kazimiesh.release.gate import ChangedFile, Code, has_migration, refusal
 
 CHANGE = ReadyChange(
     card_id=1, app_id="demo-shop", base_commit="a" * 40, commit="b" * 40, files=("app/coupons.py",),

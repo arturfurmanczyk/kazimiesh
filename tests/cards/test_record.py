@@ -1,8 +1,8 @@
 from datetime import date, timedelta
 
-from platnerz.core.contracts import CardRecord, CardResult
-from platnerz.core.db import transaction
-from platnerz.core.types import CauseRating, Decision, RejectReason, Verdict
+from kazimiesh.core.contracts import CardRecord, CardResult
+from kazimiesh.core.db import transaction
+from kazimiesh.core.types import CauseRating, Decision, RejectReason, Verdict
 
 from card_helpers import NOW, draft
 

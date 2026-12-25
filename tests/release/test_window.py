@@ -2,7 +2,7 @@ from datetime import UTC, datetime, time
 
 import pytest
 
-from platnerz.release.window import Window, in_window
+from kazimiesh.release.window import Window, in_window
 
 MORNING = Window(time(7), time(9), "Europe/Warsaw")
 

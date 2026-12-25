@@ -1,8 +1,8 @@
 import re
 
-from platnerz.core import version
-from platnerz.diagnosis import prompt
-from platnerz.workshop import talk
+from kazimiesh.core import version
+from kazimiesh.diagnosis import prompt
+from kazimiesh.workshop import talk
 
 
 def test_the_engine_version_is_taken_from_its_files(tmp_path):

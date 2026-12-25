@@ -25,7 +25,7 @@ def copy_command(source: str, target: str) -> str:
 
 def main() -> int:
     parts = [(ROOT / name).read_bytes() for name in ("Dockerfile", "requirements-test.lock")]
-    image = f"platnerz-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
+    image = f"kazimiesh-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
     found = subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0
     if not found:
         built = subprocess.run(["docker", "build", "-q", "--target", "test", "-t", image, str(ROOT)])
