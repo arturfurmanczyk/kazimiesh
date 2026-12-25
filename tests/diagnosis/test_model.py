@@ -7,7 +7,7 @@ import pytest
 
 from kazimiesh.core.settings import Settings
 from kazimiesh.diagnosis.model import (
-    PRICES, ClaudeModel, Model, ModelError, Request, UnknownModel, Usage, cost, highest_cost,
+    PRICES, ClaudeModel, Model, ModelError, OpenRouterModel, Price, Request, UnknownModel, Usage, cost, highest_cost,
 )
 
 TOOL = {"name": "read", "description": "d", "strict": True,
@@ -149,3 +149,62 @@ def test_a_lost_answer_is_not_asked_for_twice(raised, maybe_billed):
         model.turn(REQUEST)
     assert (str(error.value), error.value.maybe_billed, len(count)) == ("connection", maybe_billed, 1)
     assert error.value.service_down
+
+
+def openrouter(handler):
+    client = anthropic.Anthropic(auth_token="or-key", base_url="https://openrouter.ai/api",
+                                 http_client=httpx2.Client(transport=httpx2.MockTransport(handler)))
+    return OpenRouterModel("maker/model-1.0", client, Decimal("0.15"), Decimal("0.7"), sleep=lambda s: None)
+
+
+def test_openrouter_gets_the_same_request_with_the_highest_price_and_no_stored_data(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key-for-anthropic")
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx2.Response(200, json=answer(model="maker/model-1.0"))
+
+    model = openrouter(handler)
+    assert isinstance(model, Model)
+    assert model.turn(REQUEST).calls[0].input == {"path": "a.py"}
+    (request,) = seen
+    body = json.loads(request.content)
+    assert str(request.url) == "https://openrouter.ai/api/v1/messages"
+    assert body["model"] == "maker/model-1.0" and body["tools"] == [TOOL]
+    assert body["provider"] == {"max_price": {"prompt": "0.15", "completion": "0.7", "request": "0"},
+                                "zdr": True, "data_collection": "deny"}
+    assert request.headers["authorization"] == "Bearer or-key"
+    assert "key-for-anthropic" not in str(dict(request.headers))
+
+
+def usage_of(**more):
+    return answer(usage={"input_tokens": 10, "output_tokens": 40} | more)
+
+
+@pytest.mark.parametrize("more,billed", [
+    ({"cost": 0.0000123}, 13), ({"cost": 0}, 0), ({"cost": None}, None), ({}, None), ({"cost": -1}, None),
+    ({"cost": 0, "is_byok": True}, None),
+])
+def test_the_charge_that_openrouter_reports_counts(more, billed):
+    model = openrouter(lambda request: httpx2.Response(200, json=usage_of(**more)))
+    usage = model.turn(REQUEST).usage
+    assert usage.billed_microusd == billed
+    # Without a report the highest price counts: 10 * 0.15 + 40 * 0.7, rounded up.
+    assert cost(model.name, usage, model.price) == (30 if billed is None else billed)
+
+
+@pytest.mark.parametrize("body", [
+    {"type": "error", "error": {"message": "private words"}},
+    answer(content=None), answer(usage=None), answer(usage={"input_tokens": 0, "output_tokens": 0}),
+])
+def test_an_answer_of_openrouter_without_its_parts_may_have_been_billed(body):
+    with pytest.raises(ModelError) as error:
+        openrouter(lambda request: httpx2.Response(200, json=body)).turn(REQUEST)
+    assert str(error.value) == "bad_answer" and error.value.maybe_billed
+
+
+def test_the_highest_cost_uses_the_price_of_the_owner():
+    price = openrouter(None).price
+    assert price == Price(Decimal("0.15"), Decimal("0.1875"), Decimal("0.15"), Decimal("0.7"))
+    assert highest_cost("maker/model-1.0", 1_000_000, 1_000_000, price) == 887_500

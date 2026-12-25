@@ -40,10 +40,10 @@ from kazimiesh.core.db import (
     transaction,
     utc_text,
 )
-from kazimiesh.core.settings import AppSettings, Settings, SettingsError, load_settings
+from kazimiesh.core.settings import AppSettings, Settings, SettingsError, from_openrouter, load_settings
 from kazimiesh.core.types import ConnectorCommand
 from kazimiesh.core.words import LANGUAGES
-from kazimiesh.diagnosis.model import ClaudeModel, UnknownModel
+from kazimiesh.diagnosis.model import ClaudeModel, OpenRouterModel, UnknownModel
 from kazimiesh.nightly import BUDGET_STOPS, latest_slot, night, week
 from kazimiesh.notify.telegram import Telegram
 from kazimiesh.release.connector import SshConnector
@@ -65,6 +65,7 @@ _MESSAGES_S = 60
 _MOST_WAIT_S = 3600  # between two tries to send a message
 _RELEASES_S = 60
 _AFTER_FAILURE = timedelta(hours=1)
+_OPENROUTER = "https://openrouter.ai/api"
 MOST_TRIES = 24  # of one job for one slot
 _STOP_WAIT_S = 45  # less than the stop_grace_period of compose.yaml
 
@@ -235,7 +236,7 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
     telegram = notifier(env)
     address = public_url(env) if telegram else ""
     if job == "week":
-        (model,) = _models(secret(env, "MODEL_KEY"), model=config.settings.model)
+        (model,) = _models(config.settings, env, model=config.settings.model)
     with ssh_files(env) if job == "night" else nullcontext() as files:
         try:
             with run_lock(config.database):
@@ -267,19 +268,25 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
     return OK
 
 
-def _models(key: str, **names: str) -> tuple[ClaudeModel, ...]:
-    client = anthropic.Anthropic(api_key=key)
+def _models(settings: Settings, env: Mapping[str, str], **names: str) -> tuple[ClaudeModel, ...]:
+    """Make the named models. Only the keys that they need are read."""
     models = []
     for setting, name in names.items():
+        if from_openrouter(name):
+            # The key goes in a header of its own; one for Anthropic is never sent there.
+            client = anthropic.Anthropic(auth_token=secret(env, "OPENROUTER_KEY"), base_url=_OPENROUTER)
+            models.append(OpenRouterModel(name, client, *settings.openrouter_prices[name]))
+            continue
         try:
-            models.append(ClaudeModel(name, client))
+            models.append(ClaudeModel(name, anthropic.Anthropic(api_key=secret(env, "MODEL_KEY"))))
         except UnknownModel:
             raise ConfigError(f"{setting}: this model has no known price") from None
     return tuple(models)
 
 
-def _workshop_models(settings: Settings, key: str) -> tuple[ClaudeModel, ...]:
-    return _models(key, model=settings.model, reviewer_model=settings.reviewer_model)
+def _workshop_models(settings: Settings, env: Mapping[str, str]) -> tuple[ClaudeModel, ...]:
+    return _models(settings, env, author_model=settings.author_model or settings.model,
+                   reviewer_model=settings.reviewer_model)
 
 
 def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
@@ -288,7 +295,7 @@ def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], date
     if not any(app.workshop.enabled for app in settings.apps):
         _log.info("repair: the workshop is switched off")
         return OK
-    author, reviewer = _workshop_models(settings, secret(env, "MODEL_KEY"))
+    author, reviewer = _workshop_models(settings, env)
     try:
         with run_lock(config.database):
             spool.clear(folder)
@@ -529,16 +536,14 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     address = public_url(env)
     # Everything is checked now, not at night.
     password_hash = secret(env, "PASSWORD_HASH")
-    secret(env, "MODEL_KEY")
+    _models(config.settings, env, model=config.settings.model)
     secret(env, "SSH_KEY")
     secret(env, "KNOWN_HOSTS")
     telegram = notifier(env)
     if any(app.workshop.enabled for app in config.settings.apps):
-        _workshop_models(config.settings, "not-used")
+        _workshop_models(config.settings, env)
         if not (spool_root(env) / "requests").is_dir():
             raise ConfigError("KAZIMIESH_SPOOL_DIR: the workshop is on, and this folder has no folder requests")
-    else:
-        _models("not-used", model=config.settings.model)
     try:
         web = WebConfig(
             password_hash,

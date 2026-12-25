@@ -27,7 +27,7 @@ Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign i
 
 ## Install
 
-You need a Linux server with Docker, a proxy with HTTPS in front of it, and an Anthropic API key.
+You need a Linux server with Docker, a proxy with HTTPS in front of it, and an API key of Anthropic or OpenRouter.
 
 1. **Settings.** Create `config/settings.yaml`, and put a copy of the code of every application under `config/`, or mount it there read-only (see `compose.yaml`).
 
@@ -52,7 +52,8 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
 
    | File | Content |
    |---|---|
-   | `model_key` | the Anthropic API key |
+   | `model_key` | the Anthropic API key, or an empty file when every model is one of OpenRouter |
+   | `openrouter_key` | the OpenRouter API key, or an empty file; see [Models](#models) |
    | `password_hash` | the line starting with `$argon2` that `docker compose --profile live run --rm service hash-password` prints |
    | `ssh_key` | a private key without passphrase, used only for this |
    | `known_hosts` | the host keys of your servers, checked by you |
@@ -85,6 +86,25 @@ docker compose --profile live exec service python -m kazimiesh week
 ```
 
 The Polish spelling works too: `python -m kazimierz night` is the same command.
+
+## Models
+
+A Claude model needs only its name. Any other model comes through [OpenRouter](https://openrouter.ai), with a name of the form `maker/model` and the highest price you accept, in dollars per million tokens:
+
+```yaml
+model: claude-sonnet-5-6           # finds the causes
+author_model: maker/model-1.0      # writes the fixes in the workshop; without this line `model` does
+reviewer_model: claude-opus-5-6    # reviews them, and must be another model than the author
+openrouter_prices:
+  maker/model-1.0: {input: 0.15, output: 0.70}
+```
+
+- One model is served by many companies at different prices. A request goes only to those that ask no more than your highest price and do not keep or train on what is sent. When there is none, the run ends with `status_404` or `status_503`.
+- Set the price somewhat above the present one, or a small rise stops the work. What OpenRouter reports as charged counts towards `monthly_limit_usd`; before each call the highest price is reserved.
+- Some makers charge more for very long requests, which your highest price may not cover. So give the OpenRouter key a limit of its own as well.
+- The model must be able to use tools.
+
+When you update from a version without `openrouter_key`, create the file first, empty if you do not use it.
 
 ## Language
 
@@ -200,7 +220,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
       zone: Europe/Warsaw
 ```
 
-`reviewer_model` (default `claude-opus-5-6`) stands beside `model` and must be another one. Both count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
+`reviewer_model` (default `claude-opus-5-6`) stands beside `author_model` (default: `model`) and must be another one; see [Models](#models). All count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
 
 - `code_path` must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date: a change made on an old commit is refused when it no longer joins cleanly.
 - The **tester** must run first; see [Isolation](#isolation).

@@ -118,7 +118,8 @@ class Budget:
         self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int, now: datetime
     ) -> Reply:
         """Make one call, or raise BudgetReached. `prompt_tokens` is an upper bound for the request."""
-        highest = highest_cost(model.name, prompt_tokens, request.max_tokens)
+        price = getattr(model, "price", None)
+        highest = highest_cost(model.name, prompt_tokens, request.max_tokens, price)
         moment = self.moment(now)
         if self.spent(moment) + highest > self._limit:
             raise BudgetReached("budget_reached")
@@ -127,7 +128,7 @@ class Budget:
         booking: tuple | None = lost  # until a cheaper result is certain
         try:
             reply = model.turn(request)
-            booking = (app_id, problem_id, model.name, reply.usage, cost(model.name, reply.usage), moment)
+            booking = (app_id, problem_id, model.name, reply.usage, cost(model.name, reply.usage, price), moment)
             return reply
         except ModelError as error:
             if not error.maybe_billed:

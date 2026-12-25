@@ -3,7 +3,7 @@
 import math
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Protocol, runtime_checkable
 
@@ -64,6 +64,7 @@ class Usage:
     output_tokens: int
     cache_write_tokens: int = 0
     cache_read_tokens: int = 0
+    billed_microusd: int | None = None  # what the service says it charged
 
     @property
     def prompt_tokens(self) -> int:
@@ -95,16 +96,18 @@ class Reply:
 
 @runtime_checkable
 class Model(Protocol):
-    name: str  # a key of PRICES
+    name: str  # a key of PRICES, or the model has a `price` of its own
 
     def turn(self, request: Request) -> Reply:
         """Send the whole conversation and give the next reply, or raise ModelError."""
         ...
 
 
-def cost(model: str, usage: Usage) -> int:
-    """Return the cost in millionths of a dollar, rounded up."""
-    price = _price_of(model, usage.prompt_tokens)
+def cost(model: str, usage: Usage, price: Price | None = None) -> int:
+    """Return the cost in millionths of a dollar, rounded up. `price` is for a model outside PRICES."""
+    if usage.billed_microusd is not None:
+        return usage.billed_microusd
+    price = price or _price_of(model, usage.prompt_tokens)
     return math.ceil(
         usage.input_tokens * price.input
         + usage.cache_write_tokens * price.cache_write
@@ -113,9 +116,9 @@ def cost(model: str, usage: Usage) -> int:
     )
 
 
-def highest_cost(model: str, prompt_tokens: int, max_tokens: int) -> int:
+def highest_cost(model: str, prompt_tokens: int, max_tokens: int, price: Price | None = None) -> int:
     """Return the cost when nothing comes from the cache and the whole answer is used."""
-    return cost(model, Usage(0, max_tokens, cache_write_tokens=prompt_tokens))
+    return cost(model, Usage(0, max_tokens, cache_write_tokens=prompt_tokens), price)
 
 
 def _price_of(model: str, prompt_tokens: int) -> Price:
@@ -132,9 +135,12 @@ class ClaudeModel:
     _WAITS_S = (5, 30)
     # These are about the content of one request. All others, also a refused key, concern every request.
     _ONE_REQUEST = (400, 413, 422)
+    price: Price | None = None  # it stands in PRICES
+    _extra: Mapping[str, Any] | None = None  # what the service takes beside the documented request
 
     def __init__(self, name: str, client: anthropic.Anthropic, *, sleep: Callable[[float], None] = time.sleep):
-        _price_of(name, 0)
+        if self.price is None:
+            _price_of(name, 0)
         self.name = name
         # The client's own retries are off: it would also repeat a request whose answer was lost,
         # which may be billed again without anyone counting it.
@@ -154,6 +160,7 @@ class ClaudeModel:
                     cache_control={"type": "ephemeral"},
                     thinking={"type": "adaptive"},
                     output_config={"effort": "medium"},
+                    extra_body=self._extra,
                 )
             except anthropic.APIConnectionError as error:
                 never_sent = isinstance(error.__cause__, (httpx2.ConnectError, httpx2.ConnectTimeout))
@@ -171,7 +178,53 @@ class ClaudeModel:
             except (anthropic.AnthropicError, ValueError):
                 raise ModelError("bad_answer", maybe_billed=True) from None
             else:
-                return _reply(message)
+                return self._read(message)
+
+    def _read(self, message: anthropic.types.Message) -> Reply:
+        return _reply(message)
+
+
+class OpenRouterModel(ClaudeModel):
+    """Any model of OpenRouter, which takes the same requests as Anthropic.
+
+    Many companies serve one model there, each at its own price. So the owner names the highest
+    price, and the request goes only to those that ask no more and keep no data."""
+
+    def __init__(
+        self, name: str, client: anthropic.Anthropic, input_usd: Decimal, output_usd: Decimal, *,
+        sleep: Callable[[float], None] = time.sleep,
+    ):
+        # Writing to the cache may cost a quarter more than reading; a cheaper read is not relied on.
+        self.price = Price(input_usd, input_usd * Decimal("1.25"), input_usd, output_usd)
+        self._extra = {"provider": {
+            "max_price": {"prompt": f"{input_usd:f}", "completion": f"{output_usd:f}", "request": "0"},
+            "zdr": True,
+            "data_collection": "deny",
+        }}
+        super().__init__(name, client, sleep=sleep)
+
+    def _read(self, message: anthropic.types.Message) -> Reply:
+        try:
+            reply = _reply(message)
+            billed = _billed(message.usage)
+        except (AttributeError, TypeError, ValueError, ArithmeticError):
+            # An error can come with the status of a success; then the parts of an answer are missing.
+            raise ModelError("bad_answer", maybe_billed=True) from None
+        if billed is None and not (reply.usage.prompt_tokens and reply.usage.output_tokens):
+            raise ModelError("bad_answer", maybe_billed=True)  # its cost would be unknown
+        return replace(reply, usage=replace(reply.usage, billed_microusd=billed))
+
+
+def _billed(usage: Any) -> int | None:
+    """Return the charge that OpenRouter reports, in millionths of a dollar, rounded up."""
+    given = getattr(usage, "cost", None)
+    # With a key of the model's maker behind OpenRouter, the maker charges as well.
+    if given is None or getattr(usage, "is_byok", False):
+        return None
+    charge = Decimal(str(given))
+    if not charge.is_finite() or charge < 0:
+        return None
+    return math.ceil(charge * 1_000_000)
 
 
 def _reply(message: anthropic.types.Message) -> Reply:

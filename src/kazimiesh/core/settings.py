@@ -1,7 +1,8 @@
 """Application settings, read from YAML, and the paths that are treated as sensitive."""
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from datetime import time
 from decimal import Decimal
 from fnmatch import fnmatchcase
@@ -65,7 +66,10 @@ class Settings:
     problems_per_diagnosis: int = 3
     monthly_limit_usd: Decimal = Decimal("10")
     model: str = "claude-sonnet-5-6"         # used for the diagnosis
-    reviewer_model: str = "claude-opus-5-6"  # reads what `model` wrote, so it must be another one
+    author_model: str | None = None          # writes the fixes; None: `model` does
+    reviewer_model: str = "claude-opus-5-6"  # reads what the author wrote, so it must be another one
+    # The highest price of each model of OpenRouter: dollars per million tokens in and out.
+    openrouter_prices: Mapping[str, tuple[Decimal, Decimal]] = field(default_factory=dict)
     night_at: time = time(2, 30)             # UTC, every night
     diagnosis_day: int = 0                   # 0 is Monday
     diagnosis_at: time = time(5, 0)          # UTC
@@ -87,6 +91,8 @@ _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _HOUR = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
 _APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# maker/model. An ending such as ":online" would add paid extras or change the price.
+_OPENROUTER_MODEL = re.compile(r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*")
 # These two become arguments of ssh, so they must not start with "-".
 _SSH_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:-]{0,252}")
 
@@ -112,8 +118,8 @@ def load_settings(text: str) -> Settings:
         data,
         "settings",
         required=("apps",),
-        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model", "reviewer_model",
-                  "night_at", "diagnosis_at"),
+        optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model", "author_model",
+                  "reviewer_model", "openrouter_prices", "night_at", "diagnosis_at"),
     )
     if not isinstance(data["apps"], list) or not data["apps"]:
         raise SettingsError("apps: expected a list with at least one application")
@@ -127,9 +133,13 @@ def load_settings(text: str) -> Settings:
             values[key] = _integer(data[key], key, 1)
     if "monthly_limit_usd" in data:
         values["monthly_limit_usd"] = _cost(data["monthly_limit_usd"], "monthly_limit_usd")
-    for key in ("model", "reviewer_model"):
+    if "openrouter_prices" in data:
+        values["openrouter_prices"] = _prices(data["openrouter_prices"])
+    for key in ("model", "author_model", "reviewer_model"):
         if key in data:
             values[key] = _text(data[key], key)
+            if from_openrouter(values[key]) and values[key] not in values.get("openrouter_prices", {}):
+                raise SettingsError(f"{key}: a model of OpenRouter needs its highest price in openrouter_prices")
     if "night_at" in data:
         values["night_at"] = _hour(data["night_at"], "night_at")
     if "diagnosis_at" in data:
@@ -139,9 +149,33 @@ def load_settings(text: str) -> Settings:
         values["diagnosis_day"] = _DAYS.index(day)
         values["diagnosis_at"] = _hour(hour, "diagnosis_at")
     settings = Settings(apps=apps, **values)
-    if any(app.workshop.enabled for app in apps) and settings.model == settings.reviewer_model:
-        raise SettingsError("reviewer_model: expected another model than model")
+    author = settings.author_model or settings.model
+    if any(app.workshop.enabled for app in apps) and _bare(author) == _bare(settings.reviewer_model):
+        raise SettingsError("reviewer_model: expected another model than the one that writes the fixes")
     return settings
+
+
+def from_openrouter(model: str) -> bool:
+    """Whether the name is one of OpenRouter, maker/model."""
+    return "/" in model
+
+
+def _bare(model: str) -> str:
+    """The same for one model, whether it is reached directly or through OpenRouter."""
+    return model.rpartition("/")[2].replace(".", "-")
+
+
+def _prices(given: object) -> dict[str, tuple[Decimal, Decimal]]:
+    if not isinstance(given, dict):
+        raise SettingsError("openrouter_prices: expected a mapping")
+    prices = {}
+    for name, price in given.items():
+        if not isinstance(name, str) or not _OPENROUTER_MODEL.fullmatch(name):
+            raise SettingsError("openrouter_prices: expected names such as maker/model-1.0")
+        where = f"openrouter_prices.{name}"
+        price = _mapping(price, where, required=("input", "output"), optional=())
+        prices[name] = (_cost(price["input"], f"{where}.input"), _cost(price["output"], f"{where}.output"))
+    return prices
 
 
 def _hour(value: object, where: str) -> time:

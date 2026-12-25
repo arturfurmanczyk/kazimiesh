@@ -34,11 +34,12 @@ services:
       KAZIMIESH_TELEGRAM_CHAT_ID: "${KAZIMIESH_TELEGRAM_CHAT_ID:-}"
       TRUSTED_PROXY: "${TRUSTED_PROXY:-}"
       KAZIMIESH_MODEL_KEY_FILE: /run/secrets/model_key
+      KAZIMIESH_OPENROUTER_KEY_FILE: /run/secrets/openrouter_key
       KAZIMIESH_PASSWORD_HASH_FILE: /run/secrets/password_hash
       KAZIMIESH_SSH_KEY_FILE: /run/secrets/ssh_key
       KAZIMIESH_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
       KAZIMIESH_TELEGRAM_TOKEN_FILE: /run/secrets/telegram_token
-    secrets: [model_key, password_hash, ssh_key, known_hosts, telegram_token]
+    secrets: [model_key, openrouter_key, password_hash, ssh_key, known_hosts, telegram_token]
     # Only this computer: the proxy with HTTPS in front of it is what others reach.
     ports: ["127.0.0.1:${KAZIMIESH_PORT_ON_HOST:-8000}:8000"]
     volumes:
@@ -52,6 +53,8 @@ volumes:
 
 secrets:
   model_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/model_key"}
+  # An empty file when no model of OpenRouter is used.
+  openrouter_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/openrouter_key"}
   password_hash: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/password_hash"}
   ssh_key: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/ssh_key"}
   known_hosts: {file: "${KAZIMIESH_SECRETS_DIR:-./secrets}/known_hosts"}

@@ -6,11 +6,12 @@ from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
 
 import pytest
-from service_helpers import SECRETS, clock, environment, with_telegram
+from service_helpers import SECRETS, SETTINGS, clock, environment, with_telegram
 
 from kazimiesh import __main__ as command_line
 from kazimiesh import service
 from kazimiesh.core.db import connect
+from kazimiesh.core.settings import load_settings
 
 
 def test_the_code_path_becomes_absolute(tmp_path):
@@ -180,3 +181,29 @@ def test_a_start_with_a_wrong_clock_does_not_stop_the_schedule(tmp_path):
         wrong = real + timedelta(days=365)
         service._finish(conn, service._start(conn, job, wrong), wrong)
         assert service.is_due(conn, job, config, real + timedelta(days=1))
+
+
+OPENROUTER = "openrouter_prices: {maker/model-1.0: {input: 0.15, output: 0.7}}\n"
+
+
+def test_each_model_gets_only_the_key_of_its_service(tmp_path):
+    env = environment(tmp_path)
+    (tmp_path / "OPENROUTER_KEY").write_text("marker-openrouter-key\n", encoding="utf-8")
+    env["KAZIMIESH_OPENROUTER_KEY_FILE"] = str(tmp_path / "OPENROUTER_KEY")
+    settings = load_settings(SETTINGS + OPENROUTER + "author_model: maker/model-1.0\n")
+    author, reviewer = service._workshop_models(settings, env)
+    assert (author.name, reviewer.name) == ("maker/model-1.0", "claude-opus-5-6")
+    assert author._client.auth_headers == {"Authorization": "Bearer marker-openrouter-key"}
+    assert str(author._client.base_url).startswith("https://openrouter.ai/api")
+    assert SECRETS["MODEL_KEY"] in str(reviewer._client.auth_headers)
+    assert "openrouter" not in str(reviewer._client.auth_headers) + str(reviewer._client.base_url)
+
+
+def test_only_the_keys_in_use_are_needed(tmp_path):
+    env = environment(tmp_path)
+    settings = load_settings(SETTINGS + OPENROUTER + "model: maker/model-1.0\n")
+    with pytest.raises(service.ConfigError, match="KAZIMIESH_OPENROUTER_KEY_FILE is not set"):
+        service._models(settings, env, model=settings.model)
+    env |= {"KAZIMIESH_OPENROUTER_KEY_FILE": env["KAZIMIESH_MODEL_KEY_FILE"]}
+    del env["KAZIMIESH_MODEL_KEY_FILE"]
+    assert service._models(settings, env, model=settings.model)[0].name == "maker/model-1.0"

@@ -236,3 +236,37 @@ def test_the_reviewer_must_be_another_model():
     assert load_settings(APP + "}" + same).model == "claude-opus-5-6"
     with pytest.raises(SettingsError, match="reviewer_model"):
         load_settings(APP + ", workshop: {enabled: true}}" + same)
+
+
+PRICE = "\nopenrouter_prices: {maker/model-1.0: {input: 0.15, output: 0.7}}\n"
+
+
+def test_a_model_of_openrouter_may_do_any_of_the_work():
+    settings = load_settings(APP + ", workshop: {enabled: true}}" + PRICE + "author_model: maker/model-1.0\n")
+    assert settings.author_model == "maker/model-1.0" and settings.model == "claude-sonnet-5-6"
+    assert settings.openrouter_prices == {"maker/model-1.0": (Decimal("0.15"), Decimal("0.7"))}
+    for key in ("model", "reviewer_model"):
+        assert getattr(load_settings(APP + "}" + PRICE + f"{key}: maker/model-1.0\n"), key) == "maker/model-1.0"
+
+
+@pytest.mark.parametrize("key", ["model", "author_model", "reviewer_model"])
+def test_a_model_of_openrouter_needs_its_highest_price(key):
+    with pytest.raises(SettingsError, match=key):
+        load_settings(APP + "}" + PRICE + f"{key}: maker/other\n")
+
+
+@pytest.mark.parametrize("prices", [
+    "[]", "{claude-opus-5-6: {input: 1, output: 1}}", "{'maker/model:online': {input: 1, output: 1}}",
+    "{'~maker/model': {input: 1, output: 1}}", "{maker/model: {input: 1}}", "{maker/model: {input: -1, output: 1}}",
+    "{maker/model: 1}",
+])
+def test_unclear_prices_are_refused(prices):
+    with pytest.raises(SettingsError, match="openrouter_prices"):
+        load_settings(APP + "}\nopenrouter_prices: " + prices)
+
+
+def test_the_same_model_through_openrouter_is_not_another_reviewer():
+    text = (APP + ", workshop: {enabled: true}}\nopenrouter_prices: {anthropic/claude-opus-5.6: {input: 5, output: 25}}"
+            "\nauthor_model: anthropic/claude-opus-5.6\n")
+    with pytest.raises(SettingsError, match="reviewer_model"):
+        load_settings(text)

@@ -5,7 +5,7 @@ import pytest
 
 from kazimiesh.core.db import SCHEMA_VERSION, connect, transaction
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
-from kazimiesh.diagnosis.model import ModelError, Reply, Request, Usage
+from kazimiesh.diagnosis.model import ModelError, Price, Reply, Request, Usage
 
 NOW = datetime(2026, 1, 31, 2, tzinfo=UTC)
 REQUEST = Request("s", (), [], 100)  # at most 1000 for output; 1000 prompt tokens cost at most 2500
@@ -199,3 +199,23 @@ def test_a_free_failure_leaves_no_reservation(conn):
     with pytest.raises(ModelError):
         call(budget, Fake(ModelError("status_529")))
     assert budget.spent(NOW) == 0
+
+
+class OwnPrice(Fake):
+    name = "maker/model-1.0"
+    price = Price(Decimal(1), Decimal("1.25"), Decimal(1), Decimal(2))
+
+
+def test_a_model_with_a_price_of_its_own_keeps_the_limit(conn):
+    # At most 1000 * 1.25 + 100 * 2.
+    with pytest.raises(BudgetReached):
+        call(Budget(conn, Decimal("0.001449")), OwnPrice(reply()))
+    budget = Budget(conn, Decimal("0.00145"))
+    call(budget, OwnPrice(reply()))
+    assert budget.spent(NOW) == 1200
+
+
+def test_what_the_service_charged_is_booked(conn):
+    budget = Budget(conn, Decimal(1))
+    call(budget, OwnPrice(reply(billed_microusd=7)))
+    assert budget.spent(NOW) == 7
