@@ -3,5 +3,6 @@
 !requirements.lock
 !requirements-test.lock
 !src/kazimiesh
+!src/kazimierz
 **/__pycache__
 **/*.pyc

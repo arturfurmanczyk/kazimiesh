@@ -39,6 +39,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends openssh-client \
     && rm -rf /var/lib/apt/lists/*
 COPY src/kazimiesh /app/src/kazimiesh
+COPY src/kazimierz /app/src/kazimierz
 # A new named volume takes the owner of the folder in the image.
 RUN mkdir /data /release && chown app:app /data /release && python -m compileall -q /app/src
 ENV PYTHONPATH=/app/src KAZIMIESH_BIND=0.0.0.0

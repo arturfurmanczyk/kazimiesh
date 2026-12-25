@@ -84,6 +84,8 @@ docker compose --profile live exec service python -m kazimiesh night
 docker compose --profile live exec service python -m kazimiesh week
 ```
 
+The Polish spelling works too: `python -m kazimierz night` is the same command.
+
 ## Language
 
 `KAZIMIESH_LANGUAGE=pl` or `en` (the default) is the language of new cards, work orders and the Telegram message; it works for the demo too. A card keeps the language it was written in. The language button in the panel changes only the panel: its labels and buttons, not the texts of the cards.
