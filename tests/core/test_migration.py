@@ -6,7 +6,7 @@ import pytest
 from kazimiesh.core import db
 from kazimiesh.core.db import DatabaseError, connect
 
-V3 = (Path(__file__).parent / "data" / "schema_v3.sql").read_text(encoding="utf-8")
+V3 = (Path(__file__).parent / "fixtures" / "schema_v3.sql").read_text(encoding="utf-8")
 TIME = "2026-01-31T02:00:00Z"
 
 
