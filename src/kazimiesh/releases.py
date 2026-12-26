@@ -125,9 +125,15 @@ class ReleasePart:
                 return
             view = self._store.view(app.id, view.change.commit)  # an earlier release took its time
             card = self._cards.get(view.change.card_id)
-            unasked = app.autonomy == 3 and view.answer is None and view.code != Code.NOT_APPROVED
-            if (not view.decidable or view.steps or not (view.answer == Order.APPROVE or unasked)
-                    or card.status != CardStatus.IN_REPAIR or card.release_day or card.release_version):
+            if (not view.decidable or view.steps or card.status != CardStatus.IN_REPAIR or card.release_day
+                    or card.release_version):
+                continue
+            if view.answer is None and view.code == Code.NOT_APPROVED:
+                # Again, for the process may have died before it was written. It is sent once.
+                self._messages.write(f"change {view.id}", card.id, READY)
+                continue
+            unasked = app.autonomy == 3 and view.answer is None
+            if view.answer != Order.APPROVE and not unasked:
                 continue
             if unasked and not self._automation(app).configured:  # the gate says the same; this saves the way there
                 self._store.record_try(view, Code.NOT_APPROVED, self._clock())

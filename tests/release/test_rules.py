@@ -156,7 +156,7 @@ def test_links_removed_files_and_old_tests_wait(file):
     "import socket", "cena = 1", "hasło", "numer klienta", "unitTax",
     "@requires_auth", "@staff_only", "user.role == 1", "can_edit(x)", "cookie", "first_name", "nazwisko", "vat = 1",
     "netto * 1.23", "models.CharField()", "x.delete()", "requests.post(x)", "urllib.request", "os.remove(x)", "sys.exit(0)",
-    "logger.info(x)", "print(x)", "raise Forbidden", "user_can_edit(x)", "fee = 1", "row.save()", "p.write_text(x)",
+    "logger.info(x)", "print(x)", "raise Forbidden", "user_can_edit(x)", "userCanEdit(x)", "canEdit(x)", "owner_id", "csrf", "@public", "p.bulk_create(x)", "fee = 1", "row.save()", "p.write_text(x)",
     "\\u0065val(x)", "\uff45val(x)", "\uff50rice = 2", "\u0440rice = 2"])
 def test_words_that_always_wait(line):
     assert of_change(patch=PATCH.replace("new", line)) == {"plain_text"}
