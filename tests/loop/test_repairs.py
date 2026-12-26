@@ -7,10 +7,11 @@ import pytest
 from change_helpers import APP, MATERIAL, NOW, add_card, cards_of, change, commit
 
 from kazimiesh import repairs
+from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.db import connect
 from kazimiesh.core.settings import Settings, WorkshopSettings
-from kazimiesh.core.types import Decision
+from kazimiesh.core.types import CardKind, Decision
 from kazimiesh.core.version import engine_version
 from kazimiesh.workshop import talk
 from kazimiesh.workshop.repair import Outcome
@@ -78,6 +79,13 @@ def test_only_approved_cards_are_taken_and_each_once(world):
     assert world.run() == "ready"
     assert world.run() is None and world.run(days=40) is None and world.asked == 1
     assert SqliteChanges(world.conn).of_card(card.id)[0].decidable and world.told() == ["change_ready"]
+
+
+def test_a_card_that_asks_for_data_is_taken_too(world):
+    card = add_card(world.conn, kind=CardKind.NEEDS_DATA)
+    assert ChangeDesk(world.conn, ON).workshop_takes(card) and not ChangeDesk(world.conn, OFF).workshop_takes(card)
+    world.outcomes = [("ready", "b")]
+    assert world.run() == "ready" and world.told() == ["change_ready"]
 
 
 def test_a_card_released_by_hand_is_left_alone(world):

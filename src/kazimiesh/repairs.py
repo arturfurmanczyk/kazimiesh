@@ -18,7 +18,7 @@ from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import UNFINISHED
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.settings import AppSettings, Settings
-from kazimiesh.core.types import Card, CardKind, CardStatus
+from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.version import engine_version
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import Model
@@ -58,7 +58,7 @@ def next_card(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Ca
     if not apps:
         return None
     for card in SqliteCards(conn, SqliteQueue(conn, settings), settings).list(CardStatus.IN_REPAIR):
-        if (card.app_id in apps and card.draft.kind == CardKind.FIX
+        if (card.app_id in apps
                 and card.release_version is None and card.release_day is None
                 and _waits(conn, card, apps[card.app_id], now)):
             return card

@@ -13,7 +13,7 @@ from kazimiesh.core.settings import AppSettings, Source
 from kazimiesh.core.types import Card, CardDraft, CardKind, CardStatus, Confidence, Promise, Risk
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
-from kazimiesh.workshop.repair import Workshop
+from kazimiesh.workshop.repair import Workshop, _edited
 from kazimiesh.workshop.runner import RunnerError, RunResult
 from kazimiesh.workshop.talk import yes
 
@@ -156,6 +156,39 @@ def test_a_refused_attempt_is_explained_and_tried_again(shop, tmp_path, first, r
     assert not (tmp_path / "outside.py").exists()
 
 
+def edit(old, new, path="shop/cart.py", **more):
+    return use("submit_change", {
+        "edits": [{"path": path, "old_text": old, "new_text": new}], "files": [],
+        "tests": [{"path": "tests/test_quantity.py", "content": NEW_TEST}], **more})
+
+
+def test_a_file_can_be_changed_by_its_pieces(shop, git):
+    outcome = shop.repair([edit("price for price, _", "price * count for price, count")], [verdict()])
+    assert outcome.reason == "ready" and outcome.change.files == ("shop/cart.py", "tests/test_quantity.py")
+    assert "price * count" in git(outcome.path, "show", f"{outcome.change.commit}:shop/cart.py")
+
+
+@pytest.mark.parametrize("wrong, reason", [
+    (edit("no such text", "x"), "edit_not_found"),
+    (edit("price", "x"), "edit_not_unique"),
+    (edit("a", "b", path="shop/missing.py"), "edit_not_found"),
+    (edit("a", "b", path=".env"), "hidden_path"),
+    (edit("a", "b", path="../outside.py"), "bad_path"),
+    (edit("a", "b", path="tests/test_cart.py"), "fix_in_tests"),
+    (edit("", "b"), "bad_submission"),
+    (edit("sum(", "x", files=[{"path": "shop/cart.py", "content": "x"}]), "bad_submission"),
+])
+def test_a_wrong_edit_writes_nothing_and_is_tried_again(shop, wrong, reason):
+    outcome = shop.repair([wrong, submit()], [verdict()])
+    assert outcome.reason == "ready" and outcome.attempts == 2
+    assert last_result(shop.author).startswith(reason)
+
+
+def test_an_edit_keeps_the_ends_of_lines(tmp_path):
+    (tmp_path / "a.py").write_bytes(b"one\r\ntwo\r\nthree\r\n")
+    assert _edited(tmp_path, "a.py", [("one\ntwo", "1\n2"), ("2", "zwei")]) == "1\r\nzwei\r\nthree\r\n"
+
+
 def test_the_same_path_twice_is_refused(shop):
     double = use("submit_change", {
         "files": [{"path": "shop/cart.py", "content": "a"}, {"path": "shop/cart.py", "content": "b"}],
@@ -249,10 +282,20 @@ def test_answers_without_a_submission_end_the_run(shop):
     assert outcome.reason == "no_submission" and outcome.attempts == 0
 
 
+def test_a_card_that_asks_for_data_is_carried_out_and_both_models_know_what_it_is_for(shop):
+    outcome = shop.repair([submit()], [verdict()], given=card(kind=CardKind.NEEDS_DATA))
+    assert outcome.reason == "ready" and shop.store.saved[0].releasable
+    for model in (shop.author, shop.reviewer):
+        told = model.requests[0].messages[0]["content"]
+        assert "only\nrecords what the card asks for" in told and "removing the named cause" not in told
+    shop.repair([submit()], [verdict()])
+    assert "removing the named cause" in shop.reviewer.requests[0].messages[0]["content"]
+
+
 @pytest.mark.parametrize("given", [
-    card(status=CardStatus.OPEN), card(kind=CardKind.NEEDS_DATA), card(app_id="other-shop"),
+    card(status=CardStatus.OPEN), card(app_id="other-shop"),
 ])
-def test_only_an_approved_fix_card_of_this_application_is_repaired(shop, given):
+def test_only_an_approved_card_of_this_application_is_repaired(shop, given):
     with pytest.raises(ValueError):
         shop.repair([], given=given)
 

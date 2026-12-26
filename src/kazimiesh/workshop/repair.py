@@ -23,7 +23,7 @@ from pathlib import Path
 
 from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, is_migration
 from kazimiesh.core.settings import AppSettings, is_sensitive
-from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
+from kazimiesh.core.types import Card, CardStatus, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, without_line
 from kazimiesh.diagnosis.model import Model, ModelError, Reply
@@ -98,8 +98,8 @@ class Workshop:
         """Write, test and review a fix of `card` on a clone of `source` at `base_commit`.
 
         A change that reached a commit is saved, releasable or not."""
-        if card.status != CardStatus.IN_REPAIR or card.draft.kind != CardKind.FIX:
-            raise ValueError("only an approved fix is repaired")
+        if card.status != CardStatus.IN_REPAIR:
+            raise ValueError("only an approved card is repaired")
         if card.app_id != app.id:
             raise ValueError("the card is of another application")
         folder = self._root / app.id / f"card-{card.id}-{uuid.uuid4().hex[:8]}"
@@ -205,16 +205,25 @@ class Workshop:
         """Try one submission. Give the reason code and the text for the author."""
         parsed = talk.submission(given)
         if parsed is None:
-            return _refused("bad_submission", "Each file needs one path and its whole content.")
-        files, tests = parsed
+            return _refused("bad_submission", "Each file needs one path, and either edits or its whole content.")
+        edits, files, tests = parsed
+        tree, hiding = run.copy.tree(), Hiding.of(run.app)
         try:
-            check(files, tests, run.copy.tree(), run.rules, Hiding.of(run.app))
+            # The paths before anything is read: an answer about an edit tells what stands in the file.
+            check({**files, **dict.fromkeys(edits, "")}, tests, tree, run.rules, hiding)
         except Refused as error:
             return _refused(str(error), "Nothing was written.")
         run.copy.reset()
         run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
-        if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, files) if place.is_file()):
+        if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, [*files, *edits])
+               if place.is_file()):
             return _refused("hidden_path", "Nothing was written.")
+        try:
+            files = {**files, **{path: _edited(run.copy.path, path, pairs) for path, pairs in edits.items()}}
+            check(files, tests, tree, run.rules, hiding)
+        except Refused as error:
+            return _refused(str(error), "Nothing was written. Each old_text must stand in the file exactly once, as"
+                            " read_file shows it, without the line numbers.")
         new_tests = tuple(tests)
 
         run.copy.write(tests)
@@ -269,6 +278,23 @@ def _risk(run: _Run, files: Sequence[str]) -> Risk:
     opinion = max(draft.risk, Risk.LOW if named.issuperset(changed) else Risk.MEDIUM, key=list(Risk).index)
     return decide_risk(run.app, CodeReader(run.copy.path, Hiding.of(run.app)), changed, (),
                        changes_existing_test=False, opinion=opinion)
+
+
+def _edited(root: Path, path: str, pairs: Sequence[tuple[str, str]]) -> str:
+    """Give the text of a file, whose path was checked, after the edits."""
+    try:
+        text = root.joinpath(path).read_bytes().decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        raise Refused("edit_not_found") from None
+    windows = "\r\n" in text  # the author sees and writes plain ends of lines
+    for old, new in pairs:
+        if windows:
+            old, new = (part.replace("\r\n", "\n").replace("\n", "\r\n") for part in (old, new))
+        found = text.count(old)
+        if found != 1:
+            raise Refused("edit_not_unique" if found else "edit_not_found")
+        text = text.replace(old, new)
+    return text
 
 
 def _refused(reason: str, detail: str) -> tuple[str, str]:

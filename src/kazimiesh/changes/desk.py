@@ -8,7 +8,7 @@ from datetime import datetime
 
 from kazimiesh.changes.store import ChangeView, SqliteChanges
 from kazimiesh.core.settings import AppSettings, Settings, is_sensitive
-from kazimiesh.core.types import Card, CardKind, CardStatus, NotAllowed
+from kazimiesh.core.types import Card, CardStatus, NotAllowed
 from kazimiesh.repairs import given_up, passes, runs_since_order
 
 # Reasons with a text of their own; all others are proposals that broke a rule for files.
@@ -41,7 +41,7 @@ class ChangeDesk:
 
     def workshop_takes(self, card: Card) -> bool:
         app = self._app(card.app_id)
-        return bool(app and app.workshop.enabled and card.draft.kind == CardKind.FIX
+        return bool(app and app.workshop.enabled
                     and not card.release_version and not card.release_day)
 
     def has_changes(self, card: Card) -> bool:

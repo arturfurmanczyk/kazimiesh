@@ -32,14 +32,16 @@ def cards_of(conn, settings=SETTINGS):
     return SqliteCards(conn, SqliteQueue(conn, settings), settings)
 
 
-def add_card(conn, *, name="cart.add", decision=Decision.YES, risk=Risk.LOW, settings=SETTINGS, now=NOW):
+def add_card(conn, *, name="cart.add", decision=Decision.YES, risk=Risk.LOW, settings=SETTINGS, now=NOW, kind=CardKind.FIX):
     with transaction(conn):
         problem = conn.execute(
             "INSERT INTO problems (app_id, fingerprint, kind, operation, error_type, first_seen)"
             " VALUES ('demo-shop', ?, 'error_rate', ?, 'internal_error', '2026-01-01')", (name, name)).lastrowid
-    draft = CardDraft(problem_id=problem, kind=CardKind.FIX, evidence="Totals are too low.", cause="Quantity ignored.",
-                      cause_location="shop/cart.py:2", confidence=Confidence.HIGH, fix="Multiply by the quantity.",
-                      risk=risk, promise=Promise(0.01))
+    known = kind == CardKind.FIX
+    draft = CardDraft(problem_id=problem, kind=kind, evidence="Totals are too low.",
+                      cause="Quantity ignored." if known else None, cause_location="shop/cart.py:2" if known else None,
+                      confidence=Confidence.HIGH if known else None, fix="Multiply by the quantity.",
+                      risk=risk, promise=Promise(0.01) if known else None)
     cards = cards_of(conn, settings)
     card = cards.create("demo-shop", draft, now)
     return cards.decide(card.id, decision, now) if decision else card
