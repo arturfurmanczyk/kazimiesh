@@ -6,13 +6,15 @@ import pytest
 from kazimiesh.core import db
 from kazimiesh.core.db import DatabaseError, connect
 
-V3 = (Path(__file__).parent / "fixtures" / "schema_v3.sql").read_text(encoding="utf-8")
+OLD = {version: (Path(__file__).parent / "fixtures" / f"schema_v{version}.sql").read_text(encoding="utf-8")
+       for version in (3, 4)}
+both = pytest.mark.parametrize("version", OLD)
 TIME = "2026-01-31T02:00:00Z"
 
 
-def old_database(path):
+def old_database(path, version=3):
     conn = sqlite3.connect(path)
-    conn.executescript(V3 + "\nPRAGMA user_version = 3; PRAGMA journal_mode = WAL;")
+    conn.executescript(OLD[version] + f"\nPRAGMA user_version = {version}; PRAGMA journal_mode = WAL;")
     conn.execute(
         "INSERT INTO problems (app_id, fingerprint, kind, first_seen) VALUES ('demo-shop', 'f', 'error_volume', '2026-01-30')"
     )
@@ -30,18 +32,27 @@ def columns(conn):
     return {t: [tuple(r)[1:] for r in conn.execute(f"PRAGMA table_info({t})")] for t in tables}
 
 
-def test_an_old_database_is_converted_and_keeps_its_cards(tmp_path):
-    old_database(tmp_path / "p.db")
+@both
+def test_an_old_database_is_converted_and_keeps_its_cards(tmp_path, version):
+    old_database(tmp_path / "p.db", version)
     conn = connect(tmp_path / "p.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 4
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
     assert conn.execute("SELECT decision, note FROM decisions").fetchone()[:] == ("yes", None)
     conn.close()
 
 
-def test_a_converted_database_has_the_columns_of_a_new_one(tmp_path):
-    old_database(tmp_path / "old.db")
+def rules(conn):
+    """The triggers and indexes, and the whole text of the tables that were added since version 4."""
+    added = ("app_pauses", "automation_switches", "automatic_decisions")
+    return {r[0]: " ".join(r[1].split()) for r in conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE sql IS NOT NULL AND (type != 'table' OR name IN (?, ?, ?))", added)}
+
+
+@both
+def test_a_converted_database_has_the_columns_and_rules_of_a_new_one(tmp_path, version):
+    old_database(tmp_path / "old.db", version)
     converted, fresh = connect(tmp_path / "old.db"), connect(tmp_path / "new.db")
-    assert columns(converted) == columns(fresh)
+    assert columns(converted) == columns(fresh) and rules(converted) == rules(fresh)
     converted.close()
     fresh.close()
 
@@ -59,10 +70,32 @@ def test_the_converted_database_refuses_what_a_new_one_refuses(tmp_path):
     conn.close()
 
 
+@both
+def test_a_conversion_switches_nothing_on(tmp_path, version):
+    old_database(tmp_path / "p.db", version)
+    conn = connect(tmp_path / "p.db")
+    for table in ("app_pauses", "automation_switches", "automatic_decisions"):
+        assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
+    conn.close()
+
+
+@pytest.mark.parametrize("table", ["app_pauses", "automation_switches", "automatic_decisions"])
+def test_what_was_decided_cannot_be_changed(tmp_path, table):
+    old_database(tmp_path / "p.db", 4)
+    conn = connect(tmp_path / "p.db")
+    conn.execute("INSERT INTO app_pauses VALUES (1, 'demo-shop', 1, 'owner', ?)", (TIME,))
+    conn.execute("INSERT INTO automation_switches VALUES (1, 'demo-shop', 1, 'owner', 0, 0, ?)", (TIME,))
+    conn.execute("INSERT INTO automatic_decisions VALUES (1, 'demo-shop', 1, NULL, 'asked', '{}', 'v', ?)", (TIME,))
+    for words in (f"UPDATE {table} SET app_id = 'x'", f"DELETE FROM {table}"):
+        with pytest.raises(sqlite3.IntegrityError, match="append-only"):
+            conn.execute(words)
+    conn.close()
+
+
 def test_a_copy_of_the_old_database_is_made_first(tmp_path):
     old_database(tmp_path / "p.db")
     connect(tmp_path / "p.db").close()
-    kept = tmp_path / "p.db.before-v4"
+    kept = tmp_path / "p.db.before-v5"
     copy = sqlite3.connect(kept)
     assert copy.execute("PRAGMA user_version").fetchone()[0] == 3
     assert copy.execute("SELECT count(*) FROM cards").fetchone()[0] == 1
@@ -71,10 +104,10 @@ def test_a_copy_of_the_old_database_is_made_first(tmp_path):
 
 def test_an_older_copy_is_never_overwritten(tmp_path):
     old_database(tmp_path / "p.db")
-    (tmp_path / "p.db.before-v4").write_bytes(b"precious")
+    (tmp_path / "p.db.before-v5").write_bytes(b"precious")
     connect(tmp_path / "p.db").close()
-    assert (tmp_path / "p.db.before-v4").read_bytes() == b"precious"
-    assert (tmp_path / "p.db.before-v4-2").is_file()
+    assert (tmp_path / "p.db.before-v5").read_bytes() == b"precious"
+    assert (tmp_path / "p.db.before-v5-2").is_file()
 
 
 def test_nothing_changes_when_the_copy_cannot_be_made(tmp_path, monkeypatch):

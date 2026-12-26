@@ -8,7 +8,6 @@ from enum import StrEnum
 
 from kazimiesh.core.changes import ReadyChange, is_migration
 from kazimiesh.core.settings import AppSettings, is_sensitive
-from kazimiesh.core.types import Risk
 from kazimiesh.diagnosis.code import Hiding, is_secret_name
 from kazimiesh.diagnosis.risk import is_test
 
@@ -49,22 +48,22 @@ class Code(StrEnum):
 class ChangedFile:
     path: str
     added: bool = False
-    special: bool = False  # a link or a module: its path does not say what it changes
+    # A link, a module, or a file that was removed or got other rights: its path does not say all.
+    special: bool = False
 
 
 def refusal(
     app: AppSettings, change: ReadyChange | None, commit: str, files: Sequence[ChangedFile], *, approved: bool
 ) -> Code | None:
-    """`files` come from the diff between the two commits of the change."""
+    """`files` come from the diff between the two commits of the change.
+
+    Without the owner's yes only `Automatic` in `flow.py` may still let it go."""
     reason = refused_record(app, change, commit)
     if reason:
         return reason
     if len(change.files) != len(files) or set(change.files) != {file.path for file in files}:
         return Code.FILES_DIFFER
-    if approved or (app.autonomy == 3 and change.risk == Risk.LOW and not has_migration(change, files)
-                    and not any(_needs_owner(app, file) for file in files)):
-        return None
-    return Code.NOT_APPROVED
+    return None if approved else Code.NOT_APPROVED
 
 
 def refused_record(app: AppSettings, change: ReadyChange | None, commit: str) -> Code | None:
@@ -78,7 +77,7 @@ def has_migration(change: ReadyChange, files: Sequence[ChangedFile]) -> bool:
     return change.has_migration or any(is_migration(file.path) for file in files)
 
 
-def _needs_owner(app: AppSettings, file: ChangedFile) -> bool:
+def needs_owner(app: AppSettings, file: ChangedFile) -> bool:
     return (file.special or file.path == ".gitmodules"
             or not file.path.isascii()  # such a letter may look like one of a sensitive name
             or is_sensitive(file.path, app) or is_secret_name(file.path)

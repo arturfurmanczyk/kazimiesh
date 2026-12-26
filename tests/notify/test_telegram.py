@@ -116,6 +116,7 @@ def test_every_event_has_a_text_without_content():
     from kazimiesh.notify.telegram import _EVENTS
     from kazimiesh.release.flow import Event
 
-    assert set(_EVENTS) == {*map(str, Event), messages.READY, messages.NOT_REPAIRED, messages.ROLLBACK_PROPOSED}
+    assert set(_EVENTS) == {*map(str, Event), messages.READY, messages.NOT_REPAIRED, messages.ROLLBACK_PROPOSED,
+                            messages.CARD_PASSED, messages.AUTOMATION_OFF}
     for texts in _EVENTS.values():
         assert set(texts) == {"en", "pl"} and "{" not in "".join(texts.values())

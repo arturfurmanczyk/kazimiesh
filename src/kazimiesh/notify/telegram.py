@@ -52,6 +52,14 @@ _EVENTS = {
         "en": "A released change made things worse. Decide whether to take it back.",
         "pl": "Wdrożona zmiana pogorszyła sytuację. Zdecyduj, czy ją cofnąć.",
     },
+    "card_passed": {
+        "en": "The rules approved a small fix without asking you. The workshop writes it now.",
+        "pl": "Reguły zatwierdziły drobną poprawkę bez pytania. Warsztat teraz ją pisze.",
+    },
+    "automation_off": {
+        "en": "A release failed or was taken back by itself, so every fix waits for you again until you switch the automation on.",
+        "pl": "Wdrożenie się nie udało albo cofnęło się samo, więc każda poprawka znów czeka na Ciebie, aż ponownie włączysz automat.",
+    },
 }
 # The token is part of the address, so it may hold nothing that changes the address.
 _TOKEN = re.compile(r"[A-Za-z0-9_:-]+")

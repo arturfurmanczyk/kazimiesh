@@ -12,12 +12,14 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
+from kazimiesh.changes.automation import Automation
 from kazimiesh.changes.messages import READY, ROLLBACK_PROPOSED, ChangeOwner, Messages
 from kazimiesh.changes.store import ChangeView, Order, SqliteChanges
 from kazimiesh.core.changes import UNFINISHED, ReleaseStep
 from kazimiesh.core.db import transaction
+from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
-from kazimiesh.core.types import Card, CardStatus, NotAllowed, ProblemState, Risk, Verdict, move
+from kazimiesh.core.types import Card, CardKind, CardStatus, NotAllowed, ProblemState, Verdict, move
 from kazimiesh.release.flow import Connector, Event, Releases, Repository, Result
 from kazimiesh.release.gate import Code
 from kazimiesh.release.window import Window
@@ -53,11 +55,15 @@ class ReleasePart:
 
     def run(self, stopping: Callable[[], bool] = lambda: False) -> None:
         for app in self._settings.apps:
+            try:
+                self._automation(app).follow_settings()
+            except Exception as error:  # then it is as it was, and off when it never was on
+                _log.error("automation not updated: app %s, %s", app.id, type(error).__name__)
             if not app.release.remote:
                 continue
             # Switched off, nothing is deployed: what is on its way is stopped or taken back.
             new = (self._release_new,) if app.release.enabled else ()
-            for step in (self._finish, self._take_back, self._judge, *new, self._tell_cards):
+            for step in (self._finish, self._take_back, self._judge, *new, self._tell_cards, self._automate):
                 if stopping():
                     return
                 try:
@@ -80,7 +86,18 @@ class ReleasePart:
     def _finish(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for commit in self._store.unfinished(app.id):
             view = self._store.view(app.id, commit)
-            self._try(app, view, lambda releases: releases.release(commit))
+            result = self._try(app, view, lambda releases: releases.release(commit))
+            if result.code == Code.NOT_APPROVED:
+                self._messages.write(f"change {view.id}", view.change.card_id, READY)
+
+    def _automate(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Say yes to a small new card, and tell the owner when that was switched off."""
+        automation = self._automation(app)
+        automation.tell_when_off(self._messages)
+        automation.pass_cards(self._cards, self._messages)
+
+    def _automation(self, app: AppSettings) -> Automation:
+        return Automation(self._conn, app, self._clock)
 
     def _take_back(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for view in self._changes(app):
@@ -112,11 +129,18 @@ class ReleasePart:
             if (not view.decidable or view.steps or not (view.answer == Order.APPROVE or unasked)
                     or card.status != CardStatus.IN_REPAIR or card.release_day or card.release_version):
                 continue
-            if unasked and view.change.risk != Risk.LOW:  # the gate says the same; this saves the way there
+            if unasked and not self._automation(app).configured:  # the gate says the same; this saves the way there
                 self._store.record_try(view, Code.NOT_APPROVED, self._clock())
                 self._messages.write(f"change {view.id}", card.id, READY)
                 continue
-            result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+            try:
+                result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+            except NotAllowed:
+                raise
+            except Exception as error:  # the changes of other cards do not wait for this one
+                _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
+                self._messages.write(f"change {view.id}", card.id, str(Event.WAITING))
+                continue
             if result.code == Code.NOT_APPROVED:
                 self._messages.write(f"change {view.id}", card.id, READY)
             elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER):
@@ -130,7 +154,8 @@ class ReleasePart:
         releases = Releases(
             app, store=self._store, repository=self._repository_of(app, view.material.path),
             connector=self._connector_of(app), owner=ChangeOwner(self._messages, view.id), locks=self._locks,
-            clock=self._clock, window=Window(*hours, app.release.zone) if hours else None)
+            clock=self._clock, window=Window(*hours, app.release.zone) if hours else None,
+            automatic=self._automation(app), paused=lambda: is_paused(self._conn, app.id))
         result = act(releases)
         code = None if result.code is None else str(result.code)
         answered = ordered and not (result.step is None and result.code in _AGAIN)
@@ -162,6 +187,9 @@ class ReleasePart:
         with transaction(self._conn):
             if card.status == CardStatus.IN_REPAIR:
                 self._conn.execute("UPDATE cards SET release_day = NULL WHERE id = ? AND status = 'in_repair'", (card.id,))
+            elif card.status == CardStatus.CLOSED and card.draft.kind == CardKind.NEEDS_DATA:
+                # Closed on the day after its release without a measurement; its problem waits already.
+                self._conn.execute("UPDATE cards SET release_day = NULL WHERE id = ? AND status = 'closed'", (card.id,))
             elif card.status == CardStatus.MEASURING:
                 changed = self._conn.execute(
                     "UPDATE cards SET status = ? WHERE id = ? AND status = 'measuring'",

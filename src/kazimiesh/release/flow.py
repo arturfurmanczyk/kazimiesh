@@ -33,6 +33,7 @@ class Repository(Protocol):
     def contains(self, commit: str, ancestor: str) -> bool: ...
     def same_tree(self, one: str, other: str) -> bool: ...
     def diff(self, base: str, commit: str) -> Sequence[ChangedFile]: ...
+    def patch(self, base: str, commit: str) -> str: ...
     def merge(self, base: str, commit: str) -> None: ...
     def revert(self, base: str, commit: str, now: datetime) -> None: ...
 
@@ -44,7 +45,7 @@ class Connector(Protocol):
 
 
 class Event(StrEnum):  # the texts are in notify/telegram.py
-    RELEASED = "released"  # on level 3, where nobody was asked
+    RELEASED = "released"  # and nobody was asked
     ROLLED_BACK = "rolled_back"
     FAILED = "failed"
     WAITING = "waiting"  # an unfinished release cannot go on; tried again later
@@ -57,6 +58,22 @@ class Owner(Protocol):
 
         Nobody asks again later, so sending it directly is not enough. The same message may come
         many times; the owner is to get it once."""
+        ...
+
+
+class Automatic(Protocol):
+    """Decides about a change that the owner has not approved, by fixed rules."""
+
+    def judge(self, change: ReadyChange, files: Sequence[ChangedFile], patch: str) -> Code | None:
+        """None: it may go out now. NOT_APPROVED: the owner is asked, for good. Others: not yet."""
+        ...
+
+    def begin(self, change: ReadyChange) -> None:
+        """Record the yes of the rules, before anything is changed."""
+        ...
+
+    def still_on(self) -> bool:
+        """Asked again just before the deploy."""
         ...
 
 
@@ -90,7 +107,9 @@ def app_lock(folder: Path, app_id: str) -> Iterator[bool]:
 
 class Releases:
     def __init__(self, app: AppSettings, *, store: ChangeStore, repository: Repository, connector: Connector,
-                 owner: Owner, locks: Path, clock: Callable[[], datetime], window: Window | None = None) -> None:
+                 owner: Owner, locks: Path, clock: Callable[[], datetime], window: Window | None = None,
+                 automatic: Automatic | None = None, paused: Callable[[], bool] = lambda: False) -> None:
+        """Without `automatic` nothing goes out unasked. `paused` stops releases, never a rollback."""
         self._app = app
         self._store = store
         self._repository = repository
@@ -99,6 +118,8 @@ class Releases:
         self._locks = locks
         self._clock = clock
         self._window = window
+        self._automatic = automatic
+        self._paused = paused
 
     def release(self, commit: str) -> Result:
         """Release this commit, or finish what was cut off."""
@@ -148,10 +169,15 @@ class Releases:
         try:
             self._repository.take(commit)
             files = self._repository.diff(change.base_commit, commit)
-            reason = refusal(self._app, change, commit, files, approved=self._store.approved(app_id, commit))
+            approved = self._store.approved(app_id, commit)
+            reason = refusal(self._app, change, commit, files, approved=approved)
+            if reason == Code.NOT_APPROVED and self._automatic is not None:
+                if self._paused():
+                    return Result(None, Code.OUTSIDE_WINDOW)  # nothing is decided either
+                reason = self._automatic.judge(change, files, self._repository.patch(change.base_commit, commit))
             if reason:
                 return Result(None, reason)
-            if self._closed():
+            if self._closed() or self._paused():
                 return Result(None, Code.OUTSIDE_WINDOW)
             if not self._repository.contains(commit, change.base_commit):
                 return Result(None, Code.STALE)
@@ -170,6 +196,8 @@ class Releases:
                 if last:
                     return self._end(change, Step.FAILED, Code.PRODUCTION_DIFFERS)
                 return Result(None, Code.PRODUCTION_DIFFERS)
+            if not approved:
+                self._automatic.begin(change)
             if main != commit:
                 if last is None:
                     self._record(change, Step.MERGING)
@@ -183,6 +211,11 @@ class Releases:
 
         if self._store.rejected(app_id, commit):  # the owner said no in the meantime
             return self._stop(change, Code.ASKED)
+        if self._paused():
+            return Result(None, Code.OUTSIDE_WINDOW)
+        # A yes that came in the meantime does as well.
+        if not approved and not self._automatic.still_on() and not self._store.approved(app_id, commit):
+            return Result(None, Code.NOT_APPROVED)
         self._record(change, Step.DEPLOYED)
         try:
             self._connector.deploy(commit)
@@ -190,7 +223,7 @@ class Releases:
             return self._undo(change, Code.DEPLOY_FAILED)
         if self._connector.health() != Health(True, commit):
             return self._undo(change, Code.HEALTH_FAILED)
-        told = self._app.autonomy == 3 and self._tell(change, Event.RELEASED, None)
+        told = not approved and self._tell(change, Event.RELEASED, None)
         self._record(change, Step.HEALTHY)
         return Result(Step.HEALTHY, None, told)
 

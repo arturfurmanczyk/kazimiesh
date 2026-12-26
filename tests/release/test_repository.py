@@ -93,8 +93,28 @@ def files(place):
 def test_diff_gives_both_names_of_a_moved_file_and_strange_names(place):
     git(place.workshop, "mv", "app/cart.py", "app/checkout.py")
     (place.workshop / "app" / "\u017c \u00f3.py").write_text("x")
-    assert files(place) == {"app/cart.py": (False, False), "app/checkout.py": (True, False),
+    assert files(place) == {"app/cart.py": (False, True), "app/checkout.py": (True, False),
                             "app/\u017c \u00f3.py": (True, False)}
+
+
+def test_diff_marks_a_removed_file_and_other_rights(place):
+    git(place.workshop, "update-index", "--chmod=+x", "app/cart.py")
+    git(place.workshop, "commit", "-q", "-m", "x")
+    runnable = git(place.workshop, "rev-parse", "HEAD")
+    git(place.workshop, "rm", "-q", "-f", "app/cart.py")
+    git(place.workshop, "commit", "-q", "-m", "y")
+    removed = git(place.workshop, "rev-parse", "HEAD")
+    place.repository.take(removed)
+    assert [f.special for f in place.repository.diff(place.commit, runnable)] == [True]
+    assert [f.special for f in place.repository.diff(runnable, removed)] == [True]
+
+
+def test_the_patch_shows_every_line_also_of_a_file_that_calls_itself_binary(place):
+    (place.workshop / ".gitattributes").write_text("*.py -diff\n")
+    (place.workshop / "app" / "cart.py").write_text("price = 1\n")
+    fixed = commit(place.workshop)
+    place.repository.take(fixed)
+    assert "+price = 1" in place.repository.patch(place.commit, fixed)
 
 
 def test_diff_marks_links_and_modules(place):

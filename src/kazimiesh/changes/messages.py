@@ -12,6 +12,8 @@ from kazimiesh.core.db import transaction, utc_text
 READY = "change_ready"
 NOT_REPAIRED = "not_repaired"
 ROLLBACK_PROPOSED = "rollback_proposed"
+CARD_PASSED = "card_passed"  # by the fixed rules, without the owner
+AUTOMATION_OFF = "automation_off"
 
 
 class Messenger(Protocol):
@@ -28,10 +30,14 @@ class Messages:
     def write(self, topic: str, card_id: int, event: str, code: str | None = None) -> None:
         """Store a message. The same topic, event and code come only once, however often written."""
         with transaction(self._conn):
-            self._conn.execute(
-                "INSERT INTO messages (topic, card_id, event, code, written_at) VALUES (?, ?, ?, ?, ?)"
-                " ON CONFLICT (topic) DO NOTHING",
-                (f"{topic} {event} {code or ''}", card_id, event, code, utc_text(self._clock())))
+            self.add(topic, card_id, event, code)
+
+    def add(self, topic: str, card_id: int, event: str, code: str | None = None) -> None:
+        """The same within a transaction of the caller, so that the message comes with what it tells."""
+        self._conn.execute(
+            "INSERT INTO messages (topic, card_id, event, code, written_at) VALUES (?, ?, ?, ?, ?)"
+            " ON CONFLICT (topic) DO NOTHING",
+            (f"{topic} {event} {code or ''}", card_id, event, code, utc_text(self._clock())))
 
     def send(self, messenger: Messenger | None, panel_url: str) -> bool:
         """Send what waits, the oldest first; False when something could not be sent.

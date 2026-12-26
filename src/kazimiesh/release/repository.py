@@ -10,7 +10,7 @@ from pathlib import Path
 from kazimiesh.release.connector import COMMIT
 from kazimiesh.release.gate import ChangedFile
 
-_LINK, _MODULE = "120000", "160000"
+_NONE, _PLAIN, _RUNNABLE = "000000", "100644", "100755"
 
 
 class GitError(Exception):
@@ -98,9 +98,16 @@ class GitRepository:
         files = []
         for entry, path in zip(fields[::2], fields[1::2], strict=True):
             old_mode, new_mode, _, _, status = entry.removeprefix(":").split(" ")
-            special = not {old_mode, new_mode}.isdisjoint({_LINK, _MODULE})
-            files.append(ChangedFile(path, added=status == "A", special=special))
+            plain = (old_mode, new_mode) == (_NONE, _PLAIN) if status == "A" else (
+                status == "M" and old_mode == new_mode and new_mode in (_PLAIN, _RUNNABLE))
+            files.append(ChangedFile(path, added=status == "A", special=not plain))
         return files
+
+    def patch(self, base: str, commit: str) -> str:
+        """Give every changed line. Nothing is left out as binary, whatever the files say of themselves."""
+        _full(base, commit)
+        return self._git("diff-tree", "-p", "--text", "--no-color", "--no-renames", "--no-ext-diff", "--no-textconv",
+                         "--ignore-submodules=none", base, commit)
 
     def merge(self, base: str, commit: str) -> None:
         """Move main from `base` to `commit`, or raise. No new commit is made: what was tested goes out."""

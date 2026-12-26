@@ -189,14 +189,10 @@ def test_the_hours_are_kept(tmp_path):
     assert world.release()[-1] == Step.HEALTHY
 
 
-def test_level_3_asks_only_for_a_risky_card(tmp_path):
-    (tmp_path / "low").mkdir()
-    world = World(tmp_path / "low", level=3)
-    world.repair()
-    assert world.told() == []
-    assert world.release()[-1] == Step.HEALTHY and world.told() == [("released", None)]
-    (tmp_path / "high").mkdir()
-    world = World(tmp_path / "high", level=3, risk=Risk.MEDIUM)
+@pytest.mark.parametrize("risk", [Risk.LOW, Risk.MEDIUM])
+def test_level_3_alone_asks_for_every_change(tmp_path, risk):
+    """What may go out unasked stands in test_automation.py."""
+    world = World(tmp_path, level=3, risk=risk)
     world.repair()
     assert world.release() == [] and world.release(minutes=5) == [] and world.told() == [("change_ready", None)]
     world.approve()
@@ -245,8 +241,7 @@ def judged_worse(world):
 def test_a_change_that_made_it_worse(tmp_path, level, last):
     world = World(tmp_path, level=level)
     world.repair()
-    if level == 1:
-        world.approve()
+    world.approve()
     world.release()
     judged_worse(world)
     assert world.release(days=16)[-1] == last
@@ -339,20 +334,6 @@ def test_a_no_after_the_merge_brings_main_back(world, monkeypatch):
     monkeypatch.setattr(SqliteChanges, "record_step", then_no)
     assert world.release() == [Step.MERGING, Step.MERGED, Step.ROLLED_BACK]
     assert world.server.running == world.base and world.shop.main() not in (world.base, commit)
-
-
-def test_a_level_that_was_lowered_on_the_way_asks_again(tmp_path, monkeypatch):
-    from kazimiesh.release.repository import GitError, GitRepository
-
-    world = World(tmp_path, level=3)
-    world.repair()
-    with monkeypatch.context() as patch:
-        patch.setattr(GitRepository, "merge", lambda *_: (_ for _ in ()).throw(GitError("push")))
-        assert world.release() == [Step.MERGING]
-    world.set_app(autonomy=1)
-    assert world.release(minutes=5) == [Step.MERGING] and world.view.code == "not_approved"
-    world.approve()
-    assert world.release(minutes=5)[-1] == Step.HEALTHY
 
 
 def switch_off(world):
