@@ -126,7 +126,10 @@ def test_the_service_answers_and_stops_with_its_job(tmp_path):
             signed = browser.post("/login", data={"csrf": token, "password": PASSWORD})
             assert signed.status_code == 303
             # The panel reads the database, while the diagnosis runs.
-            assert browser.get("/").status_code == 200
+            home = browser.get("/")
+            assert home.status_code == 200
+            assert 'href="/projects/demo-shop"' in home.text
+            assert "Demo shop" in browser.get("/projects/demo-shop").text
         process.send_signal(signal.SIGTERM)
         output = process.communicate(timeout=90)[0]
     finally:

@@ -13,6 +13,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from ipaddress import ip_address, ip_network
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -26,7 +27,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from kazimiesh.analytics.report import ENOUGH, PERIODS, Filters
-from kazimiesh.changes.desk import ChangeDesk
+from kazimiesh.changes.desk import ChangeDesk, reason_text
 from kazimiesh.changes.store import ChangeView
 from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.types import (
@@ -42,8 +43,10 @@ from kazimiesh.core.types import (
     RejectReason,
     owner_note,
 )
+from kazimiesh.core.db import read_utc
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web.diff import parse, visible_text
+from kazimiesh.web.projects import Projects
 from kazimiesh.web.security import (
     SESSION_LIFE,
     Attempts,
@@ -69,6 +72,10 @@ _MAX_VERSION = 100
 # An older release day is taken for a slip of the hand, such as a wrong year.
 _OLDEST_RELEASE = timedelta(days=92)
 _ISO_DAY = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# Codes of a failed download with words of their own; every code is shown as well.
+_FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_application", "future_period",
+                 "too_many_signals", "all_rows_rejected")
 _HAS_WORK_ORDER = (CardStatus.IN_REPAIR, CardStatus.MEASURING, CardStatus.CLOSED)
 # Reasons of a diagnosis without a card that have their own words; the rest are shown with their code.
 KNOWN_STOPS = ("no_data", "too_small", "refusal", "model_context_window_exceeded", "budget_reached",
@@ -135,11 +142,13 @@ def create_app(
     problem_of: Callable[[int], Problem | None] | None = None,
     desk: ChangeDesk | None = None,
     analytics: Callable[[Filters], dict] | None = None,
+    projects: Projects | None = None,
 ) -> FastAPI:
     """Build the panel. `desk` gives the changes of the workshop; without it there are none.
 
     `problem_of` gives the problem of a card by its id. With it a card is named after
-    the operation and error, and its promise is written in the right unit.
+    the operation and error, and its promise is written in the right unit. With `projects`
+    the home page lists the applications and each has a page; without it, it lists the cards.
     """
     # A slash redirect would take its address from the Host header, which anybody can set.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
@@ -206,6 +215,7 @@ def create_app(
         values.setdefault("notice", None)
         values["demo"] = config.demo
         values["has_analytics"] = analytics is not None
+        values["home_text"] = "back.projects" if projects else "back"
         html = templates.get_template(template).render(
             t=lambda key, **kwargs: text(language, key, **kwargs),
             language=language,
@@ -270,9 +280,13 @@ def create_app(
     def title_of(language: str, card: Card, problem: Problem | None) -> str:
         if problem is None:
             return f"{card.app_id} · {text(language, 'card.number', id=card.id)}"
+        return f"{card.app_id} · {name_of(language, problem)}"
+
+    def name_of(language: str, problem: Problem | None) -> str:
+        if problem is None:
+            return ""
         key = problem.key
-        parts = [card.app_id, key.operation, key.error_type, key.module,
-                 key.code_location, key.level]
+        parts = [key.operation, key.error_type, key.module, key.code_location, key.level]
         if key.kind == ProblemKind.REPEATED_WORK:
             parts.append(text(language, "kind.repeated_work"))
         return " · ".join(part for part in parts if part)
@@ -433,12 +447,9 @@ def create_app(
                                 **cookie_options)
         return response
 
-    @app.get("/")
-    async def card_list(request: Request):
-        if session_of(request) is None:
-            return redirect("/login")
-        language = language_of(request)
-        every = sorted(cards.list(), key=lambda card: (card.created_at, card.id))
+    def grouped(language: str, of_cards: list[Card]) -> list[tuple[str, list[dict]]]:
+        """Cards by what they wait for: finished changes first, then by status."""
+        every = sorted(of_cards, key=lambda card: (card.created_at, card.id))
         shown = [view(language, card) for card in every]
         groups = [("change", finished)] if (finished := [item for item in shown if item["finished"]]) else []
         for status in _LIST_ORDER:
@@ -448,8 +459,133 @@ def create_app(
                 group.reverse()
             if group:
                 groups.append((status, group))
+        return groups
+
+    @app.get("/")
+    async def home(request: Request):
+        if session_of(request) is None:
+            return redirect("/login")
+        if projects is not None:
+            return projects_page(request)
+        groups = grouped(language_of(request), cards.list())
         return page(request, "list.html", groups=groups, notice=take_notice(request),
                     nothing_waits=not any(status in ("change", CardStatus.OPEN) for status, _ in groups))
+
+    def money(language: str, value: float | Decimal) -> str:
+        value = Decimal(str(value))
+        if 0 < value < Decimal("0.005"):
+            written = "<0.01"
+        else:
+            written = format(value.quantize(Decimal("0.01")).normalize(), "f")
+        return written.replace(".", ",") if language == "pl" else written
+
+    def fetch_reason(language: str, code: str) -> str:
+        name = "exit" if code.startswith("exit_") else code if code in _FETCH_ERRORS else "other"
+        return f"{text(language, f'fetch.{name}')} ({code})"
+
+    def project_of(language: str, app_id: str, every: list[Card], now: datetime) -> dict[str, object]:
+        """What the home page and the head of the project page say about one application."""
+        settings = projects.app(app_id)
+        own = [card for card in every if card.app_id == app_id]
+        finished = {card.id for card in own if desk and desk.waiting(card)}
+        data = projects.data(app_id)
+        return {
+            "id": app_id,
+            "name": settings.name if settings else app_id,
+            "settings": settings,
+            "good": data.good,
+            "good_at": data.good and moment_of(language, data.good.at),
+            "failed_at": data.failed and moment_of(language, data.failed.at),
+            "failed_reason": data.failed and fetch_reason(language, data.failed.error),
+            "night": f"{projects.settings.night_at:%H:%M}",
+            "waiting": sum(card.status == CardStatus.OPEN or card.id in finished for card in own),
+            "repairing": sum(card.status == CardStatus.IN_REPAIR and card.id not in finished for card in own),
+            "cost": money(language, projects.spent_usd(now, app_id)),
+        }
+
+    def projects_page(request: Request) -> HTMLResponse:
+        language, now = language_of(request), clock()
+        every = list(cards.list())
+        configured = [app.id for app in projects.settings.apps]
+        # Cards of an application that left the settings must stay reachable.
+        ids = configured + sorted({card.app_id for card in every} - set(configured))
+        shown = [project_of(language, app_id, every, now) for app_id in ids]
+        return page(request, "projects.html", projects=shown, notice=take_notice(request),
+                    nothing_waits=not any(item["waiting"] for item in shown),
+                    spent=money(language, projects.spent_usd(now)),
+                    limit=money(language, projects.settings.monthly_limit_usd))
+
+    def add_project_pages() -> None:
+        @app.get("/projects/{app_id}")
+        async def project_page(request: Request, app_id: str):
+            if session_of(request) is None:
+                wanted = local_path(request.url.path)
+                return redirect("/login" if wanted == "/" else f"/login?next={wanted}")
+            every = list(cards.list())
+            own = [card for card in every if card.app_id == app_id]
+            if not _APP_ID.fullmatch(app_id) or (projects.app(app_id) is None and not own):
+                raise Refused(404, "error.no_project")
+            language, now = language_of(request), clock()
+            day = lambda value: written_day(language, value)  # noqa: E731
+            waiting = [
+                {"name": name_of(language, item.problem), "why": item.why,
+                 "day": item.day and day(item.day)}
+                for item in projects.queue(app_id, now)
+            ]
+            downloads = [
+                {"at": moment_of(language, item.at), "item": item,
+                 "first": item.first_day and day(item.first_day), "last": item.last_day and day(item.last_day),
+                 "reason": item.error and fetch_reason(language, item.error)}
+                for item in projects.downloads(app_id)
+            ]
+            diagnoses = [
+                {"at": moment_of(language, read_utc(row["started_at"])), "name": name_of(language, problem),
+                 "outcome": outcome_of(language, row["reason"]), "card_id": row["card_id"]}
+                for row, problem in projects.diagnoses(app_id)
+            ]
+            repairs = [
+                {"at": moment_of(language, read_utc(row["started_at"])), "card_id": row["card_id"],
+                 "attempts": row["attempts"], "outcome": repair_outcome(language, row["reason"])}
+                for row in projects.repairs(app_id)
+            ]
+            runs = [
+                {"job": row["job"], "at": moment_of(language, read_utc(row["started_at"])),
+                 "ended": row["finished_at"] is not None, "failure": row["failure"]}
+                for row in projects.scheduled_runs()
+            ]
+            weeks = [
+                {"at": moment_of(language, read_utc(row["slot"])), "failure": row["failure"]}
+                for row in projects.weeks(app_id)
+            ]
+            months = [
+                {"month": item.month, "diagnosis": money(language, item.diagnosis_usd),
+                 "workshop": money(language, item.workshop_usd), "total": money(language, item.total_usd)}
+                for item in projects.months(app_id)
+            ]
+            return page(
+                request, "project.html", project=project_of(language, app_id, every, now),
+                groups=grouped(language, own), waiting=waiting, downloads=downloads, diagnoses=diagnoses,
+                repairs=repairs, runs=runs, weeks=weeks, months=months, common=projects.settings,
+                limit=money(language, projects.settings.monthly_limit_usd),
+                notice=take_notice(request),
+            )
+
+        def outcome_of(language: str, reason: str | None) -> str:
+            if reason is None:
+                return text(language, "runs.not_ended")
+            if reason.startswith("card_"):
+                return text(language, "runs.card")
+            return text(language, f"stats.reason.{reason}") if reason in KNOWN_STOPS else reason
+
+        def repair_outcome(language: str, reason: str | None) -> str:
+            if reason is None:
+                return text(language, "runs.not_ended")
+            if reason == "ready":
+                return text(language, "stats.ready")
+            return f"{text(language, f'repair.{reason_text(reason)}')} ({reason})"
+
+    if projects is not None:
+        add_project_pages()
 
     def add_analytics() -> None:
         def filtered(request: Request) -> tuple[Filters, dict]:
@@ -527,6 +663,8 @@ def create_app(
             "card.html",
             notice=take_notice(request),
             history=list(reversed(cards.history(card.draft.problem_id, before_card=card.id))),
+            back_to=f"/projects/{card.app_id}" if projects else "/",
+            back_text="back.project" if projects else "back",
             has_work_order=card.status in _HAS_WORK_ORDER,
             today=clock().date().isoformat(),
             reasons=list(RejectReason),

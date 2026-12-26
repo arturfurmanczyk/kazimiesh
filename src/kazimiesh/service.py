@@ -54,6 +54,7 @@ from kazimiesh.repairs import next_card, repair_next
 from kazimiesh.signals.collect import fetch, ssh_command, ssh_options
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.web.app import WebConfig, create_app
+from kazimiesh.web.projects import Projects
 from kazimiesh.workshop import spool
 
 _log = logging.getLogger(__name__)
@@ -608,7 +609,8 @@ def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callab
     conn = connect(config.database)  # in this thread, which also runs the event loop
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)
     app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
-                     desk=ChangeDesk(conn, config.settings), analytics=lambda filters: report(conn, filters, clock()))
+                     desk=ChangeDesk(conn, config.settings), analytics=lambda filters: report(conn, filters, clock()),
+                     projects=Projects(conn, config.settings))
     sender = Sender(config.database, telegram, web.public_url, clock)
     scheduler = Scheduler(config, lambda job: [sys.executable, "-m", "kazimiesh", job], clock)
     # Also after the server has given the signals back, which it raises once more.

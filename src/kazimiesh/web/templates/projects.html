@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}{{ t("home.title") }}{% endblock %}
+{% block content %}
+<h1>{{ t("home.title") }}</h1>
+{% if nothing_waits %}<p>{{ t("list.nothing") }}</p>{% endif %}
+<ul class="cards">
+  {% for project in projects %}
+  <li id="app-{{ project.id }}"{% if project.waiting %} class="waiting"{% endif %}>
+    <div class="project">
+      <h2><a href="/projects/{{ project.id }}">{{ project.name }}</a></h2>
+      {% include "summary.html" %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+<p><small>{{ t("home.month", spent=spent, limit=limit) }}</small></p>
+<details>
+  <summary>{{ t("add.title") }}</summary>
+  <ol class="steps">
+    <li>{{ t("add.entry") }}</li>
+    <li>{{ t("add.server") }}</li>
+    <li>{{ t("add.code") }}</li>
+    <li>{{ t("add.restart") }}</li>
+  </ol>
+</details>
+{% endblock %}
