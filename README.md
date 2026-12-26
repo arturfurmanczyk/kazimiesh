@@ -328,7 +328,7 @@ uv pip compile pyproject.toml --generate-hashes --python-version 3.12 --python-p
 
 ## Rules of this repository
 
-- It is meant to become public. Commit no secrets, no real data and no names of private applications or clients, because git history keeps deleted files too.
+- It is public. Commit no secrets, no real data and no names of private applications or clients, because git history keeps deleted files too.
 - Examples and tests use an invented demo application.
 - A contribution comes under the licence of the project, unless its author says otherwise.
 
