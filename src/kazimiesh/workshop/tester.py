@@ -5,8 +5,14 @@ It holds no key, no database and no network. Which image runs, and with which co
 own settings file; a request only names the application and new test files. It uses nothing but
 Python's own library, so that its image holds nothing else.
 
-Settings, as JSON: {"my-app": {"image": "my-app-test:1", "command": ["python", ...], "timeout_s": 600}}.
-`command` and `timeout_s` may be left out.
+Settings, as JSON: {"my-app": {"image": "my-app-test:1", "command": ["python", ...], "timeout_s": 600,
+"checks": [{"command": ["python", "-I", "-m", "ruff", "check"], "files": ["*.py"]}]}}.
+Only `image` is required. `timeout_s` is for one run, of the tests or of one check.
+
+`checks` are for style, format and types. Each runs in the same kind of container as the tests, with
+the changed files whose name fits `files` (every changed file without it) after its command, and fails
+with any other number than 0. So a formatter must only check, and a tool must be in the image. Start a
+Python tool with -I, so that no file of the application takes its place.
 """
 
 from __future__ import annotations
@@ -22,15 +28,15 @@ import sys
 import threading
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 from kazimiesh.workshop.paths import RepoRules
-from kazimiesh.workshop.runner import ContainerRunner, Runner, RunnerError
-from kazimiesh.workshop.spool import read_small
+from kazimiesh.workshop.runner import MAX_OUTPUT_BYTES, ContainerRunner, Runner, RunnerError
+from kazimiesh.workshop.spool import MAX_CHECKS, MAX_TIMEOUT_S, read_small
 
 MAX_FILES = 50_000
 MAX_CODE_BYTES = 500_000_000
-MAX_TIMEOUT_S = 600  # the workshop waits a little longer than this
 _MAX_REQUEST_BYTES = 20_000
 _REQUEST = re.compile(r"[0-9a-f]{32}")
 _TEST = re.compile(r"[A-Za-z0-9_.@+()\[\]][A-Za-z0-9_.@+()\[\]/-]{0,199}")
@@ -43,9 +49,17 @@ class Refused(Exception):
 
 
 @dataclass(frozen=True)
+class Check:
+    command: tuple[str, ...]
+    files: tuple[str, ...] = ("*",)  # patterns for the name of a file
+
+
+@dataclass(frozen=True)
 class Tested:
     runner: Runner
     command: tuple[str, ...]
+    checks: tuple[Check, ...] = ()
+    timeout_s: int = 600  # as the runner has it
 
 
 class Tester:
@@ -77,14 +91,29 @@ class Tester:
         return os.path.lexists(self._requests / name / "request.json")
 
     def _do(self, name: str) -> None:
-        self._write(f"{name}.taken", "")
+        refused = app = checked = command = None
+        try:
+            app, command, checked = self._request(name)
+        except Refused as error:
+            refused = str(error)
+        except Exception as error:
+            refused = "tester_failed"
+            _log.error("request not read: %s", type(error).__name__)
+        told = "" if app is None else json.dumps({
+            "timeout_s": app.timeout_s, "runs": max(len(app.checks), 1) if checked is not None else 1,
+            "checks": len(app.checks)})
+        self._write(f"{name}.taken", told)
         folder = self._private / name
         try:
-            app, command = self._request(name)
-            copy_code(self._requests / name / "src", folder)
-            result = app.runner.run(folder, command)
-            answer = {"exit_code": result.exit_code, "output": result.output, "timed_out": result.timed_out}
-            _log.info("tests done: exit %d", result.exit_code)
+            if refused:
+                raise Refused(refused)
+            source = self._requests / name / "src"
+            if checked is None:
+                answer = self._run(app, source, folder, command)
+                _log.info("tests done: exit %d", answer["exit_code"])
+            else:
+                answer = {"checks": [self._check(app, check, source, folder, checked) for check in app.checks]}
+                _log.info("checks done: %d failed", sum(r["exit_code"] != 0 for r in answer["checks"]))
         except Refused as error:
             answer = {"error": str(error)}
             _log.warning("request refused: %s", error)
@@ -95,22 +124,50 @@ class Tester:
             _remove(folder)
         self._write(f"{name}.json", json.dumps(answer))
 
-    def _request(self, name: str) -> tuple[Tested, Sequence[str]]:
+    def _run(self, app: Tested, source: Path, folder: Path, command: Sequence[str]) -> dict:
+        """Run one command on a fresh copy of the code."""
+        _remove(folder)
+        copy_code(source, folder)
+        result = app.runner.run(folder, command)
+        return {"exit_code": result.exit_code, "output": result.output, "timed_out": result.timed_out}
+
+    def _check(self, app: Tested, check: Check, source: Path, folder: Path, files: Sequence[str]) -> dict:
+        names = [
+            # "@" at the start would be read as a file of arguments by some tools.
+            f"./{path}" if path.startswith("@") else path for path in files
+            if any(fnmatchcase(path.rpartition("/")[2], pattern) for pattern in check.files)
+        ]
+        if not names:
+            return {"exit_code": 0, "output": "", "timed_out": False}
+        command = (*check.command, *names)
+        answer = self._run(app, source, folder, command)
+        head = f"$ {' '.join(command)}"[:500]
+        room = MAX_OUTPUT_BYTES // len(app.checks) - len(head) - 1
+        answer["output"] = f"{head}\n{answer['output'][-room:]}"
+        return answer
+
+    def _request(self, name: str) -> tuple[Tested, Sequence[str] | None, Sequence[str] | None]:
+        """Give the application and either the command of the tests or the files to check."""
         try:
             given = json.loads(read_small(self._requests / name / "request.json", _MAX_REQUEST_BYTES) or "")
         except (ValueError, RecursionError, RunnerError):
             raise Refused("bad_request") from None
-        if (not isinstance(given, dict) or given.keys() != {"app", "command"} or not isinstance(given["app"], str)
-                or not isinstance(given["command"], list) or not all(isinstance(w, str) for w in given["command"])):
+        kind = next((k for k in ("command", "check") if isinstance(given, dict) and given.keys() == {"app", k}), None)
+        if (kind is None or not isinstance(given["app"], str) or not isinstance(given[kind], list)
+                or not all(isinstance(word, str) for word in given[kind])):
             raise Refused("bad_request")
         app = self._apps.get(given["app"])
         if app is None:
             raise Refused("app_unknown")
-        command = tuple(given["command"])
+        words = tuple(given[kind])
+        if kind == "check":
+            if not all(_TEST.fullmatch(word) for word in words):
+                raise Refused("bad_request")
+            return app, None, words
         fixed = len(app.command)
-        if command[:fixed] != app.command or not all(_TEST.fullmatch(word) for word in command[fixed:]):
+        if words[:fixed] != app.command or not all(_TEST.fullmatch(word) for word in words[fixed:]):
             raise Refused("command_differs")
-        return app, command
+        return app, words, None
 
     def _write(self, name: str, text: str) -> None:
         draft = self._results / f"{name}.part"
@@ -176,18 +233,37 @@ def load(text: str) -> dict[str, Tested]:
         raise ValueError("expected one entry for each application")
     apps = {}
     for app_id, given in data.items():
-        if not isinstance(given, dict) or not {"image"} <= given.keys() <= {"image", "command", "timeout_s"}:
-            raise ValueError("an application has image, and may have command and timeout_s")
+        if not isinstance(given, dict) or not {"image"} <= given.keys() <= {"image", "command", "timeout_s", "checks"}:
+            raise ValueError("an application has image, and may have command, timeout_s and checks")
         command = given.get("command", list(RepoRules().command))
         timeout = given.get("timeout_s", 600)
-        if not isinstance(command, list) or not command or not all(isinstance(w, str) and w for w in command):
+        if not _words(command):
             raise ValueError("command: expected a list of words")
         if type(timeout) is not int or not 1 <= timeout <= MAX_TIMEOUT_S:
             raise ValueError(f"timeout_s: expected 1 to {MAX_TIMEOUT_S}")
         if not isinstance(given["image"], str):
             raise ValueError("image: expected text")
-        apps[app_id] = Tested(ContainerRunner(given["image"], timeout_s=timeout), tuple(command))
+        apps[app_id] = Tested(ContainerRunner(given["image"], timeout_s=timeout), tuple(command),
+                              _checks(given.get("checks", [])), timeout)
     return apps
+
+
+def _checks(given: object) -> tuple[Check, ...]:
+    if not isinstance(given, list) or len(given) > MAX_CHECKS:
+        raise ValueError(f"checks: expected a list of at most {MAX_CHECKS}")
+    checks = []
+    for check in given:
+        if not isinstance(check, dict) or not {"command"} <= check.keys() <= {"command", "files"}:
+            raise ValueError("a check has command, and may have files")
+        command, files = check["command"], check.get("files", ["*"])
+        if not _words(command) or not _words(files):
+            raise ValueError("a check: command and files are lists of words")
+        checks.append(Check(tuple(command), tuple(files)))
+    return tuple(checks)
+
+
+def _words(given: object) -> bool:
+    return isinstance(given, list) and bool(given) and all(isinstance(word, str) and word for word in given)
 
 
 def main(env: Mapping[str, str]) -> int:

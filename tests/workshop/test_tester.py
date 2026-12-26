@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
@@ -174,3 +175,95 @@ def test_it_runs_as_a_process_without_any_package(place, tmp_path):
         guard.cancel()
         process.kill()
         process.stderr.close()
+
+
+class Checker:
+    """Answers each command by its first word."""
+
+    def __init__(self):
+        self.commands = []
+
+    def run(self, folder, command):
+        self.commands.append(tuple(command))
+        return RunResult(1, "x" * 100_000, False) if command[0] == "types" else RunResult(0, "fine", False)
+
+
+def checking(place, checks, timeout_s=600):
+    place.container = Checker()
+    made = process_of.load(json.dumps({"demo-shop": {
+        "image": "demo-shop-test:1", "command": COMMAND, "checks": checks, "timeout_s": timeout_s}}))["demo-shop"]
+    tester = process_of.Tester(place.spool, place.private,
+                               {"demo-shop": process_of.Tested(place.container, COMMAND, made.checks, made.timeout_s)})
+    tester.start()
+
+    class Ticks:
+        def __init__(self):
+            self.runner = SpoolRunner(place.spool, "demo-shop", sleep=lambda _: tester.tick())
+
+    return Ticks().runner
+
+
+def test_the_checks_of_the_settings_run_on_the_changed_files(place):
+    runner = checking(place, [{"command": ["lint", "--all"], "files": ["*.py"]}, {"command": ["types"]},
+                              {"command": ["style"], "files": ["*.ts"]}])
+    lint, types, style = runner.check(place.stage, ("shop/cart.py", "notes.md", "@odd.py"))
+    assert place.container.commands == [("lint", "--all", "shop/cart.py", "./@odd.py"),
+                                        ("types", "shop/cart.py", "notes.md", "./@odd.py")]
+    assert (lint.exit_code, types.exit_code, style) == (0, 1, RunResult(0, "", False))
+    assert lint.output == "$ lint --all shop/cart.py ./@odd.py\nfine"
+    assert types.output.startswith("$ types ") and len(types.output) <= 20_000
+
+
+@pytest.mark.parametrize("files", [("-x.py",), ("a b.py",), ("--config=x",)])
+def test_a_check_takes_only_names_of_files(place, files):
+    runner = checking(place, [{"command": ["lint"]}])
+    with pytest.raises(RunnerError, match="bad_request"):
+        runner.check(place.stage, files)
+    assert place.container.commands == []
+
+
+def test_an_application_without_checks_is_not_asked_for_them(place):
+    runner = checking(place, [])
+    assert runner.run(place.stage, COMMAND).exit_code == 0
+    place.container.commands.clear()
+    assert runner.check(place.stage, ("shop/cart.py",)) == () and place.container.commands == []
+
+
+@pytest.mark.parametrize("checks", [
+    "lint", [["lint"]], [{}], [{"command": []}], [{"command": "lint"}], [{"command": ["lint"], "files": "*.py"}],
+    [{"command": ["lint"], "files": []}], [{"command": ["lint"], "more": 1}], [{"command": ["x"]}] * 6,
+])
+def test_unclear_checks_are_refused(checks):
+    with pytest.raises(ValueError):
+        process_of.load(json.dumps({"demo-shop": {"image": "x", "checks": checks}}))
+
+
+@pytest.mark.parametrize("limit, checks, waited", [(1800, 0, 1900), (600, 3, 1800), (30, 0, 100)])
+def test_the_workshop_waits_as_long_as_the_tester_may_need(place, limit, checks, waited):
+    """A slow tester: it has taken the request and answers after `waited` seconds."""
+    time = [0]
+    answer = {"exit_code": 0, "output": "", "timed_out": False}
+
+    def sleep(_):
+        time[0] += 10
+        for request in (place.spool / "requests").iterdir():
+            taken = place.spool / "results" / f"{request.name}.taken"
+            if not taken.exists():
+                taken.write_text(json.dumps({"timeout_s": limit, "runs": max(checks, 1), "checks": checks}))
+            elif time[0] >= waited:
+                given = {"checks": [answer] * checks} if checks else answer
+                (place.spool / "results" / f"{request.name}.json").write_text(json.dumps(given))
+
+    runner = SpoolRunner(place.spool, "demo-shop", clock=lambda: time[0], sleep=sleep)
+    if checks:
+        assert len(runner.check(place.stage, ("shop/cart.py",))) == checks
+    else:
+        assert runner.run(place.stage, COMMAND).exit_code == 0
+
+
+def test_the_limit_of_time_is_set_for_each_application_and_reaches_the_container():
+    apps = process_of.load('{"a": {"image": "x", "timeout_s": 1800}, "b": {"image": "x"}}')
+    assert (apps["a"].timeout_s, apps["b"].timeout_s) == (1800, 600)
+    assert "timeout -s KILL 1830 " in apps["a"].runner.command(Path("."), ("x",), "n")[-3]
+    with pytest.raises(ValueError):
+        process_of.load('{"a": {"image": "x", "timeout_s": 3601}}')

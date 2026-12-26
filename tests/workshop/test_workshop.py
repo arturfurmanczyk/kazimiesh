@@ -15,7 +15,7 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
 from kazimiesh.workshop.repair import Workshop, _edited
 from kazimiesh.workshop.runner import RunnerError, RunResult
-from kazimiesh.workshop.talk import yes
+from kazimiesh.workshop.talk import AUTHOR, yes
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
 APP = AppSettings(id="demo-shop", name="Demo shop", source=Source("demo.invalid", "demo"), code_path="/code")
@@ -95,12 +95,13 @@ def shop(demo_shop, tmp_path):
         conn = connect(tmp_path / "db.sqlite")
         store = Store()
         runner = LocalRunner(tmp_path / "runs")
+        waited = []
 
         def repair(self, author, reviewer=(), *, limit="10", given=None):
             self.author = Scripted("claude-sonnet-5-6", *author)
             self.reviewer = Scripted("claude-opus-5-6", *reviewer)
             workshop = Workshop(Budget(self.conn, Decimal(limit)), self.author, self.reviewer, self.runner,
-                                self.store, tmp_path / "work")
+                                self.store, tmp_path / "work", sleep=self.waited.append)
             return workshop.repair(given or card(), APP, self.source, self.base, NOW)
 
         def calls(self):
@@ -427,3 +428,127 @@ def test_a_link_with_a_secret_name_is_removed_as_a_link(shop, git, tmp_path):
 def test_the_outcome_counts_what_the_reviewer_rejected(shop):
     outcome = shop.repair([submit(), submit()], [verdict(False, "Handle zero."), verdict()])
     assert outcome.review_rejections == 1
+
+
+def bad_answer():
+    return ModelError("bad_answer", maybe_billed=True, kind="ValueError")
+
+
+def test_an_unusable_answer_is_asked_for_again_twice_and_each_try_is_counted(shop, caplog):
+    outcome = shop.repair([bad_answer(), bad_answer(), submit()], [verdict()])
+    assert outcome.reason == "ready" and shop.calls() == 4
+    assert shop.waited == [5, 15]
+    assert "ValueError" in caplog.text and "submit_change" not in caplog.text
+
+
+def test_a_third_unusable_answer_of_one_repair_ends_it(shop):
+    outcome = shop.repair([bad_answer(), submit(), bad_answer(), bad_answer()], [verdict(False, "No.")])
+    assert outcome.reason == "model_bad_answer" and shop.calls() == 5 and len(shop.author.requests) == 4
+
+
+def test_the_tries_of_the_reviewer_count_with_those_of_the_author(shop):
+    outcome = shop.repair([bad_answer(), submit()], [bad_answer(), verdict()])
+    assert outcome.reason == "ready" and shop.calls() == 4
+
+
+def test_no_try_again_passes_the_monthly_limit(shop):
+    # One call may cost this much; after its booked cost there is no room for a second.
+    outcome = shop.repair([bad_answer(), submit()], [verdict()], limit="0.20")
+    assert outcome.reason == "budget_reached" and len(shop.author.requests) == 1
+
+
+def test_other_failures_are_not_tried_again(shop):
+    outcome = shop.repair([ModelError("connection", maybe_billed=True), submit()])
+    assert outcome.reason == "model_connection" and len(shop.author.requests) == 1
+
+
+BIG = "".join(f"value_{n} = {n}\n" for n in range(20_000))  # about 300 000 bytes
+
+
+def test_a_piece_of_a_large_file_can_be_changed(shop, git):
+    commit_all(shop, git, {"shop/big.py": BIG})
+    change = use("submit_change", {
+        "edits": [{"path": "shop/cart.py", "old_text": "price for price, _", "new_text": "price * count for price, count"},
+                  {"path": "shop/big.py", "old_text": "value_7 = 7\n", "new_text": "value_7 = 70\n"}],
+        "files": [], "tests": [{"path": "tests/test_quantity.py", "content": NEW_TEST}]})
+    outcome = shop.repair([change], [verdict()])
+    assert outcome.reason == "ready" and "shop/big.py" in outcome.change.files
+
+
+def test_what_the_model_writes_into_a_large_file_has_the_limit(shop, git):
+    commit_all(shop, git, {"shop/big.py": BIG})
+    change = edit("value_7 = 7\n", "#" * 200_001, path="shop/big.py")
+    shop.repair([change, submit()], [verdict()])
+    assert last_result(shop.author).startswith("too_large")
+
+
+@pytest.mark.parametrize("old, new, expected", [
+    # in a part with plain ends, in a file that also has ends of Windows
+    ("three\nfour", "3\n4", b"one\r\ntwo\r\n3\n4\nfive\r\n"),
+    ("one\ntwo", "1\nnew\n2", b"1\r\nnew\r\n2\r\nthree\nfour\nfive\r\n"),
+    # over the place where the ends change
+    ("two\nthree", "2\n3", b"one\r\n2\r\n3\nfour\nfive\r\n"),
+    # without a new end of line in the old text, the new one takes that of the line
+    ("four", "4\nmore", b"one\r\ntwo\r\nthree\n4\nmore\nfive\r\n"),
+    ("two", "2\nmore", b"one\r\n2\r\nmore\r\nthree\nfour\nfive\r\n"),
+    ("\nthree", "\n3", b"one\r\ntwo\r\n3\nfour\nfive\r\n"),
+])
+def test_an_edit_of_a_file_with_mixed_ends_of_lines_keeps_them(tmp_path, old, new, expected):
+    (tmp_path / "a.py").write_bytes(b"one\r\ntwo\r\nthree\nfour\nfive\r\n")
+    assert _edited(tmp_path, "a.py", [(old, new)]).encode() == expected
+
+
+class Checking(LocalRunner):
+    """The check fails on every file that holds the word BAD."""
+
+    def __init__(self, folder, code=1):
+        super().__init__(folder)
+        self.code, self.checked = code, []
+
+    def check(self, folder, files):
+        self.checked.append(tuple(files))
+        bad = [name for name in files if (folder / name).is_file() and "BAD" in (folder / name).read_text()]
+        return (RunResult(self.code if bad else 0, f"$ lint\n{bad} is not tidy" if bad else ""),)
+
+
+UNTIDY = CART + "# BAD\n"
+
+
+def test_a_failed_check_goes_back_to_the_author_and_all_must_pass_before_the_review(shop, tmp_path):
+    shop.runner = Checking(tmp_path / "checked")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY}), submit()], [verdict()])
+    assert outcome.reason == "ready" and outcome.attempts == 2 and len(shop.reviewer.requests) == 1
+    assert last_result(shop.author).startswith("checks_fail") and "is not tidy" in last_result(shop.author)
+    assert shop.runner.checked[0] == ("shop/cart.py", "tests/test_quantity.py")
+    assert shop.runner.checked[1] == ("shop/cart.py",)  # the same check without the change
+
+
+def test_a_check_that_fails_without_the_change_is_a_fault_of_the_settings(shop, git, tmp_path):
+    commit_all(shop, git, {"shop/cart.py": "# BAD\ndef total(lines):\n    return sum(price for price, _ in lines)\n"})
+    shop.runner = Checking(tmp_path / "checked")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY})])
+    assert outcome.reason == "base_checks_fail" and outcome.attempts == 1 and shop.reviewer.requests == []
+    assert not outcome.change.releasable
+
+
+@pytest.mark.parametrize("code", [126, 127])
+def test_a_check_that_cannot_start_is_a_fault_of_the_settings(shop, tmp_path, code):
+    shop.runner = Checking(tmp_path / "checked", code)
+    given = card(kind=CardKind.NEEDS_DATA)
+    finds = "from importlib.util import find_spec\n\n\ndef test_extra():\n    assert find_spec('shop.extra')\n"
+    new_only = submit({"shop/extra.py": "# BAD\n"}, {"tests/test_extra.py": finds})
+    assert shop.repair([new_only], given=given).reason == "base_checks_fail"
+
+
+@pytest.mark.parametrize("name", [
+    "ruff.toml", "shop/.ruff.toml", "mypy.ini", ".flake8", ".eslintrc.json", "eslint.config.mjs", "tsconfig.json",
+    ".prettierrc", "biome.json", ".editorconfig",
+])
+def test_the_settings_of_the_checks_are_not_the_authors_to_change(shop, name):
+    shop.repair([submit({"shop/cart.py": CART, name: "x"}), submit()], [verdict()])
+    assert last_result(shop.author).startswith("protected_path")
+
+
+def test_the_author_is_told_not_to_repeat_and_not_to_do_more_than_the_card():
+    for words in ("same value under two names", "that the card does not ask for", "never silence"):
+        assert words in " ".join(AUTHOR.split())

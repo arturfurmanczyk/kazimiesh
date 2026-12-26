@@ -19,10 +19,12 @@ class ModelError(RuntimeError):
     """The call failed; str() is a reason code.
 
     `maybe_billed` is true when the request may have been worked on although no answer came.
-    `service_down` is true when the next request, about anything else, would fail as well."""
+    `service_down` is true when the next request, about anything else, would fail as well.
+    `kind` says what was wrong, for the log: a name from code, never words of an answer."""
 
-    def __init__(self, code: str, *, maybe_billed: bool = False, service_down: bool = False):
+    def __init__(self, code: str, *, maybe_billed: bool = False, service_down: bool = False, kind: str = ""):
         super().__init__(code)
+        self.kind = kind
         self.maybe_billed = maybe_billed
         self.service_down = service_down
 
@@ -175,8 +177,8 @@ class ClaudeModel:
                         service_down=error.status_code not in self._ONE_REQUEST,
                     ) from None
                 self._sleep(waits.pop(0))
-            except (anthropic.AnthropicError, ValueError):
-                raise ModelError("bad_answer", maybe_billed=True) from None
+            except (anthropic.AnthropicError, ValueError) as error:
+                raise ModelError("bad_answer", maybe_billed=True, kind=type(error).__name__) from None
             else:
                 return self._read(message)
 
@@ -207,11 +209,11 @@ class OpenRouterModel(ClaudeModel):
         try:
             reply = _reply(message)
             billed = _billed(message.usage)
-        except (AttributeError, TypeError, ValueError, ArithmeticError):
+        except (AttributeError, TypeError, ValueError, ArithmeticError) as error:
             # An error can come with the status of a success; then the parts of an answer are missing.
-            raise ModelError("bad_answer", maybe_billed=True) from None
+            raise ModelError("bad_answer", maybe_billed=True, kind=type(error).__name__) from None
         if billed is None and not (reply.usage.prompt_tokens and reply.usage.output_tokens):
-            raise ModelError("bad_answer", maybe_billed=True)  # its cost would be unknown
+            raise ModelError("bad_answer", maybe_billed=True, kind="no_usage")  # its cost would be unknown
         return replace(reply, usage=replace(reply.usage, billed_microusd=billed))
 
 
