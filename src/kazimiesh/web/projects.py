@@ -117,7 +117,7 @@ class Projects:
 
     def diagnoses(self, app_id: str, limit: int = 8) -> list[tuple[sqlite3.Row, Problem | None]]:
         rows = self._conn.execute(
-            "SELECT * FROM diagnoses WHERE app_id = ? ORDER BY id DESC LIMIT ?", (app_id, limit)).fetchall()
+            "SELECT * FROM diagnoses WHERE app_id = ? ORDER BY started_at DESC, id DESC LIMIT ?", (app_id, limit)).fetchall()
         return [(row, load_problem(self._conn, row["problem_id"])) for row in rows]
 
     def repairs(self, app_id: str, limit: int = 8) -> list[sqlite3.Row]:

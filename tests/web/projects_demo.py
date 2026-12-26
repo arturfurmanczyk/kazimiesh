@@ -21,10 +21,14 @@ def in_docker(port: int, language: str) -> int:
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
         print("Run the tests once first: python scripts/test.py -q")
         return 1
+    # As the tests do: on a copy, because the workshop of the demo cannot work on the mounted folder.
+    start = ('mkdir /tmp/repo && tar -C /app --exclude=.git -cf - src tests | tar -C /tmp/repo -xf -'
+             ' && cd /tmp/repo && export PYTHONPATH=/tmp/repo/src:/tmp/repo/tests/web'
+             ' && exec python tests/web/projects_demo.py "$@" --serve')
     command = ["docker", "run", "--rm", "--init", "--cap-drop", "ALL", "--name", f"kazimiesh-projects-demo-{port}",
-               "--publish", f"127.0.0.1:{port}:8000", "--env", "PYTHONPATH=/app/src:/app/tests/web",
+               "--publish", f"127.0.0.1:{port}:8000", "--tmpfs", "/tmp:exec",
                "--mount", f"type=bind,source={ROOT},target=/app,readonly", image,
-               "python", "tests/web/projects_demo.py", str(port), language, "--serve"]
+               "sh", "-c", start, "sh", str(port), language]
     return subprocess.run(command).returncode
 
 
@@ -39,6 +43,7 @@ def serve(port: int, language: str) -> None:
     from kazimiesh.changes.desk import ChangeDesk
     from kazimiesh.core.export import parse_export
     from kazimiesh.core.settings import AppSettings, Source
+    from kazimiesh.core.types import ProblemState
     from kazimiesh.demo.run import build
     from kazimiesh.demo.world import calls, export
     from kazimiesh.signals.queue import SqliteQueue
@@ -66,7 +71,7 @@ def serve(port: int, language: str) -> None:
         queue.refresh("my-app", now.date())
         first = conn.execute("SELECT id FROM problems WHERE app_id = 'my-app' ORDER BY id").fetchone()[0]
         cards.create("my-app", fix_draft(first, language="en"), now)
-        queue.set_state(first, "has_card")
+        queue.set_state(first, ProblemState.HAS_CARD)
 
         password = secrets.token_urlsafe(9)
         config = WebConfig(PasswordHasher().hash(password), f"http://localhost:{port}",

@@ -248,3 +248,13 @@ def test_script_in_a_name_is_shown_as_text(tmp_path):
     for path in ("/", "/projects/demo-shop"):
         page = screen.page(path)
         assert "<script" not in page and "&lt;script&gt;" in page
+
+
+def test_the_newest_diagnosis_comes_first_however_it_was_stored(screen):
+    newer = screen.problem(operation="newer.one")
+    older = screen.problem(operation="older.one")
+    screen.diagnosed("demo-shop", newer, when("2026-03-09T05:00:00Z"))
+    screen.diagnosed("demo-shop", older, when("2026-03-02T05:00:00Z"))
+    page = screen.page("/projects/demo-shop")
+    runs = page[page.index('id="runs"'):page.index('id="costs"')]
+    assert runs.index("newer.one") < runs.index("older.one")
