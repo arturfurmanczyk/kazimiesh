@@ -46,11 +46,12 @@ class State:
     paused: bool
     card_id: int | None  # of the release that went wrong
     switch_id: int | None = None
+    newest: tuple[int, int] = (0, 0)  # step of a release and verdict, so that a second failure shows
 
     @property
     def seen(self) -> str:
         """Stands in the form of the panel, so that an answer holds only for the state that was shown."""
-        return f"{self.switch_id}-{self.off or 'on'}-{self.card_id}"
+        return f"{self.switch_id}-{self.off or 'on'}-{self.card_id}-{self.newest[0]}-{self.newest[1]}"
 
     @property
     def on(self) -> bool:
@@ -94,7 +95,7 @@ class Automation:
         return State(self.configured, off if self.configured else None,
                      None if switch is None else read_utc(switch["switched_at"]), self._good_releases(),
                      self._app.automatic.after_releases, is_paused(self._conn, self._app.id), wrong,
-                     None if switch is None else switch["id"])
+                     None if switch is None else switch["id"], self._newest())
 
     def follow_settings(self) -> None:
         """Note that the settings switched it on or off. That never undoes what the owner or a release
@@ -236,7 +237,7 @@ class Automation:
     def _good_releases(self) -> int:
         """Count back from the newest release until one that did not stay, or made the numbers worse.
         One that is under way does not count yet, nor one from before a verdict "worse", however old the
-        change that got it."""
+        change that got it. A verdict carries only its day, so that whole day does not count."""
         worse = self._conn.execute(
             "SELECT max(v.decided_at) FROM verdicts v WHERE v.verdict = 'worse' AND EXISTS (SELECT 1 FROM changes c"
             " JOIN release_steps s ON s.change_id = c.id WHERE c.card_id = v.card_id AND c.app_id = ?"
@@ -249,7 +250,7 @@ class Automation:
         for row in rows.fetchall():
             if row["step"] in UNFINISHED:
                 continue
-            if row["step"] != "healthy" or row["worse"] or row["recorded_at"] <= worse:
+            if row["step"] != "healthy" or row["worse"] or row["recorded_at"][:10] <= worse[:10]:
                 break
             count += 1
         return count

@@ -435,6 +435,20 @@ def test_good_releases_from_before_a_verdict_worse_do_not_count(world):
     world.conn.execute("INSERT INTO verdicts (card_id, verdict, first_day, last_day, final, decided_at)"
                        " VALUES (?, 'worse', '2026-01-01', '2026-01-14', 1, ?)", (card, utc_text(world.now)))
     assert world.automation.state().good_releases == 0
-    world.now += timedelta(minutes=1)
+    world.now += timedelta(hours=1)
+    world.past_release("same day", "8")
+    assert world.automation.state().good_releases == 0
+    world.now += timedelta(days=1)
     world.past_release("after", "9")
     assert world.automation.state().good_releases == 1
+
+
+def test_an_old_page_does_not_forgive_a_second_failure(world):
+    world.past_release("bad", "8", Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.FAILED)
+    shown = world.automation.state()
+    assert shown.off == "went_wrong"
+    world.past_release("worse", "9", Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.FAILED)
+    with pytest.raises(NotAllowed):
+        world.automation.switch_on(world.now, shown.seen)
+    world.automation.switch_on(world.now, world.automation.state().seen)
+    assert world.automation.state().on
