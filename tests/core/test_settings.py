@@ -281,7 +281,7 @@ def test_the_code_may_come_from_a_repository_instead_of_a_folder():
 
 @pytest.mark.parametrize("wrong", [
     "code_path: app, code_remote: x", "code_remote: '--upload-pack=x'", "code_remote: x, code_tag: v1", "autonomy: 1",
-    "code_path: app, code_branch: live", "code_remote: x, code_branch: live, code_tag: 'v{version}'", "code_remote: x, code_branch: ''",
+    "code_path: app, code_branch: live", "code_remote: x, code_branch: live, code_tag: 'v{version}'", "code_remote: x, code_branch: ''", "code_remote: x, code_branch: 'fix#1'", "code_remote: x, code_branch: '--all'",
 ])
 def test_an_unclear_place_of_the_code_is_refused(wrong):
     with pytest.raises(SettingsError):

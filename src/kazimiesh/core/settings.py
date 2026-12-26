@@ -96,6 +96,7 @@ DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
 _DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _HOUR = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
 
+_GIT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/-]{0,199}")
 _APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
 # maker/model. An ending such as ":online" would add paid extras or change the price.
 _OPENROUTER_MODEL = re.compile(r"[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*")
@@ -204,6 +205,12 @@ def _normalise(path: str) -> str:
     return path.lower()
 
 
+def is_git_name(name: str) -> bool:
+    """Say whether git takes this for the name of one tag or branch, and for nothing else."""
+    return (_GIT_NAME.fullmatch(name) is not None and ".." not in name and "//" not in name
+            and not name.endswith((".", "/", ".lock")))
+
+
 def _app(data: object, where: str) -> AppSettings:
     data = _mapping(
         data,
@@ -232,6 +239,8 @@ def _app(data: object, where: str) -> AppSettings:
     branch = _text(data["code_branch"], f"{where}.code_branch") if "code_branch" in data else ""
     if branch and (not remote or "code_tag" in data):
         raise SettingsError(f"{where}.code_branch: expected with code_remote and without code_tag")
+    if branch and not is_git_name(branch):
+        raise SettingsError(f"{where}.code_branch: expected the name of a branch")
     if "visible_paths" in data and not data["visible_paths"]:
         raise SettingsError(f"{where}.visible_paths: expected at least one path")
 

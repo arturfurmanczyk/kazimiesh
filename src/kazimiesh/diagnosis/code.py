@@ -65,10 +65,18 @@ class Hiding:
         given = [pattern.lower().replace("[", "[[]") for pattern in self.hidden]
         return given + [pattern.replace("**/", "") for pattern in given if "**/" in pattern]
 
-    def hides(self, parts: list[str]) -> bool:
-        path = "/".join(parts).lower()
-        if self.visible and not any(_same_branch(path, visible.lower()) for visible in self.visible):
+    def hides(self, parts: list[str], *, folder: bool = False) -> bool:
+        """`folder` is for a folder, which is also open when it is on the way to a visible path."""
+        path = "/".join(parts)
+        if self.visible and not any(
+            _is_below(path, visible) or (folder and (not path or _is_below(visible, path))) for visible in self.visible
+        ):
             return True
+        return self.hides_name(parts)
+
+    def hides_name(self, parts: list[str]) -> bool:
+        """The same without the visible paths, for a name that may not be a whole path."""
+        path = "/".join(parts).lower()
         if self.hidden:
             ends = [n for n, char in enumerate(path) if char == "/"] + [len(path)]
             if any(fnmatchcase(path[:end], pattern) for pattern in self._patterns() for end in ends):
@@ -178,7 +186,7 @@ class FileIndex:
         wanted = "/".join(parts)
         if not wanted:
             return []
-        if self._hiding.hides(parts):
+        if self._hiding.hides_name(parts):
             return None
         exact = self._by_path.get(wanted) or self._folders.get(wanted)
         if exact:
@@ -190,7 +198,11 @@ class FileIndex:
             if found:
                 return found
         found = [f for f in self._by_name.get(parts[-1], ()) if _same_end(f.casefold(), wanted)]
-        return [*found, *self._without_ending(wanted), *self._in_folder(wanted)]
+        found += [*self._without_ending(wanted), *self._in_folder(wanted)]
+        visible = self._hiding.visible
+        if not found and visible and "." in parts[-1] and not any(_is_below(wanted, v.casefold()) for v in visible):
+            return None  # it may be a file that is not shown
+        return found
 
     def module(self, name: str) -> list[str] | None:
         """Give the files that a name in code such as shop.auth.check or self.auth may come from.
@@ -308,6 +320,8 @@ class CodeReader:
                 raise CodeError("not_found") from None
             if parts[-1].casefold() in map(str.casefold, names):
                 raise CodeError("other_name") from None
+            if self._hiding.hides(parts):
+                return "hidden"
             return "new"
         if not os.path.isfile(full):
             raise CodeError("not_a_file")
@@ -319,7 +333,7 @@ class CodeReader:
         parts = _split(path)
         if ".." in parts:
             raise CodeError("outside")
-        if self._hiding.hides(parts):
+        if self._hiding.hides(parts, folder=True):
             raise CodeError("hidden")
         full = str(self._root)
         for part in parts:
@@ -334,6 +348,8 @@ class CodeReader:
             full = os.path.join(full, part)
             if _is_link(full):
                 raise CodeError("link")
+        if self._hiding.hides(parts, folder=os.path.isdir(full)):
+            raise CodeError("hidden")
         return "/".join(parts), full
 
     def _lines(self, parts: list[str]) -> tuple[list[str], int]:
@@ -378,7 +394,7 @@ class CodeReader:
                 if entries > MAX_ENTRIES:
                     return sorted(found), True
                 # A name is untrusted text too, and must mean the same file when it comes back.
-                if not name.isprintable() or "\\" in name or self._hiding.hides([*folder, name]):
+                if not name.isprintable() or "\\" in name or self._hiding.hides([*folder, name], folder=is_folder):
                     continue
                 if not is_folder:
                     found.append("/".join([*folder, name]))
@@ -391,9 +407,9 @@ def _split(path: str) -> list[str]:
     return [part for part in path.replace("\\", "/").split("/") if part not in ("", ".")]
 
 
-def _same_branch(path: str, visible: str) -> bool:
-    """Whether a path is a visible one, below it, or a folder on the way to it."""
-    return f"{path}/".startswith(f"{visible}/") or f"{visible}/".startswith(f"{path}/")
+def _is_below(path: str, folder: str) -> bool:
+    """Whether a path is this folder or something in it."""
+    return f"{path}/".startswith(f"{folder}/")
 
 
 def _same_end(one: str, other: str) -> bool:

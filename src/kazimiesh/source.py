@@ -4,10 +4,10 @@ import re
 import shutil
 from pathlib import Path
 
+from kazimiesh.core.settings import is_git_name
 from kazimiesh.workshop.repo import RepoError, run_git
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
-_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+/-]{0,199}")
 
 
 class CopyError(Exception):
@@ -21,19 +21,14 @@ def reference(version: str | None, tag: str) -> str:
     if _COMMIT.fullmatch(version):
         return version
     name = tag.replace("{version}", version)
-    if not _is_plain(name):
+    if not is_git_name(name):
         raise CopyError("bad_version")
     return f"refs/tags/{name}"
 
 
-def _is_plain(name: str) -> bool:
-    """Say whether git takes this for the name of one tag or branch, and for nothing else."""
-    return bool(_NAME.fullmatch(name)) and ".." not in name and "//" not in name and not name.endswith((".", "/", ".lock"))
-
-
 def _tip(remote: str, branch: str, ssh: str | None) -> str:
     """Ask the remote for the commit that a branch is at."""
-    if not _is_plain(branch):
+    if not is_git_name(branch):
         raise CopyError("bad_branch")
     wanted = f"refs/heads/{branch}"
     # git also gives other branches whose name ends like this.

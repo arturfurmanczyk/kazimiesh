@@ -103,3 +103,11 @@ def test_the_export_leaves_out_what_the_owner_hides_and_keeps_what_is_shown(work
     assert not (tmp_path / "stage" / "docs").exists()
     assert (tmp_path / "stage" / "shop" / "credentials.py").exists()
     assert not (tmp_path / "stage" / "lib" / "credentials.py").exists()
+
+
+def test_the_export_holds_only_the_visible_paths(work, tmp_path):
+    work.write({"docs/a.md": "x\n", "lib/own/a.py": "x\n", "lib/b.py": "x\n"})
+    assert work.export(tmp_path / "stage", Hiding(visible=("shop", "lib/own")))
+    stage = tmp_path / "stage"
+    assert sorted(entry.name for entry in stage.iterdir()) == ["lib", "shop"]
+    assert [entry.name for entry in (stage / "lib").iterdir()] == ["own"]

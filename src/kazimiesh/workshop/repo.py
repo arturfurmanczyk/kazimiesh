@@ -136,7 +136,7 @@ class WorkCopy:
         # What a test prints goes to the author, so the code under test does not get it either.
         for folder, folders, names in os.walk(stage):
             above = Path(folder).relative_to(stage).parts
-            for name in [n for n in folders if hiding.hides([*above, n])]:
+            for name in [n for n in folders if hiding.hides([*above, n], folder=True)]:
                 folders.remove(name)
                 left_out = True
                 if os.path.islink(os.path.join(folder, name)):

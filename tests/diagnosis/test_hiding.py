@@ -75,3 +75,28 @@ def test_only_visible_paths_are_seen(tmp_path):
     assert reader.place("app/code/new.php") == "new"
     assert reader.files_meant(["docs/d.md"]) == {"docs/d.md": None}
     assert reader.files_meant(["code/a.php"])  # written loosely
+
+
+def test_a_file_with_the_name_of_a_folder_on_the_way_is_not_seen(tmp_path):
+    (tmp_path / "lib").write_text("needle", encoding="utf-8")
+    (tmp_path / "app").mkdir()
+    reader = CodeReader(tmp_path, Hiding(visible=("app", "lib/own", "new.php")))
+    assert reader.list_files("*").paths == () and reader.search("needle", "*").hits == ()
+    with pytest.raises(CodeError, match="hidden"):
+        reader.read("lib", 1, 1)
+    assert reader.place("new.php") == "new" and reader.place("other.php") == "hidden"
+
+
+def test_the_name_of_a_visible_path_is_exact():
+    hiding = Hiding(visible=("app",))
+    assert hiding.hides(["App", "a.php"]) and not hiding.hides(["app", "a.php"])
+    assert hiding.hides([]) and not hiding.hides([], folder=True)
+
+
+def test_a_loose_name_means_what_is_visible(tmp_path):
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "Cart.php").write_text("x", encoding="utf-8")
+    meant = CodeReader(tmp_path, Hiding(visible=("app",))).files_meant(
+        ["cart.php", "Cart", "and/or", "json.dumps/x", "app/New.php", "docs/d.md"])
+    assert meant == {"cart.php": ["app/Cart.php"], "Cart": ["app/Cart.php"], "and/or": [], "json.dumps/x": [],
+                     "app/New.php": [], "docs/d.md": None}
