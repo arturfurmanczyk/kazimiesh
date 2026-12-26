@@ -184,6 +184,20 @@ def test_a_wrong_edit_writes_nothing_and_is_tried_again(shop, wrong, reason):
     assert last_result(shop.author).startswith(reason)
 
 
+def test_after_a_refused_attempt_the_author_sees_and_edits_the_code_as_it_was(shop):
+    wrong = edit("price for price, _", "0 for price, _")
+    read = use("read_file", {"path": "shop/cart.py", "first_line": 1, "last_line": 5})
+    outcome = shop.repair([wrong, read, edit("price for price, _", "price * count for price, count")], [verdict()])
+    assert outcome.reason == "ready" and outcome.attempts == 2
+    assert "price for price, _" in last_result(shop.author)
+    assert not (outcome.path.parent / "original").exists()
+
+
+def test_a_wrong_edit_keeps_the_change_before_it(shop):
+    outcome = shop.repair([submit(), edit("no such text", "x"), edit("no such text", "x")], [verdict(False, "No.")])
+    assert outcome.reason == "edit_not_found" and shop.store.saved[0].tests_passed and shop.store.saved[0].files
+
+
 def test_an_edit_keeps_the_ends_of_lines(tmp_path):
     (tmp_path / "a.py").write_bytes(b"one\r\ntwo\r\nthree\r\n")
     assert _edited(tmp_path, "a.py", [("one\ntwo", "1\n2"), ("2", "zwei")]) == "1\r\nzwei\r\nthree\r\n"
@@ -285,6 +299,7 @@ def test_answers_without_a_submission_end_the_run(shop):
 def test_a_card_that_asks_for_data_is_carried_out_and_both_models_know_what_it_is_for(shop):
     outcome = shop.repair([submit()], [verdict()], given=card(kind=CardKind.NEEDS_DATA))
     assert outcome.reason == "ready" and shop.store.saved[0].releasable
+    assert shop.store.saved[0].risk == Risk.MEDIUM  # so the owner sees it at every level
     for model in (shop.author, shop.reviewer):
         told = model.requests[0].messages[0]["content"]
         assert "only\nrecords what the card asks for" in told and "removing the named cause" not in told

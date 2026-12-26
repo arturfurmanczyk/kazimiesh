@@ -23,7 +23,7 @@ from pathlib import Path
 
 from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, is_migration
 from kazimiesh.core.settings import AppSettings, is_sensitive
-from kazimiesh.core.types import Card, CardStatus, Risk
+from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, without_line
 from kazimiesh.diagnosis.model import Model, ModelError, Reply
@@ -42,6 +42,9 @@ _REVIEWER_TOKENS = 4000
 _OUTPUT_CHARS = 4000  # of a failed run, for the author
 # With these docker says that the engine, the image or the command is at fault.
 _DOCKER_FAILED = (125, 126, 127)
+_EDIT_HELP = """Nothing was written. Each old_text must stand exactly once in the file as it was before any change of
+yours, copied from read_file without line numbers. A line shown with a \\u code or with [cut] cannot be copied: take
+other text beside it."""
 _log = logging.getLogger(__name__)
 
 
@@ -63,6 +66,7 @@ class _Run:
     copy: WorkCopy
     folder: Path
     now: datetime
+    original: Path  # the code before any change: what the author reads and what edits apply to
     attempts: int = 0
     # The commit on the branch now, with what it passed.
     commit: str | None = None
@@ -108,7 +112,9 @@ class Workshop:
         keep = False
         try:
             copy = WorkCopy.create(source, base_commit, folder / "code", f"kazimiesh/card-{card.id}")
-            run = _Run(card, app, rules, copy, folder, now)
+            original = folder / "original"
+            copy.export(original, Hiding.of(app))
+            run = _Run(card, app, rules, copy, folder, now, original)
             reason = self._attempts(run)
         except BudgetReached as error:
             reason = str(error)
@@ -129,8 +135,7 @@ class Workshop:
         except RepoError as error:
             change, sensitive, reason = None, (), str(error)
         finally:
-            if not keep:
-                remove(folder)
+            remove(folder if not keep else folder / "original")
         return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive,
                        run.rejections if run else 0)
 
@@ -160,7 +165,7 @@ class Workshop:
             return "tester_failed"
         if base.exit_code != 0:
             return "secret_files_left_out" if run.left_out else "base_tests_fail"
-        tools = ReadingTools(CodeReader(run.copy.path, Hiding.of(run.app)))
+        tools = ReadingTools(CodeReader(run.original, Hiding.of(run.app)))
         author = talk.Talk(
             self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
             talk.task(run.card, run.rules), _AUTHOR_TOKENS,
@@ -189,7 +194,6 @@ class Workshop:
                         return reason
                 else:
                     try:
-                        # The reader sees the old code: the clone is reset first.
                         if submitted:
                             raise ToolError("after_the_submission")
                         text, failed = tools.run(call.name, call.input), False
@@ -211,19 +215,14 @@ class Workshop:
         try:
             # The paths before anything is read: an answer about an edit tells what stands in the file.
             check({**files, **dict.fromkeys(edits, "")}, tests, tree, run.rules, hiding)
-        except Refused as error:
-            return _refused(str(error), "Nothing was written.")
-        run.copy.reset()
-        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
-        if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, [*files, *edits])
-               if place.is_file()):
-            return _refused("hidden_path", "Nothing was written.")
-        try:
-            files = {**files, **{path: _edited(run.copy.path, path, pairs) for path, pairs in edits.items()}}
+            files = {**files, **{path: _edited(run.original, path, pairs) for path, pairs in edits.items()}}
             check(files, tests, tree, run.rules, hiding)
         except Refused as error:
-            return _refused(str(error), "Nothing was written. Each old_text must stand in the file exactly once, as"
-                            " read_file shows it, without the line numbers.")
+            return _refused(str(error), _EDIT_HELP if str(error).startswith("edit_") else "Nothing was written.")
+        run.copy.reset()
+        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
+        if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, files) if place.is_file()):
+            return _refused("hidden_path", "Nothing was written.")
         new_tests = tuple(tests)
 
         run.copy.write(tests)
@@ -275,7 +274,9 @@ def _risk(run: _Run, files: Sequence[str]) -> Risk:
     changed = [path for path in files if not run.rules.is_test(path)]
     named = {line[2:].split(" (")[0] for line in draft.fix.splitlines() if line.startswith("- ")}
     named.add(without_line(draft.cause_location or ""))
-    opinion = max(draft.risk, Risk.LOW if named.issuperset(changed) else Risk.MEDIUM, key=list(Risk).index)
+    # What is recorded may be personal data, so the owner always sees a change that records more.
+    known = draft.kind == CardKind.FIX and named.issuperset(changed)
+    opinion = max(draft.risk, Risk.LOW if known else Risk.MEDIUM, key=list(Risk).index)
     return decide_risk(run.app, CodeReader(run.copy.path, Hiding.of(run.app)), changed, (),
                        changes_existing_test=False, opinion=opinion)
 

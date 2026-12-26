@@ -14,7 +14,7 @@
 {% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
 
 <dl>
-  <dt>{{ t("card.fix") }}</dt>
+  <dt>{{ t("card.record" if draft.kind == "needs_data" else "card.fix") }}</dt>
   <dd class="text">{{ draft.fix }}</dd>
   <dt>{{ t("change.tests") }}</dt>
   <dd>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</dd>

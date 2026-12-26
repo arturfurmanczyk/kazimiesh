@@ -204,7 +204,7 @@ With the full loop, stop and start `releases` together with `service`. To go bac
 
 Off by default, for every application on its own. When it is on, an approved card goes on by itself:
 
-1. **Workshop.** The service copies the code, a model writes the fix and a test, and the tester runs the tests: the new test must fail on the old code, and all must pass on the new. A second model, never the one that wrote it, reviews the change. The model has no shell and no network.
+1. **Workshop.** It takes every approved card, also one that only asks to record more, and also those approved before you switched it on. The service copies the code, a model writes the change and a test, and the tester runs the tests: the new test must fail on the old code, and all must pass on the new. A second model, never the one that wrote it, reviews the change. The model has no shell and no network.
 2. **You.** The panel shows the diff, the tests, the review, the risk, and a warning for database migrations and sensitive files. Your yes holds for that one commit. When a newer change exists, it holds no more.
 3. **Release.** Only in the hours you allow. The change is joined with the main version, deployed and checked. When the check fails, the version from before returns by itself. In the panel you can take a released change back, also while the git server is away; the change then stays in the main version of the code, and you are told.
 4. **Measurement**, as for any other card.
