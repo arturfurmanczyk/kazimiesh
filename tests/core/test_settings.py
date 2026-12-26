@@ -281,6 +281,7 @@ def test_the_code_may_come_from_a_repository_instead_of_a_folder():
 
 @pytest.mark.parametrize("wrong", [
     "code_path: app, code_remote: x", "code_remote: '--upload-pack=x'", "code_remote: x, code_tag: v1", "autonomy: 1",
+    "code_path: app, code_branch: live", "code_remote: x, code_branch: live, code_tag: 'v{version}'", "code_remote: x, code_branch: ''",
 ])
 def test_an_unclear_place_of_the_code_is_refused(wrong):
     with pytest.raises(SettingsError):
@@ -290,10 +291,22 @@ def test_an_unclear_place_of_the_code_is_refused(wrong):
 @pytest.mark.parametrize("wrong", [
     "hidden_paths: docs", "hidden_paths: [/docs]", "hidden_paths: [docs/]", "hidden_paths: ['../x']",
     "hidden_paths: ['docs\\\\x']", "shown_paths: ['shop/*']",
+    "visible_paths: ['app/*']", "visible_paths: []", "visible_paths: [app/]", "visible_paths: ['.']",
 ])
 def test_a_path_that_could_never_fit_is_refused(wrong):
     with pytest.raises(SettingsError, match="_paths"):
         load_settings(f"{APP}, {wrong}}}")
+
+
+def test_a_branch_to_follow():
+    text = APP.replace("code_path: app", "code_remote: 'git@git.invalid:me/shop.git', code_branch: live")
+    assert load_settings(text + "}").apps[0].code_branch == "live"
+    assert load_settings(APP + "}").apps[0].code_branch == ""
+
+
+def test_visible_paths():
+    assert load_settings(APP + ", visible_paths: [app, lib/own]}").apps[0].visible_paths == ("app", "lib/own")
+    assert load_settings(APP + "}").apps[0].visible_paths == ()
 
 
 def test_hidden_and_shown_paths():

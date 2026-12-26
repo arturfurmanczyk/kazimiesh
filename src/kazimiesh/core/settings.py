@@ -57,6 +57,8 @@ class AppSettings:
     autonomy: Literal[1, 2, 3] = 1
     code_remote: str = ""                    # the repository, as git writes it, to keep the copy from
     code_tag: str = "v{version}"             # the tag of a version in it
+    code_branch: str = ""                    # followed instead of a tag, for an application without versions
+    visible_paths: tuple[str, ...] = ()      # when given, a model sees nothing beside these
     hidden_paths: tuple[str, ...] = ()       # kept from every model, beside the names of secrets
     shown_paths: tuple[str, ...] = ()        # files of code that only have the name of a secret
     workshop: WorkshopSettings = WorkshopSettings()  # off
@@ -207,7 +209,7 @@ def _app(data: object, where: str) -> AppSettings:
         data,
         where,
         required=("id", "name", "source"),
-        optional=("code_path", "code_remote", "code_tag", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
+        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
@@ -227,6 +229,11 @@ def _app(data: object, where: str) -> AppSettings:
     tag = _text(data.get("code_tag", "v{version}"), f"{where}.code_tag")
     if "{version}" not in tag:
         raise SettingsError(f"{where}.code_tag: expected {{version}} in it")
+    branch = _text(data["code_branch"], f"{where}.code_branch") if "code_branch" in data else ""
+    if branch and (not remote or "code_tag" in data):
+        raise SettingsError(f"{where}.code_branch: expected with code_remote and without code_tag")
+    if "visible_paths" in data and not data["visible_paths"]:
+        raise SettingsError(f"{where}.visible_paths: expected at least one path")
 
     return AppSettings(
         id=app_id,
@@ -235,6 +242,8 @@ def _app(data: object, where: str) -> AppSettings:
         code_path="" if remote else _text(data["code_path"], f"{where}.code_path"),
         code_remote=remote,
         code_tag=tag,
+        code_branch=branch,
+        visible_paths=_paths(data.get("visible_paths", []), f"{where}.visible_paths", patterns=False),
         hidden_paths=_paths(data.get("hidden_paths", []), f"{where}.hidden_paths"),
         shown_paths=_paths(data.get("shown_paths", []), f"{where}.shown_paths", patterns=False),
         release_by=release_by,
@@ -336,7 +345,7 @@ def _paths(value: object, where: str, *, patterns: bool = True) -> tuple[str, ..
         if "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             raise SettingsError(f"{where}: expected paths from the root of the code, such as docs/notes")
         if not patterns and any(char in path for char in "*?"):
-            raise SettingsError(f"{where}: expected full paths of files, without patterns")
+            raise SettingsError(f"{where}: expected full paths, without patterns")
     return paths
 
 

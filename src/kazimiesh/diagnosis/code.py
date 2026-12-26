@@ -53,11 +53,12 @@ class Hiding:
 
     hidden: tuple[str, ...] = ()  # patterns for a path from the root; what is below is hidden too
     shown: tuple[str, ...] = ()   # full paths of ordinary code with the name of a secret
+    visible: tuple[str, ...] = ()  # when given, only these paths and what is below them are not hidden
 
     @classmethod
     def of(cls, app) -> "Hiding":
         """Take it from the settings of an application."""
-        return cls(app.hidden_paths, app.shown_paths)
+        return cls(app.hidden_paths, app.shown_paths, app.visible_paths)
 
     def _patterns(self) -> list[str]:
         """Only * and ? are signs: folders are really called [name]. "**/" may also stand for no folder."""
@@ -66,6 +67,8 @@ class Hiding:
 
     def hides(self, parts: list[str]) -> bool:
         path = "/".join(parts).lower()
+        if self.visible and not any(_same_branch(path, visible.lower()) for visible in self.visible):
+            return True
         if self.hidden:
             ends = [n for n, char in enumerate(path) if char == "/"] + [len(path)]
             if any(fnmatchcase(path[:end], pattern) for pattern in self._patterns() for end in ends):
@@ -386,6 +389,11 @@ class CodeReader:
 
 def _split(path: str) -> list[str]:
     return [part for part in path.replace("\\", "/").split("/") if part not in ("", ".")]
+
+
+def _same_branch(path: str, visible: str) -> bool:
+    """Whether a path is a visible one, below it, or a folder on the way to it."""
+    return f"{path}/".startswith(f"{visible}/") or f"{visible}/".startswith(f"{path}/")
 
 
 def _same_end(one: str, other: str) -> bool:

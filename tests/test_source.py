@@ -74,6 +74,40 @@ def test_a_change_that_was_cut_off_is_made_good(remote, tmp_path):
     assert update(copy, str(remote), "1.1", "v{version}") and "1.1" in text(copy)
 
 
+def test_it_follows_a_branch(remote, tmp_path):
+    git(remote, "branch", "live", "v1.0^0")
+    copy = tmp_path / "copy"
+    assert update(copy, str(remote), None, "v{version}", branch="live") and "1.0" in text(copy)
+    assert not update(copy, str(remote), None, "v{version}", branch="live")
+    git(remote, "branch", "-f", "live", "v1.1^0")
+    assert update(copy, str(remote), "1.0", "v{version}", branch="live") and "1.1" in text(copy)  # the version says nothing
+    git(remote, "branch", "-f", "live", "v1.0^0")  # moved back, as after a roll back
+    assert update(copy, str(remote), None, "v{version}", branch="live") and "1.0" in text(copy)
+
+
+@pytest.mark.parametrize("branch", ["main", "master"])  # what a new repository may be on itself
+def test_a_branch_may_have_the_default_name(remote, tmp_path, branch):
+    git(remote, "branch", "-f", "master", "v1.1^0")
+    assert update(tmp_path / "copy", str(remote), None, "v{version}", branch=branch)
+
+
+@pytest.mark.parametrize("branch", ["gone", "li*", "--all", "a..b", "a b", "live.lock", "ive"])
+def test_a_branch_that_is_not_there_leaves_the_old_copy(remote, tmp_path, branch):
+    git(remote, "branch", "live", "v1.1^0")
+    copy = tmp_path / "copy"
+    update(copy, str(remote), "1.0", "v{version}")
+    with pytest.raises(CopyError):
+        update(copy, str(remote), None, "v{version}", branch=branch)
+    assert "1.0" in text(copy)
+
+
+def test_a_branch_is_not_mixed_up_with_a_longer_name(remote, tmp_path):
+    git(remote, "branch", "old/refs/heads/live", "v1.0^0")
+    git(remote, "branch", "live", "v1.1^0")
+    update(tmp_path / "copy", str(remote), None, "v{version}", branch="live")
+    assert "1.1" in text(tmp_path / "copy")
+
+
 def test_ssh_gets_the_given_command(remote, tmp_path):
     seen = tmp_path / "seen"
     script = tmp_path / "ssh"

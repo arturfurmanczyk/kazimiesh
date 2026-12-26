@@ -206,7 +206,7 @@ def _code_updater(env: Mapping[str, str], known_hosts: Path) -> Callable[[AppSet
         with tempfile.TemporaryDirectory(prefix="kazimiesh-") as folder:
             key = _private(Path(folder) / "code", text)
             ssh = shlex.join(ssh_options(key, known_hosts))
-            if source.update(Path(app.code_path), app.code_remote, version, app.code_tag, ssh):
+            if source.update(Path(app.code_path), app.code_remote, version, app.code_tag, ssh, branch=app.code_branch):
                 _log.info("code updated: app %s", app.id)
 
     return update

@@ -58,3 +58,20 @@ def test_brackets_are_part_of_a_name_and_two_stars_may_mean_no_folder():
     hiding = Hiding(hidden=("app/[slug]/data", "**/customers"))
     assert hiding.hides(["app", "[slug]", "data", "a.py"]) and not hiding.hides(["app", "s", "data"])
     assert hiding.hides(["customers", "a.txt"]) and hiding.hides(["x", "customers"]) and not hiding.hides(["x"])
+
+
+def test_only_visible_paths_are_seen(tmp_path):
+    for name in ("app/code/a.php", "app/notes/b.txt", "app/.env", "apps/c.php", "docs/d.md", "e.php", "lib/own/f.php", "lib/g.php"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("needle\n", encoding="utf-8")
+    reader = CodeReader(tmp_path, Hiding(hidden=("app/notes",), visible=("app", "lib/own")))
+    seen = ("app/code/a.php", "lib/own/f.php")
+    assert reader.list_files("*").paths == seen
+    assert tuple(hit.path for hit in reader.search("needle", "*").hits) == seen
+    for name in ("app/notes/b.txt", "app/.env", "apps/c.php", "docs/d.md", "e.php", "lib/g.php", "docs/new.md", "lib/new.php"):
+        with pytest.raises(CodeError, match="hidden"):
+            reader.read(name, 1, 1)
+        assert reader.place(name) == "hidden"
+    assert reader.place("app/code/new.php") == "new"
+    assert reader.files_meant(["docs/d.md"]) == {"docs/d.md": None}
+    assert reader.files_meant(["code/a.php"])  # written loosely

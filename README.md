@@ -56,7 +56,11 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
        code_tag: "v{version}"      # the default
    ```
 
+   An application without version numbers can name a branch instead, `code_branch: live`. Every night the copy goes where that branch is, so move it with every deployment: a card made from other code than the running one names the wrong places.
+
    Put a key that may only read this repository in `secrets/code_keys/my-app`, and the host key of the git server in `known_hosts`. When the version cannot be fetched, the old copy stays and the log says `code not updated`.
+
+   When most of a repository is not code of the application, name what a model may see: `visible_paths: [app]`. Everything else is hidden, also what is added later. `hidden_paths` still hides inside it.
 
    Files with the name of a secret, such as `.env` or `credentials.py`, are hidden without any setting. If one of them is ordinary code that the diagnosis or the tests need, name it in `shown_paths: [shop/credentials.py]`. A file that holds a private key stays hidden, and no fix may change a file with such a name.
 
