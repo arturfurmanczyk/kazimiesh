@@ -330,4 +330,8 @@ uv pip compile pyproject.toml --generate-hashes --python-version 3.12 --python-p
 
 - It is meant to become public. Commit no secrets, no real data and no names of private applications or clients, because git history keeps deleted files too.
 - Examples and tests use an invented demo application.
-- No licence has been chosen yet. Until there is a `LICENSE` file, all rights are reserved.
+- A contribution comes under the licence of the project, unless its author says otherwise.
+
+## Licence
+
+Copyright 2026 Artur Furmańczyk. Licensed under the [Apache License 2.0](LICENSE): you may use, change and share Kazimiesh, also commercially. It comes without any warranty. The licence gives no right to the name.

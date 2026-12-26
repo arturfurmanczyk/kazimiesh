@@ -3,6 +3,8 @@ name = "kazimiesh"
 version = "0.0.0"
 description = "Finds out why your applications fail, proposes fixes and checks whether they helped."
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 dependencies = [
     "anthropic",
     "argon2-cffi",
@@ -18,7 +20,7 @@ dependencies = [
 test = ["pytest", "pytest-xdist"]
 
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
