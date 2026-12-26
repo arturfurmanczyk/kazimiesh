@@ -14,9 +14,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def in_docker(port: int) -> int:
+def image_name() -> str:
     parts = [(ROOT / name).read_bytes() for name in ("Dockerfile", "requirements-test.lock")]
-    image = f"kazimiesh-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
+    return f"kazimiesh-test:{hashlib.sha256(b'|'.join(parts)).hexdigest()[:12]}"
+
+
+def in_docker(port: int) -> int:
+    image = image_name()
     if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode:
         print("Run the tests once first: python scripts/test.py -q")
         return 1

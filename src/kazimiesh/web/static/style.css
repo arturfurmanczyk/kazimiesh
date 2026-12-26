@@ -176,3 +176,14 @@ fieldset { border: 1px solid var(--line); border-radius: .5rem; margin: 0; }
 .diff .hunk { color: var(--muted); border-top: 1px solid var(--line); }
 .diff .add { background: var(--added); }
 .diff .del { background: var(--removed); }
+.project { padding: .75rem 1rem; }
+.project h2 { margin: 0; }
+.project h2 a { display: inline-block; padding: .35rem 0; }
+.cards .project a { display: inline-block; padding: .35rem 0; color: var(--accent); text-decoration: underline; }
+.project p { margin: .25rem 0; }
+.alert { color: var(--warn); font-weight: 600; margin: .25rem 0; }
+.box { background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; padding: .75rem 1rem; }
+.history .bad { border-left: .4rem solid var(--warn); }
+h3 { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+.months { font-size: .9rem; }
+.months th, .months td { padding: .4rem .35rem; }
