@@ -25,6 +25,10 @@ _PROTECTED_PARTS = (".git*", ".husky", ".pre-commit*")
 _STEERING = (
     "conftest.py", "pytest.ini", ".pytest.ini", "pytest.toml", ".pytest.toml", "tox.ini", "setup.cfg",
     "pyproject.toml", "package.json", "noxfile.py", "*.pth",
+    # And those of the checks of style and types.
+    "ruff.toml", ".ruff.toml", "mypy.ini", ".mypy.ini", ".flake8", "pylintrc", ".pylintrc", ".eslintrc*",
+    "eslint.config.*", ".eslintignore", ".prettierrc*", "prettier.config.*", ".prettierignore", "tsconfig*.json",
+    "biome.json*", ".editorconfig",
 )
 # A folder or module of this name anywhere would replace the test tool or run before it.
 _RUNNER_PACKAGES = {"pytest", "_pytest", "pluggy", "sitecustomize", "usercustomize"}
@@ -62,8 +66,9 @@ class RepoRules:
 
 
 def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str, str], rules: RepoRules,
-          hiding: Hiding = Hiding()) -> None:
-    """Accept the proposal or raise Refused. `tree` gives the git mode of every file at the base."""
+          hiding: Hiding = Hiding(), sizes: Mapping[str, int] | None = None) -> None:
+    """Accept the proposal or raise Refused. `tree` gives the git mode of every file at the base.
+    `sizes` gives, for a file that was edited, the bytes that the model wrote; its limits are on those."""
     if not files:
         raise Refused("nothing_to_fix")
     if not tests:
@@ -99,6 +104,7 @@ def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str,
             size = len(content.encode("utf-8"))
         except UnicodeEncodeError:
             raise Refused("bad_content") from None
+        size = (sizes or {}).get(path, size)
         if _misleading(content):
             raise Refused("bad_content")
         total += size

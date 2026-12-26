@@ -1,7 +1,8 @@
 """From an approved card to a tested and reviewed commit. Nothing is merged or sent anywhere.
 
 The model hands in files as data. Code checks the paths, a new test must fail on the old code, all
-tests must pass with the fix, and another model must say yes to the exact diff. Every result comes
+tests must pass with the fix, so must the application's checks of style and types where the tester
+has some, and another model must say yes to the exact diff. Every result comes
 from exit codes and git, never from what a model says about them.
 
 `tests_passed` is no proof against hostile code: it runs in the same process as the tests and can end
@@ -15,7 +16,9 @@ import logging
 import os
 import shutil
 import stat
+import time
 import uuid
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -37,6 +40,10 @@ from kazimiesh.workshop.runner import Runner, RunnerError, RunResult
 MOST_ATTEMPTS = 3
 MAX_TURNS = 30  # of the author, over all attempts
 MAX_DIFF_BYTES = 150_000
+# How long to wait before a model is asked again after an unusable answer; as many tries in one repair.
+_RETRY_WAITS_S = (5, 15)
+# With these the tries of this repair are over: nothing that the author writes could help.
+_FINAL = ("ready", "base_checks_fail", "tester_failed")
 _AUTHOR_TOKENS = 16_000
 _REVIEWER_TOKENS = 4000
 _OUTPUT_CHARS = 4000  # of a failed run, for the author
@@ -76,12 +83,14 @@ class _Run:
     stages: int = field(default=0)
     left_out: bool = False  # the tests ran without some file, for it is a secret
     rejections: int = 0
+    retries: int = 0  # of unusable answers, of both models
 
 
 class Workshop:
     def __init__(
         self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path,
         progress: Callable[[int, int], None] = lambda attempts, rejections: None,
+        sleep: Callable[[float], None] = time.sleep,
     ):
         """`progress` is told the attempts and the rejections so far after each attempt, so that they
         are known also of a run that is cut off."""
@@ -93,6 +102,7 @@ class Workshop:
         self._runner = runner
         self._store = store
         self._progress = progress
+        self._sleep = sleep
         self._root = Path(work_root).resolve()
 
     def repair(
@@ -172,7 +182,7 @@ class Workshop:
         )
         reason, silent = "no_submission", 0
         for _ in range(MAX_TURNS):
-            reply = author.ask()
+            reply = self._ask(run, author)
             if reply.stop in ("refusal", "model_context_window_exceeded"):
                 return reply.stop
             if reply.stop != "tool_use" or not reply.calls:
@@ -190,7 +200,7 @@ class Workshop:
                     run.attempts += 1
                     reason, text = self._attempt(run, call.input)
                     self._progress(run.attempts, run.rejections)
-                    if reason == "ready" or run.attempts == MOST_ATTEMPTS:
+                    if reason in _FINAL or run.attempts == MOST_ATTEMPTS:
                         return reason
                 else:
                     try:
@@ -205,6 +215,21 @@ class Workshop:
             author.add(reply, results)
         return reason
 
+    def _ask(self, run: _Run, conversation: talk.Talk) -> Reply:
+        """One turn. An unusable answer is asked for again; every try is booked and within the limit."""
+        while True:
+            try:
+                return conversation.ask()
+            except ModelError as error:
+                if str(error) != "bad_answer":
+                    raise
+                # Only the kind: the answer may repeat anything it was shown.
+                _log.warning("unusable answer: card %d, %s", run.card.id, error.kind or "unknown")
+                if run.retries == len(_RETRY_WAITS_S):
+                    raise
+                self._sleep(_RETRY_WAITS_S[run.retries])
+                run.retries += 1
+
     def _attempt(self, run: _Run, given: object) -> tuple[str, str]:
         """Try one submission. Give the reason code and the text for the author."""
         parsed = talk.submission(given)
@@ -216,7 +241,10 @@ class Workshop:
             # The paths before anything is read: an answer about an edit tells what stands in the file.
             check({**files, **dict.fromkeys(edits, "")}, tests, tree, run.rules, hiding)
             files = {**files, **{path: _edited(run.original, path, pairs) for path, pairs in edits.items()}}
-            check(files, tests, tree, run.rules, hiding)
+            # Of an edited file the limit counts what the model wrote, not what stood there before.
+            sizes = {path: sum(len(new.encode("utf-8", "surrogatepass")) for _, new in pairs)
+                     for path, pairs in edits.items()}
+            check(files, tests, tree, run.rules, hiding, sizes)
         except Refused as error:
             return _refused(str(error), _EDIT_HELP if str(error).startswith("edit_") else "Nothing was written.")
         run.copy.reset()
@@ -240,7 +268,40 @@ class Workshop:
             if result.exit_code != 0 or result.timed_out:
                 return _refused("tests_fail", result.output)
         run.tests_passed = True
-        return self._review(run)
+        return self._checks(run) or self._review(run)
+
+    def _checks(self, run: _Run) -> tuple[str, str] | None:
+        """Run the application's checks of style and types on the changed files; None: all passed."""
+        check = getattr(self._runner, "check", None)
+        if check is None:
+            return None
+        files = run.copy.files(run.commit)
+        run.stages += 1
+        stage = run.folder / f"stage-{run.stages}"
+        try:
+            run.copy.export(stage, Hiding.of(run.app))
+            results = check(stage, files)
+        finally:
+            remove(stage)
+        failed = [i for i, result in enumerate(results) if result.exit_code != 0 or result.timed_out]
+        if not failed:
+            return None
+        codes = {results[i].exit_code for i in failed}
+        if 125 in codes:  # the docker engine
+            return "tester_failed", ""
+        # What fails without the change too is for the owner to mend, not for the author.
+        tree = run.copy.tree()
+        before = [p for p in files if p in tree] or sorted(p for p in _named(run.card) if p in tree)
+        if before:
+            base = check(run.original, before)
+            broken = any(base[i].exit_code != 0 or base[i].timed_out for i in failed)
+        else:
+            broken = bool(codes & {126, 127})  # the command cannot start
+        if broken:
+            _log.warning("checks fail without the change: card %d, check settings of the tester", run.card.id)
+            return "base_checks_fail", ""
+        share = _OUTPUT_CHARS // len(failed)
+        return _refused("checks_fail", "\n".join(results[i].output[-share:] for i in failed))
 
     def _test(self, run: _Run, selection: Sequence[str] = ()) -> RunResult:
         run.stages += 1
@@ -259,7 +320,7 @@ class Workshop:
             self._reviewer, self._budget, run.card, run.now, talk.REVIEWER, (talk.VERDICT,),
             f"{talk.card_text(run.card)}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
         )
-        approved, why = talk.yes(reviewer.ask())
+        approved, why = talk.yes(self._ask(run, reviewer))
         run.review = why
         if not approved:
             run.rejections += 1
@@ -272,13 +333,20 @@ def _risk(run: _Run, files: Sequence[str]) -> Risk:
     """The card was judged by the files it names; the fix may have changed others."""
     draft = run.card.draft
     changed = [path for path in files if not run.rules.is_test(path)]
-    named = {line[2:].split(" (")[0] for line in draft.fix.splitlines() if line.startswith("- ")}
-    named.add(without_line(draft.cause_location or ""))
+    named = _named(run.card)
     # What is recorded may be personal data, so the owner always sees a change that records more.
     known = draft.kind == CardKind.FIX and named.issuperset(changed)
     opinion = max(draft.risk, Risk.LOW if known else Risk.MEDIUM, key=list(Risk).index)
     return decide_risk(run.app, CodeReader(run.copy.path, Hiding.of(run.app)), changed, (),
                        changes_existing_test=False, opinion=opinion)
+
+
+def _named(card: Card) -> set[str]:
+    """Give the files that the card names."""
+    draft = card.draft
+    named = {line[2:].split(" (")[0] for line in draft.fix.splitlines() if line.startswith("- ")}
+    named.add(without_line(draft.cause_location or ""))
+    return named
 
 
 def _edited(root: Path, path: str, pairs: Sequence[tuple[str, str]]) -> str:
@@ -287,15 +355,33 @@ def _edited(root: Path, path: str, pairs: Sequence[tuple[str, str]]) -> str:
         text = root.joinpath(path).read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError):
         raise Refused("edit_not_found") from None
-    windows = "\r\n" in text  # the author sees and writes plain ends of lines
     for old, new in pairs:
-        if windows:
-            old, new = (part.replace("\r\n", "\n").replace("\n", "\r\n") for part in (old, new))
-        found = text.count(old)
-        if found != 1:
-            raise Refused("edit_not_unique" if found else "edit_not_found")
-        text = text.replace(old, new)
+        text = _replaced(text, old, new)
     return text
+
+
+def _replaced(text: str, old: str, new: str) -> str:
+    """Put `new` in the place of `old`, which must stand once. The author sees and writes plain ends
+    of lines; a file may have those of Windows, or both."""
+    plain, old, new = (part.replace("\r\n", "\n") for part in (text, old, new))
+    found = plain.count(old)
+    if found != 1:
+        raise Refused("edit_not_unique" if found else "edit_not_found")
+    first = plain.index(old)
+    last = first + len(old)
+    # Where in `plain` an end of line stands that has a "\r" in `text`.
+    windows, before = [], 0
+    for place, line in enumerate(text.split("\r\n")[:-1]):
+        before += len(line)
+        windows.append(before + place)
+    start, end = (i + bisect_left(windows, i) for i in (first, last))
+    # The new text takes the end of line of what it replaces, else of the line it stands in.
+    near = plain.find("\n", first)
+    if near < 0:
+        near = plain.rfind("\n", 0, first)
+    if near in windows:
+        new = new.replace("\n", "\r\n")
+    return text[:start] + new + text[end:]
 
 
 def _refused(reason: str, detail: str) -> tuple[str, str]:
