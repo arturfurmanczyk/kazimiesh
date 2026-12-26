@@ -42,14 +42,14 @@ _ASKS = (
 _TOUCHY = re.compile(
     r"price|pricing|payment|paid|checkout|refund|invoice|discount|(?<!con)currency|billing|iban|(?<!syn)tax|(?<![a-z])vat|money|amount"
     r"|(?<![a-z])fees?(?![a-z])|gross|netto|brutto|kwot|card_?number"
-    r"|passw|secret|credential|api_?key|private_?key|token|permission|privilege|auth|admin|login|staff|superuser|(?<![a-z])role|can_|is_owner|forbidden|allowed"
+    r"|passw|secret|credential|api_?key|private_?key|token|permission|privilege|auth|admin|login|staff|superuser|(?<![a-z])role|can(?:_|(?-i:[A-Z]))|owner|csrf|@public|forbidden|allowed"
     r"|session|cookie|jwt|(?<![a-z])acl"
     r"|e-?mail|phone|personal|customer|birth|address"
     r"|(?:first|last|full|user)_?name|surname|nazwisk|adres|telefon|request\.(?:body|form|data|json)"
     # What is written to a log is recorded, and may be personal.
     r"|\blog(?:ger|ging)?\b|print\(|audit"
     r"|(?:drop|alter|create|truncate)\s+table|delete\s+from|insert\s+into|update\s+\S+\s+set\b|replace\s+into"
-    r"|constraint|models\.|\.delete\(|\.commit\(|\.save\(|\.update\(|cursor|execute"
+    r"|constraint|models\.|\.delete\(|\.commit\(|\.save\(|create\(|\.update\(|cursor|execute"
     r"|(?:create|drop|alter|add)_(?:table|column|index)"
     r"|requests\.|httpx|urllib|aiohttp|http\.client|curl|fetch\(|smtp"
     r"|unlink|rmtree|\.write|\bos\.|\bsys\.|\bexit\(|\bopen\(|globals|[gs]etattr|\bcompile\("

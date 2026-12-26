@@ -7,6 +7,7 @@ import pytest
 from automation_helpers import OTHER, SMALL, TOUCHY, World
 
 from kazimiesh.changes.automation import Automation
+from kazimiesh.changes.messages import Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import ReleaseStep as Step
 from kazimiesh.core.db import transaction
@@ -92,6 +93,24 @@ def test_a_change_the_owner_was_told_of_waits_whatever_the_switch_says(world):
     world.settings = on
     world.release()
     assert world.steps(card) == [] and world.unmet(card) == {"owner_not_asked_yet"}
+
+
+@pytest.mark.parametrize("automatic", [True, False])
+def test_a_process_that_dies_before_it_asks_makes_it_up(tmp_path, monkeypatch, automatic):
+    world = World(tmp_path, automatic=automatic)
+    card = world.ready(TOUCHY)
+
+    def die(*_):
+        raise Crash
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Messages, "write", die)
+        with pytest.raises(Crash):
+            world.release()
+    assert world.told() == [] and world.store.of_card(card.id)[0].code == "not_approved"
+    for _ in range(2):
+        world.release(minutes=1)
+    assert world.told() == ["change_ready"] and world.steps(card) == []
 
 
 def test_a_change_that_cannot_be_judged_is_not_silent_and_holds_up_no_other(world, monkeypatch):
