@@ -72,7 +72,9 @@ def test_the_demo_runs_as_a_command(tmp_path):
             assert browser.get("/").status_code == 303
             token = page.text.split('name="csrf" value="')[1].split('"')[0]
             browser.post("/login", data={"csrf": token, "password": password})
-            listed = browser.get("/").text
+            assert 'href="/projects/demo-shop"' in browser.get("/").text
+            # The cards come before the queue; the runs further down link to them again.
+            listed = browser.get("/projects/demo-shop").text.split('id="queue"')[0]
             assert listed.count('href="/cards/') == 6
             for word in ("Helped", "Not enough data", "In repair", "Cause not known yet", "Finished changes waiting"):
                 assert word in listed

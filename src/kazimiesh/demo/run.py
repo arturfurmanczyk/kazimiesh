@@ -36,6 +36,7 @@ from kazimiesh.nightly import night, week
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.signals.store import SqliteSignals
 from kazimiesh.web.app import WebConfig, create_app
+from kazimiesh.web.projects import Projects
 
 _CODE = Path(__file__).parent / "app"
 # Days before today: the first diagnosis, and the release that followed it.
@@ -65,7 +66,7 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
             cards = SqliteCards(conn, SqliteQueue(conn, settings), settings)
             web = WebConfig(PasswordHasher().hash(password), address, secure_cookies=False, demo=True)
             app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
-                             desk=ChangeDesk(conn, settings),
+                             desk=ChangeDesk(conn, settings), projects=Projects(conn, settings),
                              analytics=lambda filters: report(conn, filters, clock(), count_demo=True))
             loop.start()
             # The server raises the signal once more when it has stopped; the folder must go first.
