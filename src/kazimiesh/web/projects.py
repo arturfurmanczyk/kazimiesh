@@ -15,7 +15,7 @@ from kazimiesh.changes.automation import Automation, State
 from kazimiesh.core.db import read_utc
 from kazimiesh.core.pauses import Pause, is_paused, read_pause, set_pause
 from kazimiesh.core.settings import AppSettings, Settings
-from kazimiesh.core.types import Problem, ProblemState
+from kazimiesh.core.types import NotAllowed, Problem, ProblemState
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.diagnose import PAUSE_DAYS
 from kazimiesh.nightly import latest_slot
@@ -88,16 +88,17 @@ class Projects:
         automation = self._automation(app_id)
         return automation.state() if automation is not None and automation.configured else None
 
-    def switch_automation(self, app_id: str, on: bool, now: datetime) -> bool:
-        """Do what the owner says. False: the settings do not allow it."""
-        state = self.automation(app_id)
-        if state is None:
-            return False
-        # Switching on forgives what went wrong, so it may only answer a state that was shown as off.
-        if state.on != on:
-            automation = self._automation(app_id)
-            (automation.switch_on if on else automation.switch_off)(now)
-        return True
+    def switch_automation(self, app_id: str, on: bool, seen: str, now: datetime) -> str:
+        """Do what the owner says of the state that was shown, and name the notice. Switching on forgives
+        what went wrong, so it may not answer an old page."""
+        automation = self._automation(app_id)
+        if automation is None or not automation.configured:
+            return "notice.automation_not_allowed"
+        try:
+            (automation.switch_on if on else automation.switch_off)(now, seen)
+        except NotAllowed:
+            return "notice.automation_moved_on"
+        return "notice.automation_on" if on else "notice.automation_off"
 
     def _automation(self, app_id: str) -> Automation | None:
         app = self._apps.get(app_id)

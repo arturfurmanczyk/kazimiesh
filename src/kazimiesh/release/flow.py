@@ -173,11 +173,13 @@ class Releases:
             reason = refusal(self._app, change, commit, files, approved=approved)
             if reason == Code.NOT_APPROVED and self._automatic is not None:
                 if self._paused():
-                    return Result(None, Code.OUTSIDE_WINDOW)  # nothing is decided either
+                    return Result(None, Code.PAUSED)  # nothing is decided either
                 reason = self._automatic.judge(change, files, self._repository.patch(change.base_commit, commit))
             if reason:
                 return Result(None, reason)
-            if self._closed() or self._paused():
+            if self._paused():
+                return Result(None, Code.PAUSED)
+            if self._closed():
                 return Result(None, Code.OUTSIDE_WINDOW)
             if not self._repository.contains(commit, change.base_commit):
                 return Result(None, Code.STALE)
@@ -211,8 +213,8 @@ class Releases:
 
         if self._store.rejected(app_id, commit):  # the owner said no in the meantime
             return self._stop(change, Code.ASKED)
-        if self._paused():
-            return Result(None, Code.OUTSIDE_WINDOW)
+        if self._paused():  # main has the change already, so `release` tells the owner
+            return Result(None, Code.PAUSED)
         # A yes that came in the meantime does as well.
         if not approved and not self._automatic.still_on() and not self._store.approved(app_id, commit):
             return Result(None, Code.NOT_APPROVED)

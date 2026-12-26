@@ -27,7 +27,7 @@ from kazimiesh.signals.queue import SqliteQueue
 
 # Something outside the change stands in the way; the owner is told once and it is tried again.
 _BLOCKED = (Code.REPOSITORY, Code.PRODUCTION_UNHEALTHY, Code.PRODUCTION_DIFFERS)
-_AGAIN = (*_BLOCKED, Code.BUSY, Code.OUTSIDE_WINDOW, Code.UNFINISHED)
+_AGAIN = (*_BLOCKED, Code.BUSY, Code.OUTSIDE_WINDOW, Code.PAUSED, Code.UNFINISHED)
 _log = logging.getLogger(__name__)
 
 
@@ -63,7 +63,7 @@ class ReleasePart:
                 continue
             # Switched off, nothing is deployed: what is on its way is stopped or taken back.
             new = (self._release_new,) if app.release.enabled else ()
-            for step in (self._finish, self._take_back, self._judge, *new, self._tell_cards, self._automate):
+            for step in (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._automate):
                 if stopping():
                     return
                 try:
@@ -145,6 +145,17 @@ class ReleasePart:
                 self._messages.write(f"change {view.id}", card.id, READY)
             elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER):
                 self._messages.write(f"change {view.id}", card.id, str(Event.WAITING), str(result.code))
+
+    def _ask(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Where every change needs the owner, tell of each that waits. The workshop did so already, unless
+        the settings said then that the rules may decide. The message comes only once."""
+        if app.autonomy == 3 and app.release.enabled:
+            return  # `_release_new` finds out whether the owner is needed
+        for view in self._store.newest_of_cards(app.id):
+            card = self._cards.get(view.change.card_id)
+            if (view.decidable and not view.steps and view.answer is None and card.status == CardStatus.IN_REPAIR
+                    and not card.release_day and not card.release_version):
+                self._messages.write(f"change {view.id}", card.id, READY)
 
     def _try(self, app: AppSettings, view: ChangeView, act: Callable[[Releases], Result], *,
              ordered: bool = False) -> Result:

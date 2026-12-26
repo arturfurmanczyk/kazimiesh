@@ -81,7 +81,7 @@ def test_the_rules_are_not_asked_about_what_the_owner_approved(world, ids):
 
 def test_a_paused_application_gets_no_release(world, ids):
     world.paused = True
-    changes_nothing(world, Code.OUTSIDE_WINDOW)
+    changes_nothing(world, Code.PAUSED)
     world.paused = False
     assert world.releases().release(ids.COMMIT).step == "healthy"
     world.paused = True
@@ -91,7 +91,7 @@ def test_a_paused_application_gets_no_release(world, ids):
 def test_nothing_is_decided_during_a_pause(world, ids):
     Rules(world, Code.NOT_APPROVED)
     world.paused = True
-    changes_nothing(world, Code.OUTSIDE_WINDOW)
+    changes_nothing(world, Code.PAUSED)
     assert len(world.automatic.answers) == 1
 
 
@@ -99,8 +99,9 @@ def test_a_pause_during_the_merge_stops_before_the_deploy(world, ids):
     answers = [False, True]
     releases = world.releases()
     releases._paused = lambda: answers.pop(0)
-    assert releases.release(ids.COMMIT).code == Code.OUTSIDE_WINDOW
+    assert releases.release(ids.COMMIT).code == Code.PAUSED
     assert world.recorded == ["merging", "merged"] and world.deploys == 0
+    assert "waiting" in str(world.told) and "paused" in str(world.told)  # main holds it, so never in silence
 
 
 def test_a_finished_release_is_not_repeated(world, ids):

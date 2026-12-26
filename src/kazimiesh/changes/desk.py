@@ -6,6 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import datetime
 
+from kazimiesh.changes.messages import READY
 from kazimiesh.changes.store import ChangeView, SqliteChanges
 from kazimiesh.core.db import read_utc
 from kazimiesh.core.pauses import is_paused
@@ -94,9 +95,14 @@ class ChangeDesk:
     def waiting(self, card: Card) -> ChangeView | None:
         """Give the finished change that the owner has not answered yet."""
         newest = next(iter(self._store.of_card(card.id)), None) if card.status == CardStatus.IN_REPAIR else None
-        if newest is None or newest.answer is not None or (newest.steps and newest.code != "not_approved") or not self.can_decide(card, newest):
+        if newest is None or newest.answer is not None or (newest.steps and not self._asked(newest)) or not self.can_decide(card, newest):
             return None
         return newest
+
+    def _asked(self, view: ChangeView) -> bool:
+        """Whether a change that is already on its way was put to the owner. A pause hides the code."""
+        return view.code == "not_approved" or (view.code == "paused" and self._conn.execute(
+            "SELECT 1 FROM messages WHERE event = ? AND topic LIKE ?", (READY, f"change {view.id} %")).fetchone() is not None)
 
     def approve(self, card: Card, view: ChangeView, now: datetime) -> None:
         if not self.releases_on(card.app_id):

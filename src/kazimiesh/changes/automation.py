@@ -45,6 +45,12 @@ class State:
     needed: int
     paused: bool
     card_id: int | None  # of the release that went wrong
+    switch_id: int | None = None
+
+    @property
+    def seen(self) -> str:
+        """Stands in the form of the panel, so that an answer holds only for the state that was shown."""
+        return f"{self.switch_id}-{self.off or 'on'}-{self.card_id}"
 
     @property
     def on(self) -> bool:
@@ -87,7 +93,8 @@ class Automation:
             off = None if wrong is None else "went_wrong"
         return State(self.configured, off if self.configured else None,
                      None if switch is None else read_utc(switch["switched_at"]), self._good_releases(),
-                     self._app.automatic.after_releases, is_paused(self._conn, self._app.id), wrong)
+                     self._app.automatic.after_releases, is_paused(self._conn, self._app.id), wrong,
+                     None if switch is None else switch["id"])
 
     def follow_settings(self) -> None:
         """Note that the settings switched it on or off. That never undoes what the owner or a release
@@ -101,19 +108,25 @@ class Automation:
                     switch["switched_on"] or switch["switched_by"] == "settings"):
                 self._write_switch(self.configured, "settings", switch["after_step"], switch["after_verdict"])
 
-    def switch_on(self, now: datetime) -> None:
+    def switch_on(self, now: datetime, seen: str | None = None) -> None:
         """The owner's word, given in the panel. Good releases in a row are needed all the same."""
         if not self.configured:
             raise NotAllowed("the settings do not allow it")
         with transaction(self._conn):
+            self._still(seen)
             self._write_switch(True, "owner", *self._newest(), now)
 
-    def switch_off(self, now: datetime) -> None:
+    def switch_off(self, now: datetime, seen: str | None = None) -> None:
         """The owner's word, given in the panel."""
         with transaction(self._conn):
+            self._still(seen)
             switch = self._switch()
             kept = self._newest() if switch is None else (switch["after_step"], switch["after_verdict"])
             self._write_switch(False, "owner", *kept, now)
+
+    def _still(self, seen: str | None) -> None:
+        if seen is not None and self.state().seen != seen:
+            raise NotAllowed("the state has changed since it was shown")
 
     def decisions(self, card_id: int) -> list[AutomaticDecision]:
         """Give what the rules said of a card and its changes, the oldest first."""
@@ -222,16 +235,21 @@ class Automation:
 
     def _good_releases(self) -> int:
         """Count back from the newest release until one that did not stay, or made the numbers worse.
-        One that is under way does not count yet."""
+        One that is under way does not count yet, nor one from before a verdict "worse", however old the
+        change that got it."""
+        worse = self._conn.execute(
+            "SELECT max(v.decided_at) FROM verdicts v WHERE v.verdict = 'worse' AND EXISTS (SELECT 1 FROM changes c"
+            " JOIN release_steps s ON s.change_id = c.id WHERE c.card_id = v.card_id AND c.app_id = ?"
+            " AND s.step = 'healthy')", (self._app.id,)).fetchone()[0] or ""
         rows = self._conn.execute(
-            "SELECT s.step, EXISTS (SELECT 1 FROM verdicts v WHERE v.card_id = c.card_id AND v.verdict = 'worse') AS worse"
+            "SELECT s.step, s.recorded_at, EXISTS (SELECT 1 FROM verdicts v WHERE v.card_id = c.card_id AND v.verdict = 'worse') AS worse"
             " FROM changes c JOIN release_steps s ON s.id = (SELECT max(id) FROM release_steps WHERE change_id = c.id)"
             " WHERE c.app_id = ? ORDER BY s.id DESC", (self._app.id,))
         count = 0
         for row in rows.fetchall():
             if row["step"] in UNFINISHED:
                 continue
-            if row["step"] != "healthy" or row["worse"]:
+            if row["step"] != "healthy" or row["worse"] or row["recorded_at"] <= worse:
                 break
             count += 1
         return count

@@ -1,11 +1,15 @@
 """A paused application gets no fix."""
 
-from change_helpers import NOW, add_card
-from test_repairs import ON as SETTINGS
+from dataclasses import replace
+
+from change_helpers import APP, NOW, add_card
 
 from kazimiesh.core.db import connect
 from kazimiesh.core.pauses import set_pause
+from kazimiesh.core.settings import Settings, WorkshopSettings
 from kazimiesh.repairs import next_card
+
+SETTINGS = Settings(apps=(replace(APP, workshop=WorkshopSettings(enabled=True)),))
 
 
 def test_the_workshop_takes_no_card_of_a_paused_application(tmp_path):

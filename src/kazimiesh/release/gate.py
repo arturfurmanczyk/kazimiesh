@@ -23,6 +23,7 @@ class Code(StrEnum):
     NOT_APPROVED = "not_approved"
     UNFINISHED = "unfinished"  # an earlier release was cut off; finish it first
     OUTSIDE_WINDOW = "outside_window"
+    PAUSED = "paused"  # the owner paused the application
     STALE = "stale"  # main is no longer where the fix was written
     REPOSITORY = "repository"
     PRODUCTION_UNHEALTHY = "production_unhealthy"

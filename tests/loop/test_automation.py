@@ -9,7 +9,7 @@ from automation_helpers import OTHER, SMALL, TOUCHY, World
 from kazimiesh.changes.automation import Automation
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import ReleaseStep as Step
-from kazimiesh.core.db import transaction
+from kazimiesh.core.db import transaction, utc_text
 from kazimiesh.core.pauses import set_pause
 from kazimiesh.core.settings import AutomaticSettings
 from kazimiesh.core.types import CardKind, NotAllowed, Risk
@@ -393,3 +393,29 @@ def test_taking_back_a_card_that_asked_for_data_clears_its_day(tmp_path):
     assert (str(after.status), after.release_day) == ("closed", None)
     state, failed = world.conn.execute("SELECT state, failed_fixes FROM problems ORDER BY id DESC").fetchone()
     assert (state, failed) == ("queued", 0)
+
+
+def test_a_change_that_got_ready_in_a_pause_is_told_when_the_settings_then_ask_for_the_owner(world):
+    card = world.ready()
+    set_pause(world.conn, "demo-shop", True, "owner", world.now)
+    world.release()
+    assert "change_ready" not in world.told()
+    world.set_app(autonomy=1)
+    set_pause(world.conn, "demo-shop", False, "owner", world.now)
+    world.release(minutes=5)
+    world.release(minutes=5)
+    assert world.told().count("change_ready") == 1 and world.steps(card) == []
+
+
+def test_good_releases_from_before_a_verdict_worse_do_not_count(world):
+    assert world.automation.state().good_releases == 3
+    card = world.conn.execute("SELECT min(card_id) FROM changes").fetchone()[0]
+    for number in range(3, 6):
+        world.past_release(f"past {number}", f"{number + 1:x}")
+    world.now += timedelta(days=1)
+    world.conn.execute("INSERT INTO verdicts (card_id, verdict, first_day, last_day, final, decided_at)"
+                       " VALUES (?, 'worse', '2026-01-01', '2026-01-14', 1, ?)", (card, utc_text(world.now)))
+    assert world.automation.state().good_releases == 0
+    world.now += timedelta(minutes=1)
+    world.past_release("after", "9")
+    assert world.automation.state().good_releases == 1

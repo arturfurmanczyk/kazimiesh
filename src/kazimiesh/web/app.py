@@ -571,7 +571,7 @@ def create_app(
                 automation=projects.automation(app_id), notice=take_notice(request),
             )
 
-        async def switch(request: Request, app_id: str, name: str, save: Callable[[bool], str]):
+        async def switch(request: Request, app_id: str, name: str, save: Callable[[bool, dict[str, str]], str]):
             """Save one yes or no about an application of the settings; `save` gives the notice."""
             changed = await change(request)
             if changed is None:
@@ -580,12 +580,12 @@ def create_app(
             if projects.app(app_id) is None:
                 raise Refused(404, "error.no_project")
             value = {"yes": True, "no": False}.get(form.get(name, ""))
-            session.notice = ("notice.bad_input" if value is None else save(value), {})
+            session.notice = ("notice.bad_input" if value is None else save(value, form), {})
             return redirect(f"/projects/{app_id}")
 
         @app.post("/projects/{app_id}/pause")
         async def pause_project(request: Request, app_id: str):
-            def save(paused: bool) -> str:
+            def save(paused: bool, form: dict[str, str]) -> str:
                 projects.set_pause(app_id, paused, clock())
                 return "notice.paused" if paused else "notice.goes_on"
 
@@ -593,10 +593,8 @@ def create_app(
 
         @app.post("/projects/{app_id}/automation")
         async def switch_automation(request: Request, app_id: str):
-            def save(on: bool) -> str:
-                if not projects.switch_automation(app_id, on, clock()):
-                    return "notice.automation_not_allowed"
-                return "notice.automation_on" if on else "notice.automation_off"
+            def save(on: bool, form: dict[str, str]) -> str:
+                return projects.switch_automation(app_id, on, form.get("seen", ""), clock())
 
             return await switch(request, app_id, "on", save)
 

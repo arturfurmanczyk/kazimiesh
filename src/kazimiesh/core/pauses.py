@@ -1,5 +1,6 @@
 """An application that the owner has paused: no diagnosis, no new fix and no release starts for it, and
-no rule decides alone. What is under way ends.
+no rule decides alone. A diagnosis or fix
+that is under way ends; a release stops unless its deploy has begun, and then the owner is told.
 
 A check, a rollback and the collecting of numbers go on. Every change of the state is kept.
 """

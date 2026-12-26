@@ -177,7 +177,7 @@ The engine version is a number made of the code itself, so it is also known in a
 
 ## Updating
 
-A new version converts a database of the schema before when it first opens it, and keeps a copy beside it, `kazimiesh.db.before-v4`. Stop the services, make your own backup, build the new image and start again:
+A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v5`. Stop the services, make your own backup, build the new image and start again:
 
 ```
 docker compose --profile live exec service python -m kazimiesh backup /data/backup-before-update.db
@@ -195,7 +195,7 @@ With the full loop, stop and start `releases` together with `service`. To go bac
 - **A password or token written in an ordinary source file is sent to the model provider.** Files that are secret by their name, such as `.env` and keys, are never read.
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.
 - A card that is approved and never released stays in repair; the panel says so after 60 days.
-- Only a database of the schema before is converted. An older one is refused: begin with a new one.
+- Only databases of the two schemas before are converted. An older one is refused: begin with a new one.
 - What happened before an update was not written down: such cards show as "not recorded" under the engine version.
 - After a restore, the panel knows only the releases that the copy holds. Take no change back before you have checked what runs.
 - The service works on a copy of your code that you keep up to date. A stale copy gives stale diagnoses.
@@ -264,7 +264,7 @@ Off by default. Fixed rules, never a model, decide whether a card and its change
 - **The change**: at most 3 files that the card names, 2 new test files and 200 lines; no objection of the reviewer; no sensitive file or word.
 - **The day**: one card and one change, begun between 9:00 and 15:45.
 
-Everything else waits for you as before, also cards and changes from before the switch. The first release that fails, is taken back by itself or makes the numbers worse switches the automation off. Only you can switch it on again, on the page of the application; the good releases are then counted anew. The list of sensitive words can never be complete, so fill in `sensitive_paths` first. After restoring an old backup, check the switch: its history is restored too.
+Everything else waits for you as before, also cards and changes from before the switch. The first release that fails, is taken back by itself or makes the numbers worse switches the automation off. Only you can switch it on again, on the page of the application; only good releases after that failure count again. The list of sensitive words can never be complete, so fill in `sensitive_paths` first. After restoring an old backup, check the switch: its history is restored too.
 
 ## Isolation
 

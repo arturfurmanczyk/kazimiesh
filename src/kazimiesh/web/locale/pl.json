@@ -184,7 +184,7 @@
   "code.not_releasable": "Ta wersja nie przeszła testów i recenzji.",
   "code.files_differ": "Pliki różnią się od sprawdzonych. Zmiana nie została wdrożona.",
   "code.unfinished": "Najpierw musi się skończyć wcześniejsze wdrożenie. Próba powtórzy się sama.",
-  "code.outside_window": "Czeka: poza godzinami wdrożeń, dzisiejsze automatyczne wdrożenie już było albo projekt jest wstrzymany.",
+  "code.outside_window": "Czeka: poza godzinami wdrożeń albo dzisiejsze automatyczne wdrożenie już było.",
   "code.stale": "Główna wersja zmieniła się w międzyczasie. Zaktualizuj kopię kodu, a warsztat napisze poprawkę od nowa.",
   "code.repository": "Wspólne repozytorium nie odpowiada. Próba powtórzy się sama.",
   "code.production_unhealthy": "Aplikacja teraz nie działa poprawnie, więc nic nie jest wdrażane. Próba powtórzy się sama.",
@@ -407,7 +407,7 @@
   "switches.title": "Wstrzymanie i automat",
   "pause.start": "Wstrzymaj projekt",
   "pause.end": "Wznów projekt",
-  "pause.hint": "Wstrzymanie zatrzymuje nowe diagnozy, poprawki i wdrożenia. To, co już trwa, dobiegnie końca. Dane są dalej zbierane, a nieudane wdrożenie nadal się cofnie.",
+  "pause.hint": "Wstrzymanie zatrzymuje nowe diagnozy, poprawki i wdrożenia. Trwająca diagnoza lub poprawka dobiegnie końca, a wdrożenie zatrzyma się, jeśli nie trafiło jeszcze na serwer. Dane są dalej zbierane, a nieudane wdrożenie nadal się cofnie.",
   "automation.title": "Drobne poprawki bez pytania",
   "automation.not_allowed": "Wyłączone. Ustawienia nie pozwalają na to w tym projekcie.",
   "automation.on": "Włączone. Bez pytania idą tylko małe zmiany o niskim ryzyku.",
@@ -420,5 +420,7 @@
   "automation.hint": "Gdy jest wyłączony, każda karta i każda zmiana czeka na Ciebie.",
   "repair.checks_fail": "Poprawka nie przeszła kontroli stylu, formatu lub typów.",
   "repair.base_checks_fail": "Kontrole nie przechodzą w tych plikach nawet bez zmiany. Najpierw trzeba to naprawić.",
-  "stats.by_rules": "Zatwierdzone przez reguły"
+  "stats.by_rules": "Zatwierdzone przez reguły",
+  "code.paused": "Czeka: projekt jest wstrzymany. Jeśli zmiana jest już w głównej wersji kodu, zostanie wdrożona po wznowieniu. Do tego czasu nie wdrażaj niczego ręcznie.",
+  "notice.automation_moved_on": "Stan zmienił się od otwarcia tej strony, więc nic nie zmieniono. Sprawdź go jeszcze raz."
 }

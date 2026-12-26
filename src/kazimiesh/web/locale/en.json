@@ -184,7 +184,7 @@
   "code.not_releasable": "This version did not pass its tests and review.",
   "code.files_differ": "The files differ from those that were checked. The change was not released.",
   "code.unfinished": "An earlier release has to end first. It is tried again by itself.",
-  "code.outside_window": "Waiting: outside the hours for releases, or today's automatic release is used, or the application is paused.",
+  "code.outside_window": "Waiting: outside the hours for releases, or today's automatic release is used.",
   "code.stale": "The main version has moved since. Update the copy of the code, and the workshop writes the fix again.",
   "code.repository": "The shared repository does not answer. It is tried again by itself.",
   "code.production_unhealthy": "The application is not working right now, so nothing is released. It is tried again by itself.",
@@ -407,7 +407,7 @@
   "switches.title": "Pause and automation",
   "pause.start": "Pause this application",
   "pause.end": "Let it go on",
-  "pause.hint": "A pause stops new diagnoses, fixes and releases. What is under way ends. Data is still collected, and a release that went wrong is still taken back.",
+  "pause.hint": "A pause stops new diagnoses, fixes and releases. A diagnosis or fix that is under way ends; a release stops unless the server already has it. Data is still collected, and a release that went wrong is still taken back.",
   "automation.title": "Small fixes without a question",
   "automation.not_allowed": "Off. The settings do not allow it for this application.",
   "automation.on": "On. Only small changes of low risk go out without a question.",
@@ -420,5 +420,7 @@
   "automation.hint": "When it is off, every card and every change waits for you.",
   "repair.checks_fail": "The fix did not pass the style, format or type checks.",
   "repair.base_checks_fail": "The checks fail in these files even without the change. Repair that first.",
-  "stats.by_rules": "Approved by the rules"
+  "stats.by_rules": "Approved by the rules",
+  "code.paused": "Waiting: you paused this application. If the change is already in the main version of the code, it is released once you let the application go on. Deploy nothing by hand until then.",
+  "notice.automation_moved_on": "The state has changed since this page was opened, so nothing was changed. Look at it again."
 }

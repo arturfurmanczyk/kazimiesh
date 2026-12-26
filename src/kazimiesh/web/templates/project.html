@@ -93,6 +93,7 @@
   <span class="line">{{ t("automation.releases", done=automation.good_releases, needed=automation.needed) }}</span></p>
   <form method="post" action="/projects/{{ project.id }}/automation">
     <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="seen" value="{{ automation.seen }}">
     <button name="on" value="{{ "no" if automation.on else "yes" }}">{{ t("automation.switch_off" if automation.on else "automation.switch_on") }}</button>
     <small>{{ t("automation.hint") }}</small>
   </form>

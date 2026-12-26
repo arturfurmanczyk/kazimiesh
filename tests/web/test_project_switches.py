@@ -41,6 +41,10 @@ def send(screen, path, **fields):
     return screen.client.post(path, data={"csrf": csrf, **fields})
 
 
+def seen(screen):
+    return re.search(r'name="seen" value="([^"]+)"', screen.page(HOME)).group(1)
+
+
 def switches(screen, app_id="demo-shop"):
     return [tuple(row) for row in screen.conn.execute(
         "SELECT switched_on, switched_by FROM automation_switches WHERE app_id = ? ORDER BY id", (app_id,))]
@@ -100,12 +104,15 @@ def test_the_owner_switches_the_automation(auto):
                       " switched_at) VALUES ('demo-shop', 1, 'settings', 0, 0, ?)", (utc_text(auto.clock()),))
     page = auto.page(HOME)
     assert "0 of 3" in page and 'name="on" value="no"' in page
-    send(auto, f"{HOME}/automation", on="yes")  # it is on: saying it again may not forget what went wrong
-    assert len(switches(auto)) == 1
-    send(auto, f"{HOME}/automation", on="no")
+    old = seen(auto)
+    send(auto, f"{HOME}/automation", on="no", seen=old)
     page = auto.page(HOME)
     assert switches(auto)[-1] == (0, "owner") and "You switched it off" in page and 'name="on" value="yes"' in page
-    send(auto, f"{HOME}/automation", on="yes")
+    # An old page may not forgive what the owner has not seen.
+    for stale in (old, "", "x"):
+        send(auto, f"{HOME}/automation", on="yes", seen=stale)
+        assert len(switches(auto)) == 2 and "The state has changed" in auto.page(HOME)
+    send(auto, f"{HOME}/automation", on="yes", seen=seen(auto))
     assert switches(auto)[-1] == (1, "owner")
 
 
