@@ -41,18 +41,19 @@ _ASKS = (
 # No list of words is complete: what matters to one application belongs in its `sensitive_paths`.
 _TOUCHY = re.compile(
     r"price|pricing|payment|paid|checkout|refund|invoice|discount|(?<!con)currency|billing|iban|(?<!syn)tax|(?<![a-z])vat|money|amount"
-    r"|netto|brutto|kwot|card_?number"
-    r"|passw|secret|credential|api_?key|private_?key|token|permission|privilege|auth|admin|login|staff|superuser|(?<![a-z])role|\bcan_"
+    r"|(?<![a-z])fees?(?![a-z])|gross|netto|brutto|kwot|card_?number"
+    r"|passw|secret|credential|api_?key|private_?key|token|permission|privilege|auth|admin|login|staff|superuser|(?<![a-z])role|can_|is_owner|forbidden|allowed"
     r"|session|cookie|jwt|(?<![a-z])acl"
     r"|e-?mail|phone|personal|customer|birth|address"
     r"|(?:first|last|full|user)_?name|surname|nazwisk|adres|telefon|request\.(?:body|form|data|json)"
     # What is written to a log is recorded, and may be personal.
     r"|\blog(?:ger|ging)?\b|print\(|audit"
     r"|(?:drop|alter|create|truncate)\s+table|delete\s+from|insert\s+into|update\s+\S+\s+set\b|replace\s+into"
-    r"|constraint|models\.|\.delete\(|\.commit\(|cursor|execute"
+    r"|constraint|models\.|\.delete\(|\.commit\(|\.save\(|\.update\(|cursor|execute"
     r"|(?:create|drop|alter|add)_(?:table|column|index)"
     r"|requests\.|httpx|urllib|aiohttp|http\.client|curl|fetch\(|smtp"
-    r"|unlink|rmtree|\bos\.|\bsys\.|\bexit\(|\bopen\(|globals|[gs]etattr|\bcompile\("
+    r"|unlink|rmtree|\.write|\bos\.|\bsys\.|\bexit\(|\bopen\(|globals|[gs]etattr|\bcompile\("
+    r"|\\[ux][0-9a-f{]"  # a letter written as its number hides the word
     r"|subprocess|popen|\beval\b|\bexec|_exit|__import__|importlib|socket|ctypes|pickle"
     r"|(?<![a-z])cen[aęyą]|płatn|platn|hasł|haslo|uprawn|faktur|rabat|klient|urodz|pesel",
     re.IGNORECASE)

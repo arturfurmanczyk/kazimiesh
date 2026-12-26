@@ -6,6 +6,7 @@ from datetime import timedelta
 import pytest
 from automation_helpers import OTHER, SMALL, TOUCHY, World
 
+from kazimiesh.changes.automation import Automation
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import ReleaseStep as Step
 from kazimiesh.core.db import transaction
@@ -80,6 +81,32 @@ def test_a_change_from_before_the_switch_waits(tmp_path, level):
     for _ in range(2):
         world.release(minutes=1)
     assert world.steps(card) == [] and world.told() == ["change_ready"]
+
+
+def test_a_change_the_owner_was_told_of_waits_whatever_the_switch_says(world):
+    """The release part was not running while the settings were off, so it noted no switch."""
+    on = world.settings
+    world.set_app(autonomy=1)
+    card = world.ready()
+    assert world.told() == ["change_ready"]
+    world.settings = on
+    world.release()
+    assert world.steps(card) == [] and world.unmet(card) == {"owner_not_asked_yet"}
+
+
+def test_a_change_that_cannot_be_judged_is_not_silent_and_holds_up_no_other(world, monkeypatch):
+    broken, other = world.ready(), world.ready(OTHER)
+    judge = Automation.judge
+
+    def fail(self, change, *given):
+        if change.card_id == broken.id:
+            raise RuntimeError
+        return judge(self, change, *given)
+
+    monkeypatch.setattr(Automation, "judge", fail)
+    world.release()
+    assert world.steps(broken) == [] and world.steps(other) == GOOD
+    assert world.told() == ["waiting", "released"]
 
 
 def test_another_fix_after_the_owners_no_waits(world):

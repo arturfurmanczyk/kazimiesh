@@ -133,7 +133,14 @@ class ReleasePart:
                 self._store.record_try(view, Code.NOT_APPROVED, self._clock())
                 self._messages.write(f"change {view.id}", card.id, READY)
                 continue
-            result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+            try:
+                result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+            except NotAllowed:
+                raise
+            except Exception as error:  # the changes of other cards do not wait for this one
+                _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
+                self._messages.write(f"change {view.id}", card.id, str(Event.WAITING))
+                continue
             if result.code == Code.NOT_APPROVED:
                 self._messages.write(f"change {view.id}", card.id, READY)
             elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER):

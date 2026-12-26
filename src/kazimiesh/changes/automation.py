@@ -16,7 +16,7 @@ from typing import Literal
 from zoneinfo import ZoneInfo
 
 from kazimiesh.cards.store import SqliteCards
-from kazimiesh.changes.messages import AUTOMATION_OFF, CARD_PASSED, Messages
+from kazimiesh.changes.messages import AUTOMATION_OFF, CARD_PASSED, READY, Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import UNFINISHED, ReadyChange
 from kazimiesh.core.db import read_utc, transaction, utc_text
@@ -135,9 +135,11 @@ class Automation:
             return Code.BUSY  # the workshop is just writing down how it went
         card = self._card(change.card_id)
         state = self.state()
-        # The owner was already asked about a change from before the switch.
+        # The workshop asks by itself while its settings do not know of the automation.
+        told = self._conn.execute(
+            "SELECT 1 FROM messages WHERE event = ? AND topic LIKE ?", (READY, f"change {view.id} %")).fetchone()
         met = {"switched_on": state.on, "made_since_the_switch": state.since is not None and view.saved_at >= state.since,
-               "newest_change": view.newest, "workshop_finished": noted,
+               "owner_not_asked_yet": told is None, "newest_change": view.newest, "workshop_finished": noted,
                **change_rules(self._app, card, change, files, patch, self._past(card), rules_of(self._app).is_test)}
         if not all(met.values()):
             with transaction(self._conn):
