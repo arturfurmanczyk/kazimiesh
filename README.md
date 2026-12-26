@@ -11,7 +11,7 @@ A self-hosted service that watches your applications, finds out why things fail,
 1. Every application prints daily error counts in one fixed format, without personal data.
 2. Every night the service fetches them over SSH, groups the errors into problems and ranks them.
 3. Once a week a model with read-only access to a copy of the source code looks for the cause and writes a card: evidence, cause, proposed fix, risk, expected result.
-4. You approve or reject the card in a web panel.
+4. You approve or reject the card in a web panel. Its home page lists the applications of the settings file; each has a page with its cards, problems without a card, downloads, runs, costs and settings. There you can also pause an application. Applications are added in the settings file.
 5. An approved card becomes a work order for the coding tool of your choice. Or, where you switched the workshop on, the service writes the fix itself, tests it and has a second model review it, and you decide about the finished change.
 6. You tell the panel which version or day released the change (the service knows it for its own releases), and it compares the numbers before and after.
 
@@ -213,7 +213,7 @@ You choose the level for every application (`autonomy`):
 
 - **1**: you approve the card and then the finished change (the default).
 - **2**: the same today. Later, only the finished change.
-- **3**: a small change of low risk, only in files that the card names, is released without the second question, and you get a message. The card still needs your yes.
+- **3**: the same, but a released change whose numbers got worse is taken back without asking you. It also allows [small fixes without a question](#small-fixes-without-a-question), which you switch on separately.
 
 Payments, prices, permissions, secrets, database migrations and files that build or install the application always wait for you, at every level. The model never holds the keys to production.
 
@@ -248,6 +248,24 @@ docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build
 
 A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart, but leave `remote` in place. Nothing is deployed any more: a change that was on its way is stopped, and taken out of the main version again; a deploy that was cut off is taken back. You get a message, still hear when the numbers got worse, and can still take a change back.
 
+### Small fixes without a question
+
+Off by default. Fixed rules, never a model, decide whether a card and its change may go on without you. For one application:
+
+```yaml
+    autonomy: 3
+    workshop: {enabled: true}
+    release: {enabled: true, zone: Europe/Warsaw}   # with the rest as above; the zone is required here
+    automatic: {enabled: true, after_releases: 5}   # good releases in a row before it begins; at least 3
+    sensitive_paths: ["billing/*"]                  # name everything that must always wait for you
+```
+
+- **The card**: a known cause, low risk, the first try for this problem.
+- **The change**: at most 3 files that the card names, 2 new test files and 200 lines; no objection of the reviewer; no sensitive file or word.
+- **The day**: one card and one change, begun between 9:00 and 15:45.
+
+Everything else waits for you as before, also cards and changes from before the switch. The first release that fails, is taken back by itself or makes the numbers worse switches the automation off. Only you can switch it on again, on the page of the application; the good releases are then counted anew. The list of sensitive words can never be complete, so fill in `sensitive_paths` first. After restoring an old backup, check the switch: its history is restored too.
+
 ## Isolation
 
 The tests run code that a model wrote. So no part holds everything:
@@ -265,7 +283,15 @@ The service and the tester share only a folder. The service writes to `requests`
 {"my-app": {"image": "my-app-test:1", "timeout_s": 600}}
 ```
 
-You build that image with everything the tests need, because they have no network. `timeout_s` is at most 600. Without `command`, pytest starts in a way that lets no file of the application take the place of a part of pytest. When you set a command of your own, as `-m pytest` without `-I`, you lose that.
+You build that image with everything the tests need, because they have no network. `timeout_s` (one run of the tests or of one check) is at most 3600; the workshop waits accordingly. Without `command`, pytest starts in a way that lets no file of the application take the place of a part of pytest. When you set a command of your own, as `-m pytest` without `-I`, you lose that.
+
+`checks` (optional, at most 5) run style, format and type checks in the same closed container, on the changed files; all must pass before the review:
+
+```json
+{"my-app": {"image": "my-app-test:1", "checks": [{"command": ["python", "-I", "-m", "ruff", "check"], "files": ["*.py"]}]}}
+```
+
+Without `files`, a check gets every changed file. A formatter must only check, and the tool must be in the image. A check that also fails without the change stops the repair.
 
 What a test prints is shown to the model. So files that are secret by their name (`.env*`, `*.pem`, `credentials.*` and others) or hold a private key are left out of the tests, and no fix may touch them. Tests that need such a file, also a module named `credentials.py`, have to do without it; the panel says so when they fail.
 

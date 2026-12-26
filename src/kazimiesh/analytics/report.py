@@ -52,6 +52,8 @@ def report(conn: sqlite3.Connection, filters: Filters, now: datetime, *, count_d
                              " AS decision,"
                              " (SELECT reason FROM decisions WHERE card_id = c.id ORDER BY id DESC LIMIT 1)"
                              " AS reason,"
+                             " EXISTS (SELECT 1 FROM automatic_decisions a WHERE a.card_id = c.id"
+                             "  AND a.change_id IS NULL AND a.result = 'passed') AS by_rules,"
                              " (SELECT verdict FROM verdicts WHERE card_id = c.id AND final = 1"
                              "  ORDER BY id DESC LIMIT 1) AS verdict"
                              " FROM cards c ORDER BY c.created_at, c.id")
@@ -120,11 +122,12 @@ def _accuracy(judged: list[sqlite3.Row]) -> dict:
 def _decisions(cards: list[sqlite3.Row]) -> dict | None:
     if not cards:
         return None
-    last = Counter(c["decision"] for c in cards)
+    last = Counter("by_rules" if c["by_rules"] and c["decision"] == Decision.YES else c["decision"] for c in cards)
     reasons = Counter(c["reason"] for c in cards if c["decision"] == Decision.NO)
     return {
         "cards": len(cards),
         **{str(decision): last[decision] for decision in Decision},
+        "by_rules": last["by_rules"],
         "waiting": last[None],
         "reasons": {str(reason): reasons[reason] for reason in RejectReason},
     }
@@ -203,11 +206,11 @@ def _stops(conn, filters: Filters, since: str, now: datetime, cards: list, diagn
 
 
 def _decided(conn, cards: list) -> Iterable[float]:
-    """From the card to the first yes or no, in days."""
+    """From the card to the owner's first yes or no, in days."""
     first = dict(_rows(conn, "SELECT card_id, min(decided_at) FROM decisions WHERE decision != 'later'"
                              " GROUP BY card_id"))
     for card in cards:
-        if card["id"] in first:
+        if card["id"] in first and not card["by_rules"]:
             yield (read_utc(first[card["id"]]) - read_utc(card["created_at"])).total_seconds() / 86400
 
 

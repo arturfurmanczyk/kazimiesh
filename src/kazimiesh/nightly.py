@@ -13,6 +13,7 @@ from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
 from kazimiesh.core.contracts import Notifier
+from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.db import transaction, utc_text
 from kazimiesh.core.types import CardStatus
@@ -152,6 +153,9 @@ def week(
     failed, made, failures = [], 0, []
     for app in settings.apps:
         if app.id in done:
+            continue
+        if is_paused(conn, app.id):  # its turn comes in the first week after the pause
+            _log.info("diagnosis skipped: app %s is paused", app.id)
             continue
         down, spent = [], []
         try:

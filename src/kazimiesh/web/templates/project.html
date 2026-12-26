@@ -79,6 +79,27 @@
   {% endif %}
 </section>
 
+{% if project.settings %}
+<section id="switches" class="panel">
+  <h2>{{ t("switches.title") }}</h2>
+  <form method="post" action="/projects/{{ project.id }}/pause">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="paused" value="{{ "no" if project.paused_at else "yes" }}">{{ t("pause.end" if project.paused_at else "pause.start") }}</button>
+    <small>{{ t("pause.hint") }}</small>
+  </form>
+  <h3>{{ t("automation.title") }}</h3>
+  {% if not automation %}<p>{{ t("automation.not_allowed") }}</p>{% else %}
+  <p>{{ t("automation." ~ (automation.off or "on")) }}{% if automation.card_id %} <a href="/cards/{{ automation.card_id }}">{{ t("card.number", id=automation.card_id) }}</a>{% endif %}
+  <span class="line">{{ t("automation.releases", done=automation.good_releases, needed=automation.needed) }}</span></p>
+  <form method="post" action="/projects/{{ project.id }}/automation">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button name="on" value="{{ "no" if automation.on else "yes" }}">{{ t("automation.switch_off" if automation.on else "automation.switch_on") }}</button>
+    <small>{{ t("automation.hint") }}</small>
+  </form>
+  {% endif %}
+</section>
+{% endif %}
+
 <section id="settings">
   <h2>{{ t("settings.title") }}</h2>
   <p><small>{{ t("settings.hint") }}</small></p>

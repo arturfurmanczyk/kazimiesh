@@ -17,6 +17,7 @@ from kazimiesh.changes.messages import NOT_REPAIRED, READY, Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import UNFINISHED
 from kazimiesh.core.db import read_utc, transaction, utc_text
+from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.version import engine_version
@@ -54,7 +55,7 @@ def passes(reason: str) -> bool:
 
 def next_card(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Card | None:
     """Give the first approved card that waits for the workshop now."""
-    apps = {app.id: app for app in settings.apps if app.workshop.enabled}
+    apps = {app.id: app for app in settings.apps if app.workshop.enabled and not is_paused(conn, app.id)}
     if not apps:
         return None
     for card in SqliteCards(conn, SqliteQueue(conn, settings), settings).list(CardStatus.IN_REPAIR):

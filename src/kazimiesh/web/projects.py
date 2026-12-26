@@ -1,4 +1,4 @@
-"""What the panel shows of each connected application. It only reads the database and the settings.
+"""What the panel shows of each connected application, and the two switches the owner has for it.
 
 Hosts, users, keys, paths on the server and addresses of repositories are never given out.
 """
@@ -11,7 +11,9 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
 from kazimiesh.cards.store import load_problem
+from kazimiesh.changes.automation import Automation, State
 from kazimiesh.core.db import read_utc
+from kazimiesh.core.pauses import Pause, is_paused, read_pause, set_pause
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import Problem, ProblemState
 from kazimiesh.diagnosis.budget import Budget
@@ -47,7 +49,7 @@ class Waiting:
     """A problem without a card, and why it has none."""
 
     problem: Problem
-    why: str  # next, quiet, budget, cards_full, resting, week_full, manual, rejected
+    why: str  # paused, next, quiet, budget, cards_full, resting, week_full, manual, rejected
     day: date | None = None  # when it may be looked at again
 
 
@@ -72,6 +74,34 @@ class Projects:
 
     def app(self, app_id: str) -> AppSettings | None:
         return self._apps.get(app_id)
+
+    def pause(self, app_id: str) -> Pause | None:
+        """Give the pause that holds now."""
+        pause = read_pause(self._conn, app_id)
+        return pause if pause is not None and pause.paused else None
+
+    def set_pause(self, app_id: str, paused: bool, now: datetime) -> None:
+        set_pause(self._conn, app_id, paused, "owner", now)
+
+    def automation(self, app_id: str) -> State | None:
+        """None: the settings do not allow it."""
+        automation = self._automation(app_id)
+        return automation.state() if automation is not None and automation.configured else None
+
+    def switch_automation(self, app_id: str, on: bool, now: datetime) -> bool:
+        """Do what the owner says. False: the settings do not allow it."""
+        state = self.automation(app_id)
+        if state is None:
+            return False
+        # Switching on forgives what went wrong, so it may only answer a state that was shown as off.
+        if state.on != on:
+            automation = self._automation(app_id)
+            (automation.switch_on if on else automation.switch_off)(now)
+        return True
+
+    def _automation(self, app_id: str) -> Automation | None:
+        app = self._apps.get(app_id)
+        return None if app is None else Automation(self._conn, app, lambda: datetime.now(UTC))
 
     def data(self, app_id: str) -> Data:
         good = self._downloads(app_id, "error IS NULL", 1)
@@ -152,10 +182,13 @@ class Projects:
         last_calls = self._budget.last_calls(app_id, now - timedelta(days=PAUSE_DAYS))
         cut_off = self._budget.cut_off()
         taken = self._budget.paid_problems(app_id, slot)
+        paused = is_paused(self._conn, app_id)
         found = []
         for problem in problems:
             called = last_calls.get(problem.id)
-            if over_budget:
+            if paused:
+                found.append(Waiting(problem, "paused"))
+            elif over_budget:
                 found.append(Waiting(problem, "budget"))
             elif open_cards >= self.settings.max_open_cards:
                 found.append(Waiting(problem, "cards_full"))

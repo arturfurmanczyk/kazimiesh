@@ -488,7 +488,7 @@ def create_app(
         settings = projects.app(app_id)
         own = [card for card in every if card.app_id == app_id]
         finished = {card.id for card in own if desk and desk.waiting(card)}
-        data = projects.data(app_id)
+        data, pause = projects.data(app_id), projects.pause(app_id)
         return {
             "id": app_id,
             "name": settings.name if settings else app_id,
@@ -497,6 +497,7 @@ def create_app(
             "good_at": data.good and moment_of(language, data.good.at),
             "failed_at": data.failed and moment_of(language, data.failed.at),
             "failed_reason": data.failed and fetch_reason(language, data.failed.error),
+            "paused_at": pause and moment_of(language, pause.changed_at),
             "night": f"{projects.settings.night_at:%H:%M}",
             "waiting": sum(card.status == CardStatus.OPEN or card.id in finished for card in own),
             "repairing": sum(card.status == CardStatus.IN_REPAIR and card.id not in finished for card in own),
@@ -567,8 +568,37 @@ def create_app(
                 groups=grouped(language, own), waiting=waiting, downloads=downloads, diagnoses=diagnoses,
                 repairs=repairs, runs=runs, weeks=weeks, months=months, common=projects.settings,
                 limit=money(language, projects.settings.monthly_limit_usd),
-                notice=take_notice(request),
+                automation=projects.automation(app_id), notice=take_notice(request),
             )
+
+        async def switch(request: Request, app_id: str, name: str, save: Callable[[bool], str]):
+            """Save one yes or no about an application of the settings; `save` gives the notice."""
+            changed = await change(request)
+            if changed is None:
+                return redirect(f"/login?next={local_path(request.url.path.rsplit('/', 1)[0])}&lost=1")
+            session, form = changed
+            if projects.app(app_id) is None:
+                raise Refused(404, "error.no_project")
+            value = {"yes": True, "no": False}.get(form.get(name, ""))
+            session.notice = ("notice.bad_input" if value is None else save(value), {})
+            return redirect(f"/projects/{app_id}")
+
+        @app.post("/projects/{app_id}/pause")
+        async def pause_project(request: Request, app_id: str):
+            def save(paused: bool) -> str:
+                projects.set_pause(app_id, paused, clock())
+                return "notice.paused" if paused else "notice.goes_on"
+
+            return await switch(request, app_id, "paused", save)
+
+        @app.post("/projects/{app_id}/automation")
+        async def switch_automation(request: Request, app_id: str):
+            def save(on: bool) -> str:
+                if not projects.switch_automation(app_id, on, clock()):
+                    return "notice.automation_not_allowed"
+                return "notice.automation_on" if on else "notice.automation_off"
+
+            return await switch(request, app_id, "on", save)
 
         def outcome_of(language: str, reason: str | None) -> str:
             if reason is None:
@@ -672,6 +702,8 @@ def create_app(
             note_limit=NOTE_LIMIT,
             work=desk.work(card) if desk else None,
             takes=bool(desk and desk.workshop_takes(card)),
+            paused=bool(desk and desk.paused(card.app_id)),
+            by_rules=(passed := desk and desk.passed_by_rules(card)) and moment_of(language_of(request), passed),
             **view(language_of(request), card),
         )
 

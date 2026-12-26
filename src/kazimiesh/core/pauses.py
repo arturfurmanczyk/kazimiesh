@@ -1,4 +1,5 @@
-"""An application that the owner has paused: nothing new is released for it and no rule decides alone.
+"""An application that the owner has paused: no diagnosis, no new fix and no release starts for it, and
+no rule decides alone. What is under way ends.
 
 A check, a rollback and the collecting of numbers go on. Every change of the state is kept.
 """

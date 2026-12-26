@@ -7,13 +7,16 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from kazimiesh.changes.store import ChangeView, SqliteChanges
+from kazimiesh.core.db import read_utc
+from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings, is_sensitive
 from kazimiesh.core.types import Card, CardStatus, NotAllowed
 from kazimiesh.repairs import given_up, passes, runs_since_order
 
 # Reasons with a text of their own; all others are proposals that broke a rule for files.
 REASONS = (
-    "base_tests_fail", "secret_files_left_out", "tests_fail", "review_rejected", "new_test_passes_on_old_code", "new_test_does_not_run",
+    "base_tests_fail", "base_checks_fail", "secret_files_left_out", "tests_fail", "checks_fail",
+    "review_rejected", "new_test_passes_on_old_code", "new_test_does_not_run",
     "budget_reached", "no_submission", "refusal", "model_context_window_exceeded", "diff_too_large",
     "tester_unavailable", "tester_failed", "app_unknown", "command_differs", "code_too_large", "copy_unreadable",
 )
@@ -117,6 +120,16 @@ class ChangeDesk:
         if not self.workshop_takes(card):
             raise NotAllowed("the workshop is switched off")
         self._store.ask_again(card.id, now)
+
+    def passed_by_rules(self, card: Card) -> datetime | None:
+        """When the rules approved this card, without the owner's word."""
+        row = self._conn.execute(
+            "SELECT decided_at FROM automatic_decisions WHERE card_id = ? AND change_id IS NULL AND result = 'passed'"
+            " ORDER BY id DESC LIMIT 1", (card.id,)).fetchone()
+        return None if row is None else read_utc(row[0])
+
+    def paused(self, app_id: str) -> bool:
+        return is_paused(self._conn, app_id)
 
     def _app(self, app_id: str) -> AppSettings | None:
         return self._apps.get(app_id)

@@ -1,4 +1,5 @@
 {% if project.settings is none %}<p class="status">{{ t("project.not_configured") }}</p>{% endif %}
+{% if project.paused_at %}<p class="alert">{{ t("project.paused", moment=project.paused_at) }}</p>{% endif %}
 {% if project.failed_at %}<p class="alert">{{ t("project.failed", moment=project.failed_at, reason=project.failed_reason) }}</p>{% endif %}
 {% if project.good %}<span class="line">{{ t("project.last_data", moment=project.good_at) }}</span>
 {% if project.good.version %}<span class="line">{{ t("project.version", version=project.good.version) }}</span>{% endif %}

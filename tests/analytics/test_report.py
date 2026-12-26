@@ -152,6 +152,15 @@ def test_decisions_reasons_and_verdicts(store):
     assert found["stops"]["days_to_decision"] == 0.5
 
 
+def test_a_yes_of_the_rules_is_not_counted_as_the_owners(store):
+    card = store.card(decision="yes")
+    store.add("automatic_decisions", app_id="shop", card_id=card, change_id=None, result="passed", rules="{}",
+              engine_version="v", decided_at=utc_text(NOW))
+    found = of(store)
+    assert (found["decisions"]["yes"], found["decisions"]["by_rules"], found["decisions"]["waiting"]) == (0, 1, 0)
+    assert found["stops"]["days_to_decision"] is None
+
+
 def test_the_filters_of_period_application_and_version(store):
     store.card(days=1, version="v2")
     store.card(days=100, app="blog", version="v1")

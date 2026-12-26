@@ -11,6 +11,8 @@
 </p>
 
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
+{% if by_rules %}<p>{{ t("card.by_rules", moment=by_rules) }}</p>{% endif %}
+{% if paused and card.status in ("open", "in_repair") %}<p class="alert">{{ t("card.paused") }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
 {% if record.reject_note %}<p class="text">{{ t("note.yours", note=record.reject_note) }}</p>{% endif %}
 

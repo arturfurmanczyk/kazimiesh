@@ -5,6 +5,7 @@ from dataclasses import replace
 import pytest
 from loop_helpers import Calendar, copy_code
 
+from kazimiesh.core.pauses import set_pause
 from kazimiesh.core.settings import AppSettings, Source
 from kazimiesh.core.types import CardStatus, Decision, RejectReason
 from kazimiesh.nightly import night, week
@@ -69,3 +70,16 @@ def test_the_code_follows_the_version_and_a_failure_shows(tmp_path, caplog):
 
     assert run(fail).failed == ("demo-shop",)
     assert "code not updated: app demo-shop, git_failed" in caplog.text
+
+
+def test_a_paused_application_is_still_collected_but_not_diagnosed(tmp_path):
+    calendar = Calendar(tmp_path)
+    app = calendar.settings.apps[0].id
+    set_pause(calendar.conn, app, True, "owner", calendar.at(1))
+    assert night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2)).failed == ()
+    assert calendar.conn.execute("SELECT count(*) FROM fetches WHERE error IS NULL").fetchone()[0] == 1
+    done = week(calendar.settings, calendar.conn, calendar.model, calendar.at(5))
+    assert (done.made, done.failed, done.failure) == (0, (), None)
+    assert calendar.conn.execute("SELECT count(*) FROM week_apps").fetchone()[0] == 0
+    set_pause(calendar.conn, app, False, "owner", calendar.at(6))
+    assert week(calendar.settings, calendar.conn, calendar.model, calendar.at(7)).made == 1
