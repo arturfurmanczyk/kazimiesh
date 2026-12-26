@@ -25,11 +25,82 @@ def test_a_good_change_is_merged_deployed_and_checked(world, ids):
     assert world.told == []  # the owner decided this one
 
 
-def test_level_3_tells_the_owner_what_it_released(new_world, ids):
-    world = new_world(autonomy=3)
-    world.approvals.clear()
+class Rules:
+    """Stands in for `changes.automation`, and does what a test tells it."""
+
+    def __init__(self, world, *answers, on=True):
+        self.world, self.answers, self.on, self.begun = world, list(answers), on, 0
+        world.automatic = self
+        world.approvals.clear()
+
+    def judge(self, change, files, patch):
+        assert (change, files, patch) == (self.world.change, self.world.files, "the patch")
+        return self.answers.pop(0) if self.answers else None
+
+    def begin(self, change):
+        assert self.world.main == change.base_commit or self.world.recorded
+        self.begun += 1
+
+    def still_on(self):
+        return self.on
+
+
+def test_the_owner_hears_what_the_rules_released(world, ids):
+    rules = Rules(world)
     assert world.releases().release(ids.COMMIT).step == "healthy"
-    assert world.told == [("released", None)]
+    assert world.told == [("released", None)] and rules.begun == 1
+
+
+@pytest.mark.parametrize("level", [1, 2, 3])
+def test_without_the_rules_nothing_goes_out_unasked(new_world, ids, level):
+    world = new_world(autonomy=level)
+    world.approvals.clear()
+    changes_nothing(world, Code.NOT_APPROVED)
+
+
+@pytest.mark.parametrize("code", [Code.NOT_APPROVED, Code.OUTSIDE_WINDOW, Code.BUSY])
+def test_a_no_of_the_rules_changes_nothing(world, ids, code):
+    rules = Rules(world, code)
+    changes_nothing(world, code)
+    assert rules.begun == 0
+
+
+def test_rules_that_were_switched_off_after_the_merge_stop_before_the_deploy(world, ids):
+    Rules(world, on=False)
+    assert world.releases().release(ids.COMMIT).code == Code.NOT_APPROVED
+    assert world.recorded == ["merging", "merged"] and world.deploys == 0
+    world.approvals.add(ids.COMMIT)
+    assert world.releases().release(ids.COMMIT).step == "healthy"
+
+
+def test_the_rules_are_not_asked_about_what_the_owner_approved(world, ids):
+    Rules(world, Code.NOT_APPROVED)
+    world.approvals.add(ids.COMMIT)
+    assert world.releases().release(ids.COMMIT).step == "healthy" and world.told == []
+
+
+def test_a_paused_application_gets_no_release(world, ids):
+    world.paused = True
+    changes_nothing(world, Code.OUTSIDE_WINDOW)
+    world.paused = False
+    assert world.releases().release(ids.COMMIT).step == "healthy"
+    world.paused = True
+    assert world.releases().roll_back(ids.COMMIT).step == "rolled_back"
+
+
+def test_nothing_is_decided_during_a_pause(world, ids):
+    Rules(world, Code.NOT_APPROVED)
+    world.paused = True
+    changes_nothing(world, Code.OUTSIDE_WINDOW)
+    assert len(world.automatic.answers) == 1
+
+
+def test_a_pause_during_the_merge_stops_before_the_deploy(world, ids):
+    answers = [False, True]
+    releases = world.releases()
+    releases._paused = lambda: answers.pop(0)
+    assert releases.release(ids.COMMIT).code == Code.OUTSIDE_WINDOW
+    assert world.recorded == ["merging", "merged"] and world.deploys == 0
 
 
 def test_a_finished_release_is_not_repeated(world, ids):
@@ -304,9 +375,9 @@ def run_until_done(world, ids, act, begun):
 
 
 def test_the_owner_hears_of_a_release_even_if_the_process_dies_after_it(new_world, ids):
-    world = new_world(autonomy=3)
+    world, crashed = new_world(), new_world()
+    Rules(world), Rules(crashed)
     world.releases().release(ids.COMMIT)
-    crashed = new_world(autonomy=3)
     crashed.crash_at = {world.log.index("after record healthy")}
     with pytest.raises(ids.Crash):
         crashed.releases().release(ids.COMMIT)

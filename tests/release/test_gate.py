@@ -25,38 +25,10 @@ def decide(level, *files, change=CHANGE, approved=False, commit=CHANGE.commit):
     return refusal(app(level), change, commit, files, approved=approved)
 
 
-@pytest.mark.parametrize("level", [1, 2])
-def test_levels_1_and_2_need_the_owner(level):
+@pytest.mark.parametrize("level", [1, 2, 3])
+def test_no_level_alone_replaces_the_owner(level):
     assert decide(level) is Code.NOT_APPROVED
     assert decide(level, approved=True) is None
-
-
-def test_level_3_releases_a_plain_change():
-    assert decide(3) is None
-
-
-@pytest.mark.parametrize("file", [
-    ChangedFile("app/Checkout/total.py"), ChangedFile("app/stock/count.py"), ChangedFile("db/migrate/1_add.rb"),
-    ChangedFile("app/setup/patch/data/x.php"), ChangedFile("alembic/versions/1.py"), ChangedFile("etc/db_schema.xml"),
-    ChangedFile("app/one.SQL"), ChangedFile("app/link.py", special=True), ChangedFile(".gitmodules"),
-    ChangedFile("app/c\u043eupons.py"),  # a letter of another alphabet
-    ChangedFile("tests/test_cart.py", added=False),
-])
-def test_level_3_never_releases_a_sensitive_change_alone(file):
-    plain = ChangedFile("app/coupons.py")
-    assert decide(3, plain, file) is Code.NOT_APPROVED
-    assert decide(3, plain, file, approved=True) is None
-
-
-@pytest.mark.parametrize("risk", [Risk.MEDIUM, Risk.HIGH])
-def test_level_3_never_releases_a_risky_card_alone(risk):
-    risky = replace(CHANGE, risk=risk)
-    assert decide(3, change=risky) is Code.NOT_APPROVED
-    assert decide(3, change=risky, approved=True) is None
-
-
-def test_level_3_may_add_a_test():
-    assert decide(3, ChangedFile("app/coupons.py"), ChangedFile("tests/test_new.py", added=True)) is None
 
 
 def test_a_migration_is_seen_in_the_diff_and_the_record_can_only_add_one():
@@ -64,7 +36,6 @@ def test_a_migration_is_seen_in_the_diff_and_the_record_can_only_add_one():
     assert not has_migration(CHANGE, plain)
     assert has_migration(CHANGE, [ChangedFile("db/migrations/0002.py")])
     assert has_migration(replace(CHANGE, has_migration=True), plain)
-    assert decide(3, change=replace(CHANGE, has_migration=True)) is Code.NOT_APPROVED
 
 
 @pytest.mark.parametrize("files", [("app/coupons.py",), ("app/coupons.py", "app/a.py", "app/b.py"), ("app/a.py", "app/c.py"),

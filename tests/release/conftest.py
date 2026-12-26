@@ -45,6 +45,8 @@ class World:
         self.deploys = self.rollbacks = 0
         self.broken = set()  # operations that fail
         self.told = []
+        self.automatic = None
+        self.paused = False
         # Where the process dies, counted in side effects.
         self.log = []
         self.crash_at = set()
@@ -65,7 +67,8 @@ class World:
     def releases(self, repository=None):
         """A new process: nothing is kept in memory."""
         return Releases(self.app, store=self, repository=repository or self, connector=Production(self), owner=self,
-                        locks=self.locks, clock=lambda: self.now, window=self.window)
+                        locks=self.locks, clock=lambda: self.now, window=self.window, automatic=self.automatic,
+                        paused=lambda: self.paused)
 
     def set(self, **values):
         for name, value in values.items():
@@ -112,6 +115,9 @@ class World:
         if "diff" in self.broken:
             raise GitError("diff-tree")
         return self.files
+
+    def patch(self, base, commit):
+        return "the patch"
 
     def same_tree(self, one, other):
         return self.trees.get(one, one) == self.trees.get(other, other)

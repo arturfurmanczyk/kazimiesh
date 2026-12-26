@@ -45,6 +45,19 @@ class ReleaseSettings:
     zone: str = "UTC"                        # of the window
 
 
+# When a small change may start to go out unasked, on the clock of `ReleaseSettings.zone`. The end
+# leaves time for the merge and the deploy before 16:00.
+AUTOMATIC_HOURS = (time(9), time(15, 45))
+
+
+@dataclass(frozen=True)
+class AutomaticSettings:
+    """Small fixes that go on without a question. Works only together with autonomy 3."""
+
+    enabled: bool = False
+    after_releases: int = 5  # so many good releases in a row come first
+
+
 @dataclass(frozen=True)
 class AppSettings:
     id: str                                  # [a-z][a-z0-9-]{0,39}
@@ -63,6 +76,7 @@ class AppSettings:
     shown_paths: tuple[str, ...] = ()        # files of code that only have the name of a secret
     workshop: WorkshopSettings = WorkshopSettings()  # off
     release: ReleaseSettings = ReleaseSettings()     # off
+    automatic: AutomaticSettings = AutomaticSettings()  # off
 
 
 @dataclass(frozen=True)
@@ -216,7 +230,7 @@ def _app(data: object, where: str) -> AppSettings:
         data,
         where,
         required=("id", "name", "source"),
-        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release"),
+        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release", "automatic"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
@@ -244,6 +258,13 @@ def _app(data: object, where: str) -> AppSettings:
     if "visible_paths" in data and not data["visible_paths"]:
         raise SettingsError(f"{where}.visible_paths: expected at least one path")
 
+    release = _release(data.get("release", {}), f"{where}.release")
+    automatic = _automatic(data.get("automatic", {}), f"{where}.automatic")
+    if automatic.enabled and release.window and not _overlap(release.window, AUTOMATIC_HOURS):
+        raise SettingsError(f"{where}.automatic: release.window has no hour from 09:00 to 15:45")
+    if automatic.enabled and "zone" not in data.get("release", {}):
+        raise SettingsError(f"{where}.automatic: missing key release.zone")  # or the hours would be those of UTC
+
     return AppSettings(
         id=app_id,
         name=_text(data["name"], f"{where}.name"),
@@ -260,7 +281,8 @@ def _app(data: object, where: str) -> AppSettings:
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
         autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
         workshop=_workshop(data.get("workshop", {}), f"{where}.workshop"),
-        release=_release(data.get("release", {}), f"{where}.release"),
+        release=release,
+        automatic=automatic,
     )
 
 
@@ -308,6 +330,21 @@ def _release(data: object, where: str) -> ReleaseSettings:
         except (ZoneInfoNotFoundError, ValueError, OSError):
             raise SettingsError(f"{where}.zone: expected a time zone, as Europe/Warsaw") from None
     return ReleaseSettings(enabled=enabled, **values)
+
+
+def _automatic(data: object, where: str) -> AutomaticSettings:
+    data = _mapping(data, where, required=(), optional=("enabled", "after_releases"))
+    return AutomaticSettings(
+        enabled=_switch(data.get("enabled", False), f"{where}.enabled"),
+        after_releases=_integer(data.get("after_releases", 5), f"{where}.after_releases", 3),
+    )
+
+
+def _overlap(window: tuple[time, time], hours: tuple[time, time]) -> bool:
+    """`window` may go over midnight, `hours` do not."""
+    start, end = window
+    holds_first = start <= hours[0] < end if start < end else hours[0] >= start or hours[0] < end
+    return holds_first or hours[0] <= start < hours[1]
 
 
 def _switch(value: object, where: str) -> bool:

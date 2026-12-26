@@ -1,6 +1,6 @@
 """The SQLite database: one schema version, opened safely.
 
-A database of the version before is converted when it is opened, after a copy of it was made.
+A database of an older version that can be brought here is converted when it is opened, after a copy of it was made.
 """
 
 import os
@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 4
-CONVERTIBLE = (3,)  # older versions that can be brought to this one
+SCHEMA_VERSION = 5
+CONVERTIBLE = (3, 4)  # older versions that can be brought to this one
 
 
 class DatabaseError(RuntimeError):
@@ -38,7 +38,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
             if found is None:
                 _create_schema(conn)
             elif found != SCHEMA_VERSION:
-                _convert(conn, Path(path))
+                _convert(conn, Path(path), found)
     except BaseException:
         conn.close()
         raise
@@ -88,15 +88,17 @@ def _version(conn: sqlite3.Connection) -> int | None:
     return version
 
 
-def _convert(conn: sqlite3.Connection, path: Path) -> None:
-    """Change the schema of version 3, inside the open transaction. The copy comes first."""
+def _convert(conn: sqlite3.Connection, path: Path, found: int) -> None:
+    """Change the schema version by version, inside the open transaction. The copy comes first."""
     try:
         _copy_before(path)
     except (OSError, sqlite3.Error):
         raise DatabaseError(
             "the database has to be converted, and a copy of it cannot be made beside it first"
         ) from None
-    _run_script(conn, _read_sql(f"migrate_3_{SCHEMA_VERSION}.sql"))
+    for version in range(found, SCHEMA_VERSION):
+        _run_script(conn, _read_sql(f"migrate_{version}_{version + 1}.sql"))
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def _copy_before(path: Path) -> None:
@@ -149,8 +151,8 @@ def _run_script(conn: sqlite3.Connection, script: str) -> None:
             statement = ""
     if statement.strip():
         conn.execute(statement)
-    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 
 def _create_schema(conn: sqlite3.Connection) -> None:
     _run_script(conn, _read_schema())
+    conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
