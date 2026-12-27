@@ -161,7 +161,7 @@
   "change.stop": "Zatrzymaj, nie wdrażaj",
   "change.reject_hint": "Potem możesz poprosić warsztat o nową poprawkę.",
   "change.releases_off": "Wdrożenia są wyłączone",
-  "change.releases_off_hint": "Pobierz zmianę jako plik i wdróż ją samodzielnie, z wierszem ze zlecenia w opisie commita. Bez tego wiersza podaj na karcie wersję albo datę.",
+  "change.releases_off_hint": "Pobierz zmianę jako plik i wdróż ją samodzielnie, z wierszem ze zlecenia w opisie commita. Bez tego wiersza, albo gdy kod nie jest pobierany automatycznie, podaj na karcie wersję albo datę.",
   "change.rollback_question": "Cofnąć tę zmianę?",
   "change.rollback": "Cofnij zmianę",
   "change.rollback_confirm": "Tak, cofnij teraz",

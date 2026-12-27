@@ -13,6 +13,10 @@ _MARK = "Kazimiesh-Card:"
 _MARKED = re.compile(rf"^[ \t]*{_MARK}[ \t]*(\S+)/([1-9][0-9]{{0,17}})[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
 
 
+def is_commit(version: str | None) -> bool:
+    return version is not None and _COMMIT.fullmatch(version) is not None
+
+
 def mark(app_id: str, card_id: int) -> str:
     """Give the line in a commit message that says for which card the commit is."""
     return f"{_MARK} {app_id}/{card_id}"
@@ -85,7 +89,7 @@ def marked_cards(folder: Path, app_id: str, version: str | None) -> dict[int, da
     """Find the cards that commits of the running version are for, each with its newest commit's time.
 
     An application may report the commit it runs, while its branch, and the copy, are already further on."""
-    commit = version if version is not None and _COMMIT.fullmatch(version) else "HEAD"
+    commit = version if is_commit(version) else "HEAD"
     try:
         out = run_git("log", "-z", "--format=%ct%n%B", "--fixed-strings", "--regexp-ignore-case", f"--grep={_MARK}",
                       "--end-of-options", commit, "--", cwd=folder)

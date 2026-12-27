@@ -46,7 +46,7 @@
   "how.repeated_work": "Calls divided by distinct items. At least 3 days with a count of items are needed before.",
   "how.rest": "The 28 days before the release are compared with the days after it; the day of the release counts in neither. At least 7 days after it are needed. The fix counts as helping only if the value was above the promise in each of the last two weeks before the release, on days that span at least 5 days.",
   "order.mark": "Commit message",
-  "order.mark_intro": "Put this line, on a line of its own, in the commit message of the change, and keep it when commits are joined. The release is then recognised by itself:",
+  "order.mark_intro": "Put this line, on a line of its own, in the commit message of the change, and keep it when commits are joined. Where the service fetches the code itself, it then recognises the release:",
   "order.prohibitions": "Prohibitions",
   "prohibition.tests": "Do not remove or weaken tests.",
   "prohibition.silence": "Do not silence the error without removing its cause.",

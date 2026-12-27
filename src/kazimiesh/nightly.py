@@ -25,7 +25,7 @@ from kazimiesh.outcomes.run import measure_releases
 from kazimiesh.signals.collect import collect
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.signals.store import SqliteSignals
-from kazimiesh.source import CopyError
+from kazimiesh.source import CopyError, is_commit
 
 _log = logging.getLogger(__name__)
 
@@ -86,7 +86,9 @@ def _recognise(app: AppSettings, version: str | None, marks_of: Callable[[AppSet
     except CopyError as error:  # the owner can still record a release by hand
         _log.warning("releases not recognised: app %s, %s", app.id, error)
         return
-    for card_id in cards.recognise_releases(app.id, marks, version if app.release_by == "version" else None, today):
+    # On a branch only a commit names a release: another version may be the same for years.
+    named = app.release_by == "version" and (not app.code_branch or is_commit(version))
+    for card_id in cards.recognise_releases(app.id, marks, version if named else None, today):
         _log.info("release recognised: app %s, card %d", app.id, card_id)
 
 

@@ -46,7 +46,7 @@
   "how.repeated_work": "Wywołania podzielone przez różne elementy. Wcześniej potrzeba co najmniej 3 dni z liczbą elementów.",
   "how.rest": "28 dni przed wdrożeniem porównujemy z dniami po nim; dzień wdrożenia nie liczy się do żadnego z okresów. Potrzeba co najmniej 7 dni po wdrożeniu. Poprawka liczy się jako skuteczna tylko wtedy, gdy wartość była powyżej obietnicy w każdym z dwóch ostatnich tygodni przed wdrożeniem, w dniach oddalonych od siebie łącznie o co najmniej 5 dni.",
   "order.mark": "Opis zmiany (commit)",
-  "order.mark_intro": "Wpisz ten wiersz, w osobnej linii, w opisie commita ze zmianą i zachowaj go przy łączeniu commitów. Wdrożenie zostanie wtedy rozpoznane samo:",
+  "order.mark_intro": "Wpisz ten wiersz, w osobnej linii, w opisie commita ze zmianą i zachowaj go przy łączeniu commitów. Jeśli kod jest pobierany automatycznie, wdrożenie zostanie wtedy rozpoznane samo:",
   "order.prohibitions": "Zakazy",
   "prohibition.tests": "Nie usuwaj i nie osłabiaj testów.",
   "prohibition.silence": "Nie wyciszaj błędu bez usunięcia jego przyczyny.",

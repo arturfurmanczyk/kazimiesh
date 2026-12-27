@@ -161,7 +161,7 @@
   "change.stop": "Stop, do not release",
   "change.reject_hint": "You can then ask the workshop for another fix.",
   "change.releases_off": "Releases are switched off",
-  "change.releases_off_hint": "Download the change as a file and release it yourself, with the line from the work order in the commit message. Without that line, give the version or the date on the card.",
+  "change.releases_off_hint": "Download the change as a file and release it yourself, with the line from the work order in the commit message. Without that line, or when the service does not fetch the code itself, give the version or the date on the card.",
   "change.rollback_question": "Take this change back?",
   "change.rollback": "Take back",
   "change.rollback_confirm": "Yes, take it back now",

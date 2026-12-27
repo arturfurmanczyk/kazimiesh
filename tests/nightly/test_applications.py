@@ -121,6 +121,22 @@ def test_an_application_measured_by_date_gets_the_day(tmp_path):
     assert (found.release_version, found.release_day) == (None, calendar.today)
 
 
+def test_on_a_branch_only_a_commit_is_recorded_as_the_version(tmp_path):
+    """A version that never changes was first seen long before this release."""
+    calendar, card = approved(tmp_path, code_branch="live")
+    calendar.pass_days(5)
+    a_night(calendar, {card.id: calendar.at(1)})
+    assert (calendar.cards.get(card.id).release_version, calendar.cards.get(card.id).release_day) == (None, calendar.today)
+
+
+def test_on_a_branch_a_commit_is_recorded(tmp_path):
+    calendar, card = approved(tmp_path, code_branch="live")
+    calendar.shop.changes[calendar.today] = (300, 0, "a" * 40)
+    calendar.today += timedelta(days=1)
+    a_night(calendar, {card.id: calendar.at(1)})
+    assert calendar.cards.get(card.id).release_version == "a" * 40
+
+
 def test_a_mark_changes_nothing_that_it_should_not(tmp_path, caplog):
     calendar, card = approved(tmp_path)
     a_night(calendar, {card.id: card.created_at - timedelta(seconds=1)})  # from before this card: another database

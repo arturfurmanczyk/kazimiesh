@@ -211,7 +211,8 @@ class SqliteCards:
         """Record the release of the cards in repair that a commit in the running code is for.
 
         A commit older than its card belongs to a card of an earlier database. What the owner recorded
-        stays, and so does a change that the service releases itself, which it follows step by step."""
+        stays, and so does a change that the service releases itself, which it follows step by step,
+        unless that release came to nothing."""
         if version is not None and not _VERSION.fullmatch(version):
             version = None
         recorded = []
@@ -221,8 +222,9 @@ class SqliteCards:
                     "UPDATE cards SET release_version = ?, release_day = ?"
                     " WHERE id = ? AND app_id = ? AND status = 'in_repair' AND created_at <= ?"
                     "  AND release_version IS NULL AND release_day IS NULL"
-                    "  AND NOT EXISTS (SELECT 1 FROM release_steps s JOIN changes c ON c.id = s.change_id"
-                    "   WHERE c.card_id = cards.id)",
+                    "  AND NOT EXISTS (SELECT 1 FROM changes c JOIN release_steps s ON s.id ="
+                    "    (SELECT max(id) FROM release_steps WHERE change_id = c.id)"
+                    "   WHERE c.card_id = cards.id AND s.step NOT IN ('failed', 'rolled_back'))",
                     (version, None if version is not None else day.isoformat(), card_id, app_id, utc_text(moment)),
                 )
                 if changed.rowcount == 1:

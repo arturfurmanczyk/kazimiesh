@@ -181,9 +181,10 @@ def test_another_fix_is_asked_for_only_when_nothing_is_open(store, conn):
         store.ask_again(add_card(conn, name="other", decision=None).id, NOW)
 
 
-def test_a_mark_in_the_code_does_not_cross_a_release_of_the_service_itself(store, conn):
+@pytest.mark.parametrize("steps", [(Step.MERGING,), (Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.HEALTHY)])
+def test_a_mark_in_the_code_does_not_cross_a_release_of_the_service_itself(store, conn, steps):
     save(store)
-    go(store, Step.MERGING)
+    go(store, *steps)
     cards = cards_of(conn)
     assert cards.recognise_releases("demo-shop", {1: NOW}, "1.5.0", NOW.date()) == []
     assert cards.get(1).release_version is None
@@ -195,3 +196,9 @@ def test_a_mark_records_a_change_that_the_owner_released(store, conn):
     assert cards.recognise_releases("other-app", {1: NOW}, "1.5.0", NOW.date()) == []
     assert cards.recognise_releases("demo-shop", {1: NOW}, "not a version", NOW.date()) == [1]
     assert (cards.get(1).release_version, cards.get(1).release_day) == (None, NOW.date())
+
+
+def test_after_a_release_that_came_to_nothing_the_owner_can_release_by_hand(store, conn):
+    save(store)
+    go(store, Step.MERGING, Step.FAILED)
+    assert cards_of(conn).recognise_releases("demo-shop", {1: NOW}, "1.5.0", NOW.date()) == [1]
