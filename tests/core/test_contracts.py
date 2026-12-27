@@ -31,6 +31,7 @@ SIGNATURES = {
     },
     CardStore: {
         "open_count": "(self) -> 'int'",
+        "places_left": "(self, app_id: 'str') -> 'int'",
         "create": "(self, app_id: 'str', draft: 'CardDraft', now: 'datetime') -> 'Card'",
         "get": "(self, card_id: 'int') -> 'Card | None'",
         "list": "(self, status: 'CardStatus | None' = None) -> 'Sequence[Card]'",
