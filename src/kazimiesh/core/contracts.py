@@ -103,6 +103,10 @@ class CardStore(Protocol):
         """Written by S4, called by S2 and S3: count the open cards."""
         ...
 
+    def places_left(self, app_id: str) -> int:
+        """Called by the diagnosis: how many new cards this application may get now."""
+        ...
+
     def create(self, app_id: str, draft: CardDraft, now: datetime) -> Card:
         """Written by S4, called by S2 and S3: save a draft as a new open card."""
         ...

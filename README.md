@@ -169,6 +169,25 @@ With the full loop, stop and start `releases` together with `service`.
 
 Your own shell reads the file, so it does not have to be readable by the user in the container. `restore` writes it beside the database, checks it with SQLite's integrity check and only then replaces the database; the one that was there stays beside it as `kazimiesh.db.before-restore-<time>`. It refuses while the service or a job works on the database. PowerShell has no `<`: run the middle line as `cmd /c "docker compose ... restore < backup-2026-03-10.db"`.
 
+## Kazimiesh watches itself
+
+Add this as the last application:
+
+```yaml
+  - id: kazimiesh
+    name: Kazimiesh
+    own: true
+```
+
+It takes no other key except `expected_codes`. No key, port or command on the server is needed: the service counts from its own database how its downloads, runs, diagnoses, repairs and releases ended. Exceptions, and ends that nobody ordered, are counted in a small file beside the database, `kazimiesh.db.own`, which a backup does not hold and an older version passes over. Only numbers, codes, and names and places from its own code are kept, never the name of an application or the message of an exception. `python -m kazimiesh export` prints it.
+
+These rules are in the code (`core/own.py`) and in no setting:
+
+- It has its turn after all other applications and one card about itself at a time, until the verdict. That card takes no place of the others.
+- It may use at most 2 USD of `monthly_limit_usd` in a month.
+- The workshop and the release part refuse its code, also when the settings call it by another name.
+- A card about a closed part gives only the evidence and the place, without a proposed change. Closed are risk, budget, settings, isolation, the export, signing in, the gate, releases, verdicts, and everything that the list of open parts does not name.
+
 ## How Kazimiesh itself does
 
 The panel has a screen for this: how often the named cause was right (also by the confidence on the card and by application), what became of the cards, what it costs, where diagnoses and workshop runs stop. Plain code counts it from the database; no model is asked and nothing is sent anywhere. It can be filtered by period, application and engine version, two versions can be set side by side, and the numbers can be downloaded as JSON, without any text of a card or note. Under 10 ratings there are only counts. Cards that only ask for data, and cards of an application called `demo-shop`, do not count towards right causes.
@@ -240,12 +259,15 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 `reviewer_model` (default `claude-opus-5-6`) stands beside `author_model` (default: `model`) and must be another one; see [Models](#models). All count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
 
 - With `code_path`, the folder must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date, or use `code_remote`. That copy stands at the version that runs, so a fix can only be released while the main version holds nothing that is not deployed yet: a change made on an old commit is refused when it no longer joins cleanly.
+- `closed_paths: ["*.sql", composer.lock]`, beside `sensitive_paths`, names what your server refuses to deploy, such as migrations or locked dependencies. The models may read these files. The workshop does not write them and the release part does not merge them, whoever approved the change. Without this setting such a change fails only on the server, after the merge. The setting knows paths, not contents.
 - The **tester** must run first; see [Isolation](#isolation).
 - The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/kazimiesh/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 
 ```
 docker compose -f compose.yaml -f compose.loop.yaml --profile live up -d --build service releases
 ```
+
+When your server cannot deploy right now, for one because the application is in the middle of its work, its `deploy` ends with 75 and changes nothing. The change then waits in the main version, the panel says so, you get one message, and the server is asked again every ten minutes, within the hours you allow. You can stop it in the panel. Any other failure takes the change back and that commit never goes out again; `src/kazimiesh/release/connector.py` says exactly what may be a 75.
 
 A step that was cut off by a restart is taken up again within a few minutes. Telegram messages about finished changes and releases are kept until they are sent. To stop everything, set `enabled: false` and restart, but leave `remote` in place. Nothing is deployed any more: a change that was on its way is stopped, and taken out of the main version again; a deploy that was cut off is taken back. You get a message, still hear when the numbers got worse, and can still take a change back.
 
@@ -285,6 +307,14 @@ The service and the tester share only a folder. The service writes to `requests`
 ```
 
 You build that image with everything the tests need, because they have no network. `timeout_s` (one run of the tests or of one check) is at most 3600; the workshop waits accordingly. Without `command`, pytest starts in a way that lets no file of the application take the place of a part of pytest. When you set a command of your own, as `-m pytest` without `-I`, you lose that.
+
+An application whose tests need more can have its own limits. Without them a container gets what stands here:
+
+```json
+{"my-app": {"image": "my-app-test:1", "memory_mb": 1024, "cpus": 2, "work_mb": 512}}
+```
+
+`memory_mb` may be 256 to 8192, `cpus` 0.5 to 8 and `work_mb` 64 to 4096. `work_mb` is the space for the code and for what the tests write. It lies in memory, so it must be smaller than `memory_mb`. The computer of the tester must have this much free beside everything else that runs there.
 
 `checks` (optional, at most 5) run style, format and type checks in the same closed container, on the changed files; all must pass before the review:
 

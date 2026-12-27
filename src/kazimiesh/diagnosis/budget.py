@@ -11,7 +11,9 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from kazimiesh.core import own
 from kazimiesh.core.db import read_utc, transaction, utc_text
+from kazimiesh.core.settings import Settings
 from kazimiesh.core.version import engine_version
 from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
 
@@ -27,18 +29,25 @@ class BudgetReached(RuntimeError):
 class Budget:
     def __init__(
         self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic,
-        repair_id: int | None = None,
+        repair_id: int | None = None, own_app: str | None = None,
     ):
-        """`clock` gives running seconds, not the time of day."""
+        """`clock` gives running seconds, not the time of day. `own_app` is Kazimiesh itself, which has
+        a lower limit of its own within the monthly one."""
         if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
             raise ValueError("the monthly limit must be a number of at least 0")
         self._conn = conn
         self._limit = monthly_limit_usd * 1_000_000
+        self._own_app = own_app
         self._clock = clock
         self._start: tuple[datetime, float] | None = None
         self.booked = 0  # calls written by this object
         self._diagnosis: int | None = None
         self._repair = repair_id  # of the workshop, whose calls belong to no diagnosis
+
+    @classmethod
+    def of(cls, conn: sqlite3.Connection, settings: Settings, *, repair_id: int | None = None) -> "Budget":
+        own_app = settings.own_app
+        return cls(conn, settings.monthly_limit_usd, repair_id=repair_id, own_app=own_app and own_app.id)
 
     def moment(self, now: datetime) -> datetime:
         """Return the present time: `now` plus the time since `now` was first given here.
@@ -48,14 +57,15 @@ class Budget:
             self._start = (now, self._clock())
         return now + timedelta(seconds=self._clock() - self._start[1])
 
-    def spent(self, now: datetime) -> int:
+    def spent(self, now: datetime, app_id: str | None = None) -> int:
         """Return the cost of the calls in the UTC month of `now`, in millionths of a dollar, with
-        those that never came back."""
+        those that never came back. `app_id`: only of this application."""
         month = now.astimezone(UTC).strftime("%Y-%m")
         row = self._conn.execute(
-            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT cost_microusd, called_at FROM model_calls"
-            " UNION ALL SELECT cost_microusd, called_at FROM reservations) WHERE substr(called_at, 1, 7) = ?",
-            (month,),
+            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT app_id, cost_microusd, called_at FROM model_calls"
+            " UNION ALL SELECT app_id, cost_microusd, called_at FROM reservations)"
+            " WHERE substr(called_at, 1, 7) = ?1 AND (?2 IS NULL OR app_id = ?2)",
+            (month, app_id),
         ).fetchone()
         return row[0]
 
@@ -123,6 +133,8 @@ class Budget:
         moment = self.moment(now)
         if self.spent(moment) + highest > self._limit:
             raise BudgetReached("budget_reached")
+        if app_id == self._own_app and self.spent(moment, app_id) + highest > own.LIMIT_USD * 1_000_000:
+            raise BudgetReached("own_budget_reached")
         lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
         reservation = self._reserve(*lost)
         booking: tuple | None = lost  # until a cheaper result is certain

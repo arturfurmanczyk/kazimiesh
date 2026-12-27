@@ -27,7 +27,7 @@ class Order(StrEnum):
 
 
 # Results of a try after which only a new fix helps: the old one can never go out.
-BACK_TO_WORKSHOP = ("stale", "files_differ")
+BACK_TO_WORKSHOP = ("stale", "files_differ", "closed_path")
 
 
 @dataclass(frozen=True)
@@ -49,12 +49,29 @@ class ChangeView:
         return self.steps[-1][0] if self.steps else None
 
     @property
+    def progress(self) -> tuple[tuple[ReleaseStep, datetime], ...]:
+        """The steps without the deploys that the server put off: there may be hundreds."""
+        shown: list[tuple[ReleaseStep, datetime]] = []
+        for step in self.steps:
+            if step[0] == ReleaseStep.MERGED and shown and shown[-1][0] == ReleaseStep.DEPLOYED:
+                shown.pop()
+            else:
+                shown.append(step)
+        return tuple(shown)
+
+    @property
+    def put_off_at(self) -> datetime | None:
+        """When the server put the deploy off, if that is where it stands."""
+        steps = [step for step, _ in self.steps[-2:]]
+        return self.steps[-1][1] if steps == [ReleaseStep.DEPLOYED, ReleaseStep.MERGED] else None
+
+    @property
     def outdated(self) -> bool:
         return not self.steps and self.code in BACK_TO_WORKSHOP
 
     @property
     def under_way(self) -> bool:
-        """Whether it may have reached main, but no deploy was ordered: it can still be stopped."""
+        """Whether it may have reached main, but nothing was deployed: it can still be stopped."""
         return self.last_step in (ReleaseStep.MERGING, ReleaseStep.MERGED)
 
     @property

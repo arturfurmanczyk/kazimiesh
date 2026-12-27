@@ -103,13 +103,17 @@ def card_text(card: Card) -> str:
     return f"{_PURPOSE[draft.kind]}\n\nThe card:\n" + quote(json.dumps(fields, ensure_ascii=False, indent=1))
 
 
-def task(card: Card, rules: RepoRules) -> str:
-    return (
+def task(card: Card, rules: RepoRules, closed: Sequence[str] = ()) -> str:
+    text = (
         f"{card_text(card)}\n\nTests are run with: {' '.join(rules.command)}\n"
         f"New tests are new files in a folder named {' or '.join(rules.test_folders)}, with a name such as"
         f" {' or '.join(rules.test_names)}. Do not put changed files of the fix in such a folder, and do not"
         " change the configuration of the tests or of git."
     )
+    if closed:
+        text += ("\nNo change of a file with one of these paths is ever accepted, nor of anything below them: "
+                 f"{', '.join(closed)}.")
+    return text
 
 
 Edits = dict[str, list[tuple[str, str]]]  # for each path the pairs (old text, new text), in order

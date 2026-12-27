@@ -10,8 +10,9 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from kazimiesh.cards.store import load_problem
+from kazimiesh.cards.store import SqliteCards, load_problem
 from kazimiesh.changes.automation import Automation, State
+from kazimiesh.core import own
 from kazimiesh.core.db import read_utc
 from kazimiesh.core.pauses import Pause, is_paused, read_pause, set_pause
 from kazimiesh.core.settings import AppSettings, Settings
@@ -49,7 +50,7 @@ class Waiting:
     """A problem without a card, and why it has none."""
 
     problem: Problem
-    why: str  # paused, next, quiet, no_new_data, budget, cards_full, resting, week_full, manual, rejected
+    why: str  # paused, next, quiet, no_new_data, budget, own_budget, cards_full, own_card, resting, week_full, manual, rejected
     day: date | None = None  # when it may be looked at again
 
 
@@ -70,7 +71,7 @@ class Projects:
         self.settings = settings
         self._apps = {app.id: app for app in settings.apps}
         self._queue = SqliteQueue(conn, settings)
-        self._budget = Budget(conn, settings.monthly_limit_usd)
+        self._budget = Budget.of(conn, settings)
 
     def app(self, app_id: str) -> AppSettings | None:
         return self._apps.get(app_id)
@@ -114,16 +115,7 @@ class Projects:
 
     def spent_usd(self, now: datetime, app_id: str | None = None) -> float:
         """The cost of the UTC month of `now`, with the calls that are still under way."""
-        month = now.astimezone(UTC).strftime("%Y-%m")
-        if app_id is None:
-            return self._budget.spent(now) / 1_000_000
-        row = self._conn.execute(
-            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT app_id, cost_microusd, called_at FROM model_calls"
-            " UNION ALL SELECT app_id, cost_microusd, called_at FROM reservations)"
-            " WHERE app_id = ? AND substr(called_at, 1, 7) = ?",
-            (app_id, month),
-        ).fetchone()
-        return row[0] / 1_000_000
+        return self._budget.spent(now, app_id) / 1_000_000
 
     def months(self, app_id: str) -> list[Month]:
         """The costs of the last months that had any, the newest first."""
@@ -181,7 +173,10 @@ class Projects:
         slot = latest_slot("week", self.settings, now)
         following = (slot + timedelta(days=7)).date()
         over_budget = self._budget.spent(now) >= self.settings.monthly_limit_usd * 1_000_000
-        open_cards = self._conn.execute("SELECT count(*) FROM cards WHERE status = 'open'").fetchone()[0]
+        app = self._apps[app_id]
+        over_own = app.own and self._budget.spent(now, app_id) >= own.LIMIT_USD * 1_000_000
+        no_place = SqliteCards(self._conn, self._queue, self.settings).places_left(app_id) <= 0
+        most = own.MOST_CARDS if app.own else self.settings.problems_per_diagnosis
         last_calls = self._budget.last_calls(app_id, now - timedelta(days=PAUSE_DAYS))
         cut_off = self._budget.cut_off()
         taken = self._budget.paid_problems(app_id, slot)
@@ -193,11 +188,13 @@ class Projects:
                 found.append(Waiting(problem, "paused"))
             elif over_budget:
                 found.append(Waiting(problem, "budget"))
-            elif open_cards >= self.settings.max_open_cards:
-                found.append(Waiting(problem, "cards_full"))
+            elif over_own:
+                found.append(Waiting(problem, "own_budget"))
+            elif no_place:
+                found.append(Waiting(problem, "own_card" if app.own else "cards_full"))
             elif called and problem.id not in cut_off and not self._card_since(problem.id, called):
                 found.append(Waiting(problem, "resting", (called + timedelta(days=PAUSE_DAYS)).date()))
-            elif len(taken) >= self.settings.problems_per_diagnosis and problem.id not in taken:
+            elif len(taken) >= most and problem.id not in taken:
                 found.append(Waiting(problem, "week_full", following))
             else:
                 found.append(Waiting(problem, "next", following))

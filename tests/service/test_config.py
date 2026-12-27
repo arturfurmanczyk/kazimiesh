@@ -12,6 +12,7 @@ from service_helpers import SECRETS, SETTINGS, clock, environment, with_telegram
 from kazimiesh import __main__ as command_line
 from kazimiesh import service
 from kazimiesh.core.db import connect
+from kazimiesh.core.export import parse_export
 from kazimiesh.core.settings import load_settings
 from kazimiesh.source import CopyError
 
@@ -232,3 +233,61 @@ def test_a_key_that_is_gone_leaves_the_copy_and_says_so(tmp_path):
     update = service._code_updater({"KAZIMIESH_CODE_KEYS_DIR": str(tmp_path)}, tmp_path / "known")
     with pytest.raises(CopyError, match="no_key"):
         update(app, "1.0")
+
+
+# --- Kazimiesh watches itself ----------------------------------------------------------------------
+
+OWN = SETTINGS + "  - {id: kazimiesh, name: Kazimiesh, own: true}\n"
+
+
+@pytest.fixture
+def watching(tmp_path):
+    env = environment(tmp_path)
+    (tmp_path / "settings.yaml").write_text(OWN, encoding="utf-8")
+    yield env
+    for handler in list(logging.getLogger().handlers):
+        if isinstance(handler, service.CountErrors):
+            logging.getLogger().removeHandler(handler)
+
+
+def test_its_own_code_is_the_code_that_runs(watching):
+    own = service.load_config(watching).settings.own_app
+    assert Path(own.code_path, "kazimiesh", "service.py").samefile(service.__file__)
+
+
+def test_a_night_reads_its_own_export_without_ssh(watching, tmp_path, monkeypatch, capsys):
+    asked = []
+    monkeypatch.setattr(service, "fetch", lambda command: asked.append(command) or "not an export")
+    assert service.run_job("night", watching, clock) == service.OK
+    assert len(asked) == 1  # only the shop
+    conn = connect(tmp_path / "kazimiesh.db")
+    assert conn.execute("SELECT error FROM fetches WHERE app_id = 'kazimiesh'").fetchall()[0][0] is None
+    conn.close()
+    monkeypatch.setattr(service.os, "environ", watching)
+    capsys.readouterr()
+    assert command_line.main(["export"]) == 0
+    printed = capsys.readouterr().out
+    assert parse_export(printed).header.service_name == "kazimiesh" and "demo-shop" not in printed
+
+
+def test_the_export_needs_its_own_entry(tmp_path):
+    with pytest.raises(service.ConfigError, match="own: true"):
+        service.print_export(environment(tmp_path), clock)
+
+
+@pytest.mark.parametrize("ending, counted", [(None, 0), (SystemExit(0), 0), (RuntimeError(), 1)])
+def test_only_an_end_that_nobody_ordered_is_counted(tmp_path, ending, counted):
+    errors = service.OwnErrors(tmp_path / "kazimiesh.db", clock)
+    try:
+        with service._noted(errors, "service"):
+            if ending:
+                raise ending
+    except (SystemExit, RuntimeError):
+        pass
+    errors.started("service")
+    assert len(errors.between(clock().date(), clock().date())) == counted
+
+
+def test_without_its_own_entry_nothing_is_counted(tmp_path):
+    config = service.load_config(environment(tmp_path))
+    assert service._count_errors(config, clock) is None and not (tmp_path / "kazimiesh.db.own").exists()

@@ -114,7 +114,7 @@
     <tr><th scope="row">{{ t("settings.autonomy") }}</th><td>{{ app.autonomy }}</td></tr>
     <tr><th scope="row">{{ t("settings.release_by") }}</th><td>{{ t("settings.by_" ~ app.release_by) }}</td></tr>
     <tr><th scope="row">{{ t("settings.code") }}</th><td>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% else %}{{ t("settings.code_local") }}{% endif %}</td></tr>
-    {% for key, values in [("expected", app.expected_codes), ("sensitive", app.sensitive_paths), ("visible", app.visible_paths), ("hidden", app.hidden_paths)] %}
+    {% for key, values in [("expected", app.expected_codes), ("sensitive", app.sensitive_paths), ("closed", app.closed_paths), ("visible", app.visible_paths), ("hidden", app.hidden_paths)] %}
     <tr><th scope="row">{{ t("settings." ~ key) }}</th><td>{{ values|join(", ") if values else "—" }}</td></tr>
     {% endfor %}
   </tbody></table>
@@ -122,6 +122,7 @@
   <h3>{{ t("settings.common") }}</h3>
   <table class="numbers"><tbody>
     <tr><th scope="row">{{ t("settings.limit") }}</th><td>{{ limit }} USD</td></tr>
+    {% if common.own_app %}<tr><th scope="row">{{ t("settings.own_limit") }}</th><td>{{ own_limit }} USD</td></tr>{% endif %}
     <tr><th scope="row">{{ t("settings.max_cards") }}</th><td>{{ common.max_open_cards }}</td></tr>
     <tr><th scope="row">{{ t("settings.per_week") }}</th><td>{{ common.problems_per_diagnosis }}</td></tr>
     <tr><th scope="row">{{ t("settings.night") }}</th><td>{{ common.night_at.strftime("%H:%M") }} UTC</td></tr>

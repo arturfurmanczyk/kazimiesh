@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from kazimiesh.core.changes import ReadyChange, is_migration
-from kazimiesh.core.settings import AppSettings, is_sensitive
+from kazimiesh.core.settings import AppSettings, is_closed, is_sensitive
 from kazimiesh.diagnosis.code import Hiding, is_secret_name
 from kazimiesh.diagnosis.risk import is_test
 
@@ -18,8 +18,10 @@ class Code(StrEnum):
     # Nothing was changed.
     BUSY = "busy"  # another release of this application is under way
     UNKNOWN_CHANGE = "unknown_change"
+    OWN_CODE = "own_code"  # Kazimiesh does not release itself
     NOT_RELEASABLE = "not_releasable"
     FILES_DIFFER = "files_differ"  # the diff is not the recorded one
+    CLOSED_PATH = "closed_path"  # the settings let no change to one of the files out
     NOT_APPROVED = "not_approved"
     UNFINISHED = "unfinished"  # an earlier release was cut off; finish it first
     OUTSIDE_WINDOW = "outside_window"
@@ -28,6 +30,7 @@ class Code(StrEnum):
     REPOSITORY = "repository"
     PRODUCTION_UNHEALTHY = "production_unhealthy"
     PRODUCTION_DIFFERS = "production_differs"  # not the version the fix was written on
+    TRY_LATER = "try_later"  # the server put the deploy off
     NOT_RELEASED = "not_released"
     NEWER_CHANGES = "newer_changes"  # taking this one back would take them back too
     ROLLBACK_PROPOSED = "rollback_proposed"
@@ -64,12 +67,16 @@ def refusal(
         return reason
     if len(change.files) != len(files) or set(change.files) != {file.path for file in files}:
         return Code.FILES_DIFFER
+    if any(is_closed(file.path, app) for file in files):
+        return Code.CLOSED_PATH
     return None if approved else Code.NOT_APPROVED
 
 
 def refused_record(app: AppSettings, change: ReadyChange | None, commit: str) -> Code | None:
     if change is None or change.app_id != app.id or change.commit != commit:
         return Code.UNKNOWN_CHANGE
+    if app.own:
+        return Code.OWN_CODE
     return None if change.releasable else Code.NOT_RELEASABLE
 
 

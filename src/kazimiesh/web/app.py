@@ -44,6 +44,7 @@ from kazimiesh.core.types import (
     owner_note,
 )
 from kazimiesh.core.db import read_utc
+from kazimiesh.core.own import LIMIT_USD
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web.diff import parse, visible_text
 from kazimiesh.web.projects import Projects
@@ -78,7 +79,7 @@ _FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_appli
                  "too_many_signals", "all_rows_rejected")
 _HAS_WORK_ORDER = (CardStatus.IN_REPAIR, CardStatus.MEASURING, CardStatus.CLOSED)
 # Reasons of a diagnosis without a card that have their own words; the rest are shown with their code.
-KNOWN_STOPS = ("no_data", "too_small", "refusal", "model_context_window_exceeded", "budget_reached",
+KNOWN_STOPS = ("no_data", "too_small", "refusal", "model_context_window_exceeded", "budget_reached", "own_budget_reached",
                "cost_not_written", "wrong_application", "failed", "unknown")
 _LIST_ORDER = (
     CardStatus.OPEN,
@@ -502,6 +503,7 @@ def create_app(
             "waiting": sum(card.status == CardStatus.OPEN or card.id in finished for card in own),
             "repairing": sum(card.status == CardStatus.IN_REPAIR and card.id not in finished for card in own),
             "cost": money(language, projects.spent_usd(now, app_id)),
+            "own_limit": money(language, LIMIT_USD) if settings and settings.own else None,
         }
 
     def projects_page(request: Request) -> HTMLResponse:
@@ -568,7 +570,7 @@ def create_app(
                 groups=grouped(language, own), waiting=waiting, downloads=downloads, diagnoses=diagnoses,
                 repairs=repairs, runs=runs, weeks=weeks, months=months, common=projects.settings,
                 limit=money(language, projects.settings.monthly_limit_usd),
-                automation=projects.automation(app_id), notice=take_notice(request),
+                own_limit=money(language, LIMIT_USD), automation=projects.automation(app_id), notice=take_notice(request),
             )
 
         async def switch(request: Request, app_id: str, name: str, save: Callable[[bool, dict[str, str]], str]):
@@ -774,7 +776,7 @@ def create_app(
             sensitive=desk.sensitive_files(shown), releases_on=desk.releases_on(card.app_id),
             can_take_back=shown.can_roll_back and desk.can_take_back(card.app_id),
             can_decide=desk.can_decide(card, shown), saved=moment_of(language, shown.saved_at),
-            steps=[(step, moment_of(language, moment)) for step, moment in shown.steps], **view(language, card),
+            steps=[(step, moment_of(language, moment)) for step, moment in shown.progress], **view(language, card),
         )
 
     @app.get("/cards/{card_id}/changes/{commit}/patch")

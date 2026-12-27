@@ -187,6 +187,61 @@ def test_a_failed_deploy_is_rolled_back(world, ids):
     rolled_back(world, ids, world.releases().release(ids.COMMIT), Code.DEPLOY_FAILED)
 
 
+# The server puts the deploy off: nothing was changed there.
+
+def test_a_deploy_that_was_put_off_is_tried_again_and_not_taken_back(world, ids):
+    world.refusals = 2
+    for tries in (1, 2):
+        result = world.releases().release(ids.COMMIT)
+        assert (result.step, result.code) == (None, Code.TRY_LATER)
+        assert world.recorded == ["merging", "merged", *["deployed", "merged"] * tries]
+        assert (world.running, world.main, world.rollbacks) == (ids.BASE, ids.COMMIT, 0)
+    assert world.told == [("waiting", Code.TRY_LATER)] * 2  # stored once by the messages
+    assert world.releases().release(ids.COMMIT).step == "healthy"
+    assert (world.running, world.rollbacks) == (ids.COMMIT, 0)
+
+
+@pytest.mark.parametrize("values", [
+    {"down": True}, {"running": "d" * 40}, {"running": "b" * 40, "previous": {"b" * 40: "a" * 40}}])
+def test_put_off_is_believed_only_while_the_version_from_before_works(world, ids, values):
+    world.refusals = 1
+    real = world.point
+
+    def point(name):
+        real(name)
+        if name == "refused":
+            world.set(**values)
+    world.point = point
+    assert world.releases().release(ids.COMMIT).step in ("rolled_back", "failed")
+    assert world.rollbacks == 1
+
+
+def test_a_process_that_dies_after_the_server_put_it_off(new_world, ids):
+    clean = new_world()
+    clean.refusals = 1
+    clean.releases().release(ids.COMMIT)
+    for at in range(clean.log.index("before deploy"), len(clean.log)):
+        world = new_world()
+        world.set(refusals=1, crash_at={at})
+        with pytest.raises(ids.Crash):
+            world.releases().release(ids.COMMIT)
+        known = world.recorded[-1] == "merged"
+        assert world.releases().release(ids.COMMIT).step == ("healthy" if known else "rolled_back")
+
+
+@pytest.mark.parametrize("stop, code", [
+    (lambda w: w.rejections.add("b" * 40), Code.ASKED),
+    (lambda w: w.set(app=replace(w.app, release=replace(w.app.release, enabled=False))), Code.SWITCHED_OFF)])
+def test_a_release_that_was_put_off_can_be_stopped(world, ids, stop, code):
+    world.refusals = 9
+    world.releases().release(ids.COMMIT)
+    world.told.clear()
+    stop(world)
+    result = world.releases().release(ids.COMMIT)
+    assert (result.step, result.code, world.rollbacks) == ("rolled_back", code, 0)
+    assert (world.running, world.main) == (ids.BASE, ids.REVERT)
+
+
 def test_the_wrong_version_is_not_healthy(world, ids):
     """The deploy said yes, but the old version still answers."""
     real = world.effect

@@ -143,3 +143,11 @@ def test_the_workshop_and_the_gate_mean_the_same_migrations(path):
 def test_a_fix_may_not_touch_what_the_owner_hides():
     with pytest.raises(Refused, match="hidden_path"):
         check({"docs/a.py": "x = 1\n"}, {"tests/test_new.py": "x = 1\n"}, {}, RepoRules(), Hiding(hidden=("docs",)))
+
+
+@pytest.mark.parametrize("files, tests", [(FIX, TEST), ({"shop/other.py": "x = 1\n"}, TEST)])
+def test_what_the_deployment_does_not_accept_is_not_written(files, tests):
+    closed = {*files, *tests}.__contains__
+    with pytest.raises(Refused, match="closed_path"):
+        check(files, tests, TREE, RepoRules(), closed=closed)
+    check(FIX, TEST, TREE, RepoRules(), closed=lambda path: False)

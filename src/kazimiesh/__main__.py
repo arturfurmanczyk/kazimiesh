@@ -1,4 +1,4 @@
-"""python -m kazimiesh serve | releases | night | week | repair | hash-password | backup PATH | restore < PATH | demo"""
+"""python -m kazimiesh serve | releases | night | week | repair | hash-password | export | backup PATH | restore < PATH | demo"""
 
 import argparse
 import getpass
@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("repair", help="let the workshop work on one approved card")
     commands.add_parser("releases", help="run the release part, which holds the keys to production")
     commands.add_parser("hash-password", help="make the password file of the panel")
+    commands.add_parser("export", help="print what this program counts about itself")
     commands.add_parser("backup", help="copy the database").add_argument("path", type=Path)
     commands.add_parser("restore", help="put a backup, given on standard input, in place of the database")
     commands.add_parser("demo", help="open a panel with invented data")
@@ -67,6 +68,8 @@ def _run(arguments: argparse.Namespace) -> int:
         return service.run_releases(os.environ, _clock, stopping)
     if command == "serve":
         return service.serve(os.environ, _clock)
+    if command == "export":
+        return service.print_export(os.environ, _clock)
     if command == "backup":
         service.backup(service.database_path(os.environ), arguments.path)
         return service.OK

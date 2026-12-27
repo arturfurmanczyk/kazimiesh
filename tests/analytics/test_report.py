@@ -257,3 +257,13 @@ def test_a_rollback_counts_in_the_period_in_which_it_happened(store):
                        risk="low", path="p", diff="d", review="r", saved_at=utc_text(NOW - timedelta(days=10)))
     store.add("release_steps", change_id=change, step="rolled_back", recorded_at=utc_text(NOW - timedelta(days=10)))
     assert of(store, days=30)["workshop"]["rollbacks"] == 1
+
+
+def test_days_to_release_end_with_the_deployment_that_was_not_put_off(store):
+    card = store.card(days=20)
+    change = store.add("changes", app_id="shop", commit_id="a" * 40, base_commit="b" * 40, card_id=card, files="[]",
+                       tests_passed=1, review_passed=1, author_model="m", reviewer_model="n", has_migration=0,
+                       risk="low", path="p", diff="d", review="r", saved_at=utc_text(NOW - timedelta(days=19)))
+    for step, days in (("merging", 18), ("merged", 18), ("deployed", 18), ("merged", 18), ("deployed", 15), ("healthy", 15)):
+        store.add("release_steps", change_id=change, step=step, recorded_at=utc_text(NOW - timedelta(days=days)))
+    assert "'days_to_release': 5" in str(of(store, days=30))

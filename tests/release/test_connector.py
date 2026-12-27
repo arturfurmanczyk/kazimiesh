@@ -7,7 +7,7 @@ import pytest
 
 from kazimiesh.core.settings import Source
 from kazimiesh.core.types import ConnectorCommand as Command
-from kazimiesh.release.connector import ConnectorError, Health, SshConnector
+from kazimiesh.release.connector import ConnectorError, Health, NotNow, SshConnector
 from kazimiesh.signals.collect import FetchError, fetch
 
 COMMIT = "b" * 40
@@ -71,6 +71,25 @@ def test_a_failure_says_only_a_code(caplog):
     assert str(error.value) == "exit_3"
     assert "deploy" in caplog.text and "exit_3" in caplog.text
     assert "shop.invalid" not in caplog.text and "/keys" not in caplog.text
+
+
+def test_a_deploy_that_the_server_puts_off_has_one_answer_of_its_own():
+    with pytest.raises(NotNow):
+        connector(Run(FetchError("exit_75"))).deploy(COMMIT)
+    assert not issubclass(NotNow, ConnectorError)  # nobody may take the one for the other
+
+
+@pytest.mark.parametrize("code", ["exit_1", "exit_74", "exit_76", "exit_255", "exit_-9", "timeout", "not_started", "too_large", "not_utf8"])
+def test_every_other_answer_to_a_deploy_is_a_failure(code):
+    with pytest.raises(ConnectorError, match=f"^{code}$"):
+        connector(Run(FetchError(code))).deploy(COMMIT)
+
+
+def test_only_a_deploy_can_be_put_off():
+    later = connector(Run(FetchError("exit_75")))
+    with pytest.raises(ConnectorError, match="^exit_75$"):
+        later.rollback(COMMIT)
+    assert later.health() == Health(False, None)
 
 
 def test_health():

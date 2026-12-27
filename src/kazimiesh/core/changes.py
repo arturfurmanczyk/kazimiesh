@@ -30,8 +30,8 @@ class ReleaseStep(StrEnum):
     leaves a trace of it. The others are written when they are so."""
 
     MERGING = "merging"  # main may already have moved
-    MERGED = "merged"
-    DEPLOYED = "deployed"  # the deploy was ordered; it is never ordered twice
+    MERGED = "merged"  # after DEPLOYED: the server put the deploy off and changed nothing
+    DEPLOYED = "deployed"  # the deploy was ordered; again only after the server put it off
     HEALTHY = "healthy"
     ROLLING_BACK = "rolling_back"  # a released change is being taken back
     ROLLED_BACK = "rolled_back"

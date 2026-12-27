@@ -129,7 +129,7 @@ def night(
                         if marks_of is not None:
                             _recognise(app, version, marks_of, cards, today)
                     except CopyError as error:  # the old copy stays
-                        _log.warning("code not updated: app %s, %s", app.id, error)
+                        _log.error("code not updated: app %s, %s", app.id, error, extra={"error_code": str(error)})
                         failed.append(app.id)
             queue.refresh(app.id, today)
             measured += len(measure_releases(conn, _CardsOf(cards, app.id), signals, queue, today))
@@ -165,7 +165,7 @@ def week(
     signals = SqliteSignals(conn)
     queue = SqliteQueue(conn, settings)
     cards = SqliteCards(conn, queue, settings)
-    budget = Budget(conn, settings.monthly_limit_usd)
+    budget = Budget.of(conn, settings)
     woken = cards.wake(now.astimezone(UTC).date())
     slot = latest_slot("week", settings, now)
     done = _done_apps(conn, slot)

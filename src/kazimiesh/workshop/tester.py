@@ -7,7 +7,10 @@ Python's own library, so that its image holds nothing else.
 
 Settings, as JSON: {"my-app": {"image": "my-app-test:1", "command": ["python", ...], "timeout_s": 600,
 "checks": [{"command": ["python", "-I", "-m", "ruff", "check"], "files": ["*.py"]}]}}.
-Only `image` is required. `timeout_s` is for one run, of the tests or of one check.
+Only `image` is required. `timeout_s` is for one run, of the tests or of one check. `memory_mb` (256 to
+8192, else 1024), `cpus` (0.5 to 8, else 2) and `work_mb` (64 to 4096, else 512) are the most that one
+container may take. `work_mb` is the space for the code and what the tests write; it lies in memory, so
+it has to be smaller than `memory_mb`. One container runs at a time.
 
 `checks` are for style, format and types. Each runs in the same kind of container as the tests, with
 the changed files whose name fits `files` (every changed file without it) after its command, and fails
@@ -41,6 +44,7 @@ _MAX_REQUEST_BYTES = 20_000
 _REQUEST = re.compile(r"[0-9a-f]{32}")
 _TEST = re.compile(r"[A-Za-z0-9_.@+()\[\]][A-Za-z0-9_.@+()\[\]/-]{0,199}")
 _TICK_S = 0.5
+_KEYS = ("image", "command", "timeout_s", "checks", "memory_mb", "cpus", "work_mb")
 _log = logging.getLogger("kazimiesh.tester")
 
 
@@ -233,8 +237,8 @@ def load(text: str) -> dict[str, Tested]:
         raise ValueError("expected one entry for each application")
     apps = {}
     for app_id, given in data.items():
-        if not isinstance(given, dict) or not {"image"} <= given.keys() <= {"image", "command", "timeout_s", "checks"}:
-            raise ValueError("an application has image, and may have command, timeout_s and checks")
+        if not isinstance(given, dict) or not {"image"} <= given.keys() <= set(_KEYS):
+            raise ValueError(f"an application has image, and may have {', '.join(_KEYS[1:])}")
         command = given.get("command", list(RepoRules().command))
         timeout = given.get("timeout_s", 600)
         if not _words(command):
@@ -243,9 +247,26 @@ def load(text: str) -> dict[str, Tested]:
             raise ValueError(f"timeout_s: expected 1 to {MAX_TIMEOUT_S}")
         if not isinstance(given["image"], str):
             raise ValueError("image: expected text")
-        apps[app_id] = Tested(ContainerRunner(given["image"], timeout_s=timeout), tuple(command),
+        apps[app_id] = Tested(ContainerRunner(given["image"], timeout_s=timeout, **_limits(given)), tuple(command),
                               _checks(given.get("checks", [])), timeout)
     return apps
+
+
+def _limits(given: Mapping[str, object]) -> dict[str, str]:
+    """What one container may take, in the words of docker; nothing for what the runner has by itself."""
+    limits = {}
+    for key, name, least, most in (("memory_mb", "memory", 256, 8192), ("work_mb", "work_size", 64, 4096)):
+        if key in given:
+            if type(given[key]) is not int or not least <= given[key] <= most:
+                raise ValueError(f"{key}: expected a whole number from {least} to {most}")
+            limits[name] = f"{given[key]}m"
+    if given.get("work_mb", 512) >= given.get("memory_mb", 1024):
+        raise ValueError("work_mb: expected less than memory_mb, for it is a part of it")
+    if "cpus" in given:
+        if type(given["cpus"]) not in (int, float) or not 0.5 <= given["cpus"] <= 8:
+            raise ValueError("cpus: expected a number from 0.5 to 8")
+        limits["cpus"] = str(given["cpus"])
+    return limits
 
 
 def _checks(given: object) -> tuple[Check, ...]:

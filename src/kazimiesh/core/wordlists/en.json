@@ -7,6 +7,8 @@
   "files.title": "Files named for this change:",
   "files.new": " (new)",
   "files.hidden": " (not shown to the model)",
+  "files.closed": " (closed for changes)",
+  "closed.own": "This part of Kazimiesh is closed for its own proposals, so the card only reports the failure and its place. Look for the change and check it yourself.",
   "nocause.evidence": "The diagnosis ended without a cause that could be confirmed in the code.",
   "record.error_rate": "Record, for every such error, the file and line where it starts and the version of the application.",
   "record.error_volume": "Record, for every such error, its type, the file and line where it starts and the version of the application.",

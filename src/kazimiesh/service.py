@@ -41,6 +41,7 @@ from kazimiesh.core.db import (
     transaction,
     utc_text,
 )
+from kazimiesh.core.own import code_folder
 from kazimiesh.core.settings import AppSettings, Settings, SettingsError, from_openrouter, load_settings
 from kazimiesh.core.types import ConnectorCommand
 from kazimiesh.core.words import LANGUAGES
@@ -51,7 +52,9 @@ from kazimiesh.release.connector import SshConnector
 from kazimiesh.release.repository import GitRepository
 from kazimiesh.releases import ReleasePart
 from kazimiesh.repairs import next_card, repair_next
-from kazimiesh.signals.collect import fetch, ssh_command, ssh_options
+from kazimiesh.signals.collect import FetchError, fetch, ssh_command, ssh_options
+from kazimiesh.signals.own import CountErrors, OwnErrors
+from kazimiesh.signals.own import export as own_export
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.web.app import WebConfig, create_app
 from kazimiesh.web.projects import Projects
@@ -99,10 +102,60 @@ def load_config(env: Mapping[str, str]) -> Config:
         raise ConfigError("KAZIMIESH_SETTINGS: the settings file cannot be read") from None
     apps = tuple(
         replace(app, code_path=str(
-            database_path(env).absolute().parent / "code" / app.id if app.code_remote else path.parent / app.code_path
+            code_folder() if app.own else database_path(env).absolute().parent / "code" / app.id if app.code_remote
+            else path.parent / app.code_path
         )) for app in settings.apps
     )
     return Config(replace(settings, apps=apps, language=language(env)), database_path(env))
+
+
+def _count_errors(config: Config, clock: Callable[[], datetime]) -> OwnErrors | None:
+    """When Kazimiesh watches itself: count from now on what this process logs as an error."""
+    root = logging.getLogger()
+    for old in [handler for handler in root.handlers if isinstance(handler, CountErrors)]:
+        root.removeHandler(old)
+    if config.settings.own_app is None:
+        return None
+    errors = OwnErrors(config.database, clock)
+    root.addHandler(CountErrors(errors))
+    return errors
+
+
+@contextmanager
+def _noted(errors: OwnErrors | None, name: str) -> Iterator[None]:
+    """Note a start and an orderly end, so that an end that nobody ordered can be counted."""
+    if errors is not None:
+        errors.started(name)
+    try:
+        yield
+    except SystemExit:  # asked to stop
+        if errors is not None:
+            errors.stopped(name)
+        raise
+    if errors is not None:
+        errors.stopped(name)
+
+
+def print_export(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
+    """Print what Kazimiesh counts about itself: numbers and codes, no name of an application."""
+    config = load_config(env)
+    app = config.settings.own_app
+    if app is None:
+        raise ConfigError("export: no application of the settings has own: true")
+    if not config.database.is_file():
+        raise ConfigError("KAZIMIESH_DATABASE: there is no database")
+    sys.stdout.write(_own_export(config, app, clock))
+    return OK
+
+
+def _own_export(config: Config, app: AppSettings, clock: Callable[[], datetime]) -> str:
+    conn = connect(config.database)
+    try:
+        return own_export(conn, OwnErrors(config.database, clock), app.id, clock())
+    except (sqlite3.Error, OSError):
+        raise FetchError("not_read") from None
+    finally:
+        conn.close()
 
 
 def work_root(env: Mapping[str, str]) -> Path:
@@ -266,6 +319,7 @@ def stop_on_signals() -> None:
 def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     """Run `night` or `week` once, under the lock, and write down that it ran."""
     config = load_config(env)
+    _count_errors(config, clock)
     if job == "repair":
         return _run_repair(config, env, clock)
     telegram = notifier(env)
@@ -281,7 +335,7 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
                     failure = None
                     try:
                         if job == "night":
-                            night(config.settings, conn, _fetcher(*files), clock(),
+                            night(config.settings, conn, _fetcher(config, clock, *files), clock(),
                                   notifier=telegram, panel_url=address, clock=clock,
                                   update_code=_code_updater(env, files[-1]),
                                   marks_of=lambda app, version: source.marked_cards(Path(app.code_path), app.id, version))
@@ -359,6 +413,7 @@ def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping
 
     A pass is never cut short by a request to stop: `stopping` is asked between two changes."""
     config = load_config(env)
+    errors = _count_errors(config, clock)
     if not any(app.release.remote for app in config.settings.apps):
         raise ConfigError("release: no application has a remote")
     values = [secret(env, name) for name in _RELEASE_KEYS]
@@ -382,7 +437,7 @@ def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping
             return SshConnector(app.release.server or app.source, keys, known_hosts)
 
         try:
-            with releasing_lock(config.database):
+            with releasing_lock(config.database), _noted(errors, "releases"):
                 conn = connect(config.database)
                 try:
                     part = ReleasePart(config.settings, conn, repository_of, connector_of, home / "locks", clock)
@@ -396,8 +451,12 @@ def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping
     return OK
 
 
-def _fetcher(key: Path, known_hosts: Path):
-    return lambda app: lambda: fetch(ssh_command(app.source, key, known_hosts))
+def _fetcher(config: Config, clock: Callable[[], datetime], key: Path, known_hosts: Path):
+    def of(app: AppSettings) -> Callable[[], str]:
+        if app.own:  # it lies here already: no key and no way to the server are needed
+            return lambda: _own_export(config, app, clock)
+        return lambda: fetch(ssh_command(app.source, key, known_hosts))
+    return of
 
 
 def _start(conn: sqlite3.Connection, job: str, now: datetime) -> int:
@@ -598,7 +657,7 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
                      " wrong passwords, so a stranger can keep you out")
 
     try:
-        with serving_lock(config.database):
+        with serving_lock(config.database), _noted(_count_errors(config, clock), "service"):
             _serve(config, env, web, clock, telegram)
     except Busy:
         raise ConfigError("KAZIMIESH_DATABASE: another service is working on this database") from None

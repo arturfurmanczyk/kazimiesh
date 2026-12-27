@@ -8,7 +8,7 @@ switched on.
 import logging
 import sqlite3
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
@@ -17,6 +17,7 @@ from kazimiesh.changes.messages import READY, ROLLBACK_PROPOSED, ChangeOwner, Me
 from kazimiesh.changes.store import ChangeView, Order, SqliteChanges
 from kazimiesh.core.changes import UNFINISHED, ReleaseStep
 from kazimiesh.core.db import transaction
+from kazimiesh.core.own import is_own_code
 from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import Card, CardKind, CardStatus, NotAllowed, ProblemState, Verdict, move
@@ -27,7 +28,8 @@ from kazimiesh.signals.queue import SqliteQueue
 
 # Something outside the change stands in the way; the owner is told once and it is tried again.
 _BLOCKED = (Code.REPOSITORY, Code.PRODUCTION_UNHEALTHY, Code.PRODUCTION_DIFFERS)
-_AGAIN = (*_BLOCKED, Code.BUSY, Code.OUTSIDE_WINDOW, Code.PAUSED, Code.UNFINISHED)
+_AGAIN = (*_BLOCKED, Code.BUSY, Code.OUTSIDE_WINDOW, Code.PAUSED, Code.UNFINISHED, Code.TRY_LATER)
+_PUT_OFF = timedelta(minutes=10)  # then the server is asked again
 _log = logging.getLogger(__name__)
 
 
@@ -59,7 +61,7 @@ class ReleasePart:
                 self._automation(app).follow_settings()
             except Exception as error:  # then it is as it was, and off when it never was on
                 _log.error("automation not updated: app %s, %s", app.id, type(error).__name__)
-            if not app.release.remote:
+            if not app.release.remote or app.own:
                 continue
             # Switched off, nothing is deployed: what is on its way is stopped or taken back.
             new = (self._release_new,) if app.release.enabled else ()
@@ -86,6 +88,10 @@ class ReleasePart:
     def _finish(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for commit in self._store.unfinished(app.id):
             view = self._store.view(app.id, commit)
+            # What stops it does not wait.
+            if (view.put_off_at and self._clock() - view.put_off_at < _PUT_OFF and app.release.enabled
+                    and view.answer != Order.REJECT):
+                continue
             result = self._try(app, view, lambda releases: releases.release(commit))
             if result.code == Code.NOT_APPROVED:
                 self._messages.write(f"change {view.id}", view.change.card_id, READY)
@@ -125,6 +131,9 @@ class ReleasePart:
                 return
             view = self._store.view(app.id, view.change.commit)  # an earlier release took its time
             card = self._cards.get(view.change.card_id)
+            if is_own_code(view.material.path):  # whatever the settings call it
+                self._store.record_try(view, Code.OWN_CODE, self._clock())
+                continue
             if (not view.decidable or view.steps or card.status != CardStatus.IN_REPAIR or card.release_day
                     or card.release_version):
                 continue
@@ -149,7 +158,7 @@ class ReleasePart:
                 continue
             if result.code == Code.NOT_APPROVED:
                 self._messages.write(f"change {view.id}", card.id, READY)
-            elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER):
+            elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER, Code.CLOSED_PATH):
                 self._messages.write(f"change {view.id}", card.id, str(Event.WAITING), str(result.code))
 
     def _ask(self, app: AppSettings, stopping: Callable[[], bool]) -> None:

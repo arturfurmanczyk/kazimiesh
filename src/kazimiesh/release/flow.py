@@ -1,7 +1,7 @@
 """One release from the merge to the check, and back. It may be cut off anywhere and called again.
 
 After a deploy was ordered, a restart does not know how its check went, so the version is taken
-back. The meaning of each step is in `core/changes.py`.
+back. Only a server that put the deploy off, and still runs the version from before, is asked again. The meaning of each step is in `core/changes.py`.
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from typing import Protocol
 from kazimiesh.core.changes import ChangeStore, ReadyChange, ReleaseStep as Step
 from kazimiesh.core.settings import AppSettings
 from kazimiesh.core.types import Verdict
-from kazimiesh.release.connector import ConnectorError, Health
+from kazimiesh.release.connector import ConnectorError, Health, NotNow
 from kazimiesh.release.gate import ChangedFile, Code, has_migration, refusal, refused_record
 from kazimiesh.release.repository import GitError
 from kazimiesh.release.window import Window, in_window
@@ -85,7 +85,7 @@ class Result:
 
     @property
     def back_to_workshop(self) -> bool:
-        return self.code in (Code.STALE, Code.FILES_DIFFER)
+        return self.code in (Code.STALE, Code.FILES_DIFFER, Code.CLOSED_PATH)
 
 
 @contextmanager
@@ -221,6 +221,12 @@ class Releases:
         self._record(change, Step.DEPLOYED)
         try:
             self._connector.deploy(commit)
+        except NotNow:
+            health = self._connector.health()
+            if not health.ok or not self._is_before(health, change):
+                return self._undo(change, Code.DEPLOY_FAILED)  # its word does not fit what runs
+            self._record(change, Step.MERGED)  # where it stood before the order
+            return Result(None, Code.TRY_LATER)
         except ConnectorError:
             return self._undo(change, Code.DEPLOY_FAILED)
         if self._connector.health() != Health(True, commit):

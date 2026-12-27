@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from kazimiesh.core.settings import AppSettings
+from kazimiesh.core.settings import AppSettings, is_closed
 from kazimiesh.core.types import CardDraft, CardKind, Confidence, Problem, ProblemKind, Promise, Risk
 from kazimiesh.core.words import say
 from kazimiesh.diagnosis.code import CodeError, CodeReader, canonical, visible, without_line
@@ -40,11 +40,12 @@ def card_from_answer(
     """Return the card, or raise WrongAnswer. `value` and `facts` are measured by code."""
     fields = _checked(given, _FIELDS[name])
     evidence = f"{facts}\n\n{_text(fields, 'evidence')}"
-    places = _files(fields["files"], reader)
+    places = {path: "closed" if is_closed(path, app) else place
+              for path, place in _files(fields["files"], reader).items()}
     files = list(places)
     opinion = _choice(fields, "risk", Risk)
     if name == "ask_for_data":
-        record = _text(fields, "record")
+        record = _proposal(_text(fields, "record"), app, files, language)
         risk = _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion, language)
         return CardDraft(
             problem.id, CardKind.NEEDS_DATA, evidence, None, None, None,
@@ -53,6 +54,7 @@ def card_from_answer(
 
     cause, fix = _text(fields, "cause"), _text(fields, "fix")
     path, line = _cause(fields["cause_path"], fields["cause_line"], reader, tools)
+    fix = _proposal(fix, app, [path, *files], language)
     promise = _promise(fields["promise"], value, problem.key.kind)
     risk = _risk(
         problem, app, reader, [path, *files], [cause, fix], fields["changes_existing_test"], opinion, language
@@ -68,6 +70,9 @@ def card_without_cause(
 ) -> CardDraft:
     """The card for a diagnosis that ended without a confirmed cause. Written by code, not by the model."""
     record = say(language, f"record.{problem.key.kind}")
+    place = without_line(problem.key.code_location or "")
+    if app.own and place and is_closed(place, app):
+        record = say(language, "closed.own")
     return CardDraft(
         problem_id=problem.id,
         kind=CardKind.NEEDS_DATA,
@@ -82,7 +87,15 @@ def card_without_cause(
     )
 
 
+def _proposal(text: str, app: AppSettings, files: list[str], language: str) -> str:
+    """In a closed part of itself Kazimiesh only reports a failure and its place: what the model would
+    change there does not reach the card."""
+    return say(language, "closed.own") if app.own and any(is_closed(path, app) for path in files) else text
+
+
 def _risk(problem, app, reader, files, texts, changes_test, opinion, language) -> Risk:
+    if app.own and any(is_closed(path, app) for path in files):
+        return Risk.HIGH
     if problem.key.code_location:
         # Written by the application, so it may lie outside the code: read it as a text.
         texts = [*texts, problem.key.code_location]
@@ -136,7 +149,8 @@ def _files(files: list, reader: CodeReader) -> dict[str, str]:
 
 def _with_files(text: str, places: dict[str, str], language: str) -> str:
     """Add the list of files, so that the person who decides sees it."""
-    notes = {"file": "", "new": say(language, "files.new"), "hidden": say(language, "files.hidden")}
+    notes = {"file": "", "new": say(language, "files.new"), "hidden": say(language, "files.hidden"),
+             "closed": say(language, "files.closed")}
     lines = [f"- {path}{notes[place]}" for path, place in places.items()]
     return "\n".join([f"{text}\n\n{say(language, 'files.title')}", *lines])
 

@@ -11,6 +11,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
+from kazimiesh.core.own import Part, part_of
+
 
 class SettingsError(ValueError):
     """The settings are refused. The message names the key and never its value."""
@@ -62,7 +64,7 @@ class AutomaticSettings:
 class AppSettings:
     id: str                                  # [a-z][a-z0-9-]{0,39}
     name: str
-    source: Source
+    source: Source | None                    # None only for Kazimiesh itself
     code_path: str                           # read-only copy of the code; with code_remote the service sets it
     release_by: Literal["version", "date"] = "version"
     expected_codes: tuple[str, ...] = ()     # correct behaviour, such as forbidden
@@ -74,9 +76,11 @@ class AppSettings:
     visible_paths: tuple[str, ...] = ()      # when given, a model sees nothing beside these
     hidden_paths: tuple[str, ...] = ()       # kept from every model, beside the names of secrets
     shown_paths: tuple[str, ...] = ()        # files of code that only have the name of a secret
+    closed_paths: tuple[str, ...] = ()       # models read them, and no change to them is written or released
     workshop: WorkshopSettings = WorkshopSettings()  # off
     release: ReleaseSettings = ReleaseSettings()     # off
     automatic: AutomaticSettings = AutomaticSettings()  # off
+    own: bool = False                        # Kazimiesh itself; see `core.own`
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,11 @@ class Settings:
     diagnosis_day: int = 0                   # 0 is Monday
     diagnosis_at: time = time(5, 0)          # UTC
     language: str = "en"                     # of new cards; set by KAZIMIESH_LANGUAGE, not the file
+
+    @property
+    def own_app(self) -> AppSettings | None:
+        """Kazimiesh itself, when it watches itself."""
+        return next((app for app in self.apps if app.own), None)
 
 
 DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
@@ -147,6 +156,8 @@ def load_settings(text: str) -> Settings:
     apps = tuple(_app(item, f"apps[{index}]") for index, item in enumerate(data["apps"]))
     if len({app.id for app in apps}) != len(apps):
         raise SettingsError("apps: the same id is used twice")
+    if any(app.own for app in apps[:-1]):
+        raise SettingsError("apps: the application with own: true is one, and stands last")
 
     values = {}
     for key in ("max_open_cards", "problems_per_diagnosis"):
@@ -212,6 +223,16 @@ def is_sensitive(path: str, app: AppSettings) -> bool:
     return any(fnmatchcase(name, _normalise(pattern)) for pattern in patterns)
 
 
+def is_closed(path: str, app: AppSettings) -> bool:
+    """Whether no change to this path may be written or released, whoever says yes: for one, because the
+    server refuses to deploy it. A pattern fits a whole path from the root, and closes all below it. Of Kazimiesh itself all is closed that `core.own` does not open."""
+    if app.own:
+        return part_of(path) == Part.CLOSED
+    parts = _normalise(path).split("/")
+    above = ["/".join(parts[:end]) for end in range(1, len(parts) + 1)]
+    return any(fnmatchcase(name, _normalise(pattern)) for pattern in app.closed_paths for name in above)
+
+
 def _normalise(path: str) -> str:
     path = path.replace("\\", "/")
     while path.startswith("./"):
@@ -225,12 +246,29 @@ def is_git_name(name: str) -> bool:
             and not name.endswith((".", "/", ".lock")))
 
 
+def _own(data: dict, where: str) -> AppSettings:
+    """Kazimiesh itself. Its data and its code are at hand, and nothing about it can be switched on."""
+    data = _mapping(data, where, required=("id", "name", "own"), optional=("expected_codes",))
+    if not _APP_ID.fullmatch(_text(data["id"], f"{where}.id")):
+        raise SettingsError(f"{where}.id: expected [a-z][a-z0-9-]{{0,39}}")
+    return AppSettings(
+        id=data["id"], name=_text(data["name"], f"{where}.name"), source=None, code_path="", own=True,
+        release_by="date",  # its version is a number made of the code, which nobody knows by heart
+        visible_paths=("kazimiesh",),  # beside it stand the packages of others
+        expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
+    )
+
+
 def _app(data: object, where: str) -> AppSettings:
+    if isinstance(data, dict) and "own" in data:
+        if _switch(data["own"], f"{where}.own"):
+            return _own(data, where)
+        data = {key: value for key, value in data.items() if key != "own"}
     data = _mapping(
         data,
         where,
         required=("id", "name", "source"),
-        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "autonomy", "workshop", "release", "automatic"),
+        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "closed_paths", "autonomy", "workshop", "release", "automatic"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
@@ -279,6 +317,7 @@ def _app(data: object, where: str) -> AppSettings:
         release_by=release_by,
         expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
+        closed_paths=_paths(data.get("closed_paths", []), f"{where}.closed_paths"),
         autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
         workshop=_workshop(data.get("workshop", {}), f"{where}.workshop"),
         release=release,

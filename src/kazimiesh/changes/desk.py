@@ -20,6 +20,7 @@ REASONS = (
     "review_rejected", "new_test_passes_on_old_code", "new_test_does_not_run",
     "budget_reached", "no_submission", "refusal", "model_context_window_exceeded", "diff_too_large",
     "tester_unavailable", "tester_failed", "app_unknown", "command_differs", "code_too_large", "copy_unreadable",
+    "own_code",
 )
 _OWN_FAULT = ("workshop_failed", "git_failed", "cost_not_written", "interrupted", "copy_exists", "commit_changed",
               "not_a_full_commit", "link_in_path", "bad_request")
@@ -45,7 +46,7 @@ class ChangeDesk:
 
     def workshop_takes(self, card: Card) -> bool:
         app = self._app(card.app_id)
-        return bool(app and app.workshop.enabled
+        return bool(app and app.workshop.enabled and not app.own
                     and not card.release_version and not card.release_day)
 
     def has_changes(self, card: Card) -> bool:
@@ -53,7 +54,7 @@ class ChangeDesk:
 
     def releases_on(self, app_id: str) -> bool:
         app = self._app(app_id)
-        return bool(app and app.release.enabled)
+        return bool(app and app.release.enabled and not app.own)
 
     def work(self, card: Card) -> Work | None:
         """Give None when there is nothing to show."""

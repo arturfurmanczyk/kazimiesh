@@ -10,6 +10,7 @@ from kazimiesh import repairs
 from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.db import connect
+from kazimiesh.core.own import code_folder
 from kazimiesh.core.settings import Settings, WorkshopSettings
 from kazimiesh.core.types import CardKind, Decision
 from kazimiesh.core.version import engine_version
@@ -190,3 +191,18 @@ def test_attempts_made_before_a_run_was_cut_off_stay(world):
         world.run()
     (run,) = runs(world.conn)
     assert (run["attempts"], run["review_rejections"]) == (2, 1)
+
+
+def test_the_workshop_never_takes_kazimiesh_itself(world):
+    own = Settings(apps=(replace(ON.apps[0], own=True),))  # no settings file can say this
+    add_card(world.conn)
+    assert world.run(own) is None and world.asked == 0
+    assert not ChangeDesk(world.conn, own).workshop_takes(cards_of(world.conn).get(1))
+
+
+def test_the_workshop_knows_its_own_code_under_another_name(world):
+    disguised = Settings(apps=(replace(ON.apps[0], code_path=str(code_folder())),))
+    add_card(world.conn)
+    assert world.run(disguised) == "own_code" and world.asked == 0
+    assert world.told() == ["not_repaired"]
+    assert world.run(disguised, days=3) is None

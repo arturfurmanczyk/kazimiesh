@@ -9,6 +9,7 @@ from kazimiesh.core.settings import (
     Settings,
     SettingsError,
     Source,
+    is_closed,
     is_sensitive,
     load_settings,
 )
@@ -312,3 +313,18 @@ def test_visible_paths():
 def test_hidden_and_shown_paths():
     (app,) = load_settings(APP + ", hidden_paths: [docs, 'customers/*'], shown_paths: [shop/credentials.py]}").apps
     assert app.hidden_paths == ("docs", "customers/*") and app.shown_paths == ("shop/credentials.py",)
+
+
+@pytest.mark.parametrize("path, closed", [
+    ("composer.lock", True), ("Composer.LOCK", True), ("db/migrations/0002.py", True), ("db/migrations", True),
+    ("shop/db/migrations/0002.py", False), ("api/v2/schema.sql", True), ("./composer.lock", True), ("shop/cart.py", False)])
+def test_closed_paths_and_all_below_them(path, closed):
+    app = one_app(closed_paths=["composer.lock", "db/migrations", "*.sql"])
+    assert is_closed(path, app) is closed
+    assert not is_closed(path, one_app())
+
+
+@pytest.mark.parametrize("wrong", ["db", ["/db"], ["db/"], ["a\\b"], [""], ["../db"]])
+def test_a_closed_path_that_could_never_fit_is_refused(wrong):
+    with pytest.raises(SettingsError, match="closed_paths"):
+        one_app(closed_paths=wrong)

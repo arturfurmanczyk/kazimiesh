@@ -6,7 +6,7 @@ Files that steer git or the test run are never written.
 
 import re
 import unicodedata
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
@@ -66,9 +66,11 @@ class RepoRules:
 
 
 def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str, str], rules: RepoRules,
-          hiding: Hiding = Hiding(), sizes: Mapping[str, int] | None = None) -> None:
+          hiding: Hiding = Hiding(), sizes: Mapping[str, int] | None = None,
+          closed: Callable[[str], bool] = lambda path: False) -> None:
     """Accept the proposal or raise Refused. `tree` gives the git mode of every file at the base.
-    `sizes` gives, for a file that was edited, the bytes that the model wrote; its limits are on those."""
+    `sizes` gives, for a file that was edited, the bytes that the model wrote; its limits are on those.
+    `closed` says which paths take no change at all."""
     if not files:
         raise Refused("nothing_to_fix")
     if not tests:
@@ -87,6 +89,8 @@ def check(files: Mapping[str, str], tests: Mapping[str, str], tree: Mapping[str,
         parts = _parts(path)
         if hiding.hides(parts):
             raise Refused("hidden_path")
+        if closed(path):
+            raise Refused("closed_path")
         for end in range(1, len(parts) + 1):
             name = "/".join(parts[:end])
             existing = folders.get(name.lower()) or written.get(name.lower())

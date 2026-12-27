@@ -219,3 +219,41 @@ def test_what_the_service_charged_is_booked(conn):
     budget = Budget(conn, Decimal(1))
     call(budget, OwnPrice(reply(billed_microusd=7)))
     assert budget.spent(NOW) == 7
+
+
+def own_budget(conn, limit="10"):
+    return Budget(conn, Decimal(limit), own_app="kazimiesh")
+
+
+def spend(conn, app_id, usd, at="2026-01-05T02:00:00Z", table="model_calls"):
+    names = "app_id, problem_id, cost_microusd, called_at"
+    more = (", model, input_tokens, output_tokens", ", 'm', 1, 1") if table == "model_calls" else ("", "")
+    conn.execute(f"INSERT INTO {table} ({names}{more[0]}) VALUES (?, 1, ?, ?{more[1]})", (app_id, int(usd * 1_000_000), at))
+
+
+def own_call(budget, model):
+    return budget.call(model, REQUEST, prompt_tokens=1000, app_id="kazimiesh", problem_id=1, now=NOW)
+
+
+def test_kazimiesh_itself_has_two_dollars_of_the_ten(conn):
+    model = Fake(reply())
+    spend(conn, "kazimiesh", 1)
+    spend(conn, "kazimiesh", 0.9965, table="reservations")  # a call that never came back counts
+    own_call(own_budget(conn), model)  # exactly to the limit
+    with pytest.raises(BudgetReached, match="^own_budget_reached$"):
+        own_call(own_budget(conn), model)
+    assert model.calls == 1
+    call(own_budget(conn), model)  # the others go on
+
+
+def test_what_the_others_and_other_months_cost_is_not_its_own(conn):
+    spend(conn, "demo-shop", 7)
+    spend(conn, "kazimiesh", 2, at="2025-12-31T23:00:00Z")
+    own_call(own_budget(conn), Fake(reply()))
+
+
+def test_its_costs_count_in_the_limit_of_all(conn):
+    spend(conn, "kazimiesh", 1.9)
+    for one in (call, own_call):
+        with pytest.raises(BudgetReached, match="^budget_reached$"):
+            one(own_budget(conn, "1.9"), Fake(reply()))

@@ -44,6 +44,9 @@ class FakeCards:
     def open_count(self) -> int:
         return len(self.list(CardStatus.OPEN))
 
+    def places_left(self, app_id: str) -> int:
+        return 5 - self.open_count()
+
     def create(self, app_id: str, draft: CardDraft, now: datetime) -> Card:
         card = Card(len(self.cards) + 1, app_id, draft, CardStatus.OPEN, now, None, None, None)
         self.cards[card.id] = card

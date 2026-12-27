@@ -267,3 +267,31 @@ def test_the_limit_of_time_is_set_for_each_application_and_reaches_the_container
     assert "timeout -s KILL 1830 " in apps["a"].runner.command(Path("."), ("x",), "n")[-3]
     with pytest.raises(ValueError):
         process_of.load('{"a": {"image": "x", "timeout_s": 3601}}')
+
+
+def limits_of(**given):
+    command = process_of.load(json.dumps({"a": {"image": "x"} | given}))["a"].runner.command(Path("."), ("x",), "n")
+    found = {name: command[command.index(name) + 1] for name in ("--memory", "--memory-swap", "--cpus")}
+    return *found.values(), next(word for word in command if word.startswith("/work:")).rpartition("size=")[2]
+
+
+def test_without_limits_of_its_own_an_application_has_the_known_ones():
+    assert limits_of() == ("1g", "1g", "2", "512m")
+
+
+def test_memory_processors_and_space_are_set_for_each_application():
+    assert limits_of(memory_mb=4096, cpus=4, work_mb=2048) == ("4096m", "4096m", "4", "2048m")
+    assert limits_of(cpus=0.5) == ("1g", "1g", "0.5", "512m")
+    assert limits_of(memory_mb=8192, cpus=8, work_mb=4096)[0] == "8192m"
+
+
+@pytest.mark.parametrize("given", [
+    {"memory_mb": 255}, {"memory_mb": 8193}, {"memory_mb": "4g"}, {"memory_mb": True}, {"memory_mb": 1024.5}, {"memory_mb": None},
+    {"cpus": 0}, {"cpus": 0.4}, {"cpus": 8.1}, {"cpus": "2"}, {"cpus": True}, {"cpus": float("nan")}, {"cpus": -1},
+    {"work_mb": 63}, {"work_mb": 4097, "memory_mb": 8192}, {"work_mb": 0},
+    {"work_mb": 1024}, {"memory_mb": 512},  # the space is a part of the memory
+    {"pids": 1000}, {"user": "0:0"},
+])
+def test_limits_outside_their_bounds_are_refused(given):
+    with pytest.raises(ValueError):
+        process_of.load(json.dumps({"a": {"image": "x"} | given}))

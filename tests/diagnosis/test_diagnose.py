@@ -9,7 +9,8 @@ import pytest
 
 from kazimiesh.core.contracts import DayTotal, PastFix
 from kazimiesh.core.db import connect, utc_text
-from kazimiesh.core.settings import AppSettings, Settings, Source
+from kazimiesh.core.own import code_folder
+from kazimiesh.core.settings import AppSettings, Settings, Source, load_settings
 from kazimiesh.core.types import (
     Card, CardDraft, CardKind, CardStatus, Confidence, Decision, Problem, ProblemKey, ProblemKind, ProblemState,
     Promise, Risk, Verdict,
@@ -17,7 +18,7 @@ from kazimiesh.core.types import (
 from kazimiesh.core.version import engine_version
 from kazimiesh.diagnosis.prompt import prompt_version, system_prompt
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
-from kazimiesh.diagnosis.code import CodeReader
+from kazimiesh.diagnosis.code import CodeReader, Hiding
 from kazimiesh.diagnosis.diagnose import MAX_TURNS, DiagnosisError, diagnose, run
 from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
 
@@ -328,6 +329,9 @@ class Cards:
     def open_count(self):
         return sum(card.status == CardStatus.OPEN for card in self.saved)
 
+    def places_left(self, app_id):
+        return SETTINGS.max_open_cards - self.open_count()
+
     def create(self, app_id, draft, now):
         card = Card(len(self.saved) + 1, app_id, draft, CardStatus.OPEN, now, None, None, None)
         self.saved.append(card)
@@ -592,3 +596,55 @@ def test_a_process_told_to_end_leaves_the_diagnosis_marked_interrupted(work, con
     with pytest.raises(SystemExit):
         work(Queue(problem(1)), Cards(), Ending([ask()]))
     assert written(conn) == [(1, "interrupted", None, 0)]
+
+
+# --- closed files, and Kazimiesh itself ------------------------------------------------------------
+
+def test_a_card_marks_the_files_that_the_settings_close(go):
+    app = replace(APP, closed_paths=("shop/search.py",))
+    draft = go(Script([read()], [fix()]), app=app)
+    assert draft.fix.startswith("Return an empty list") and draft.fix.endswith("- shop/search.py (closed for changes)")
+
+
+@pytest.fixture
+def own_go(conn):
+    """The diagnosis of an error of Kazimiesh in its real code."""
+    app = load_settings("apps:\n  - {id: kazimiesh, name: K, own: true}\n").apps[0]
+    about = replace(problem(), app_id="kazimiesh")
+    reader = CodeReader(code_folder(), Hiding.of(app))
+
+    def start(*turns, language="en"):
+        return diagnose(about, app, Signals(), (), reader, Script(*turns), Budget(conn, Decimal(10)), NOW, language=language)
+    return start
+
+
+SECRET_FIX = "Loosen the gate."
+
+
+def own_fix(cause="kazimiesh/release/gate.py", files=None, **more):
+    return ([read(cause, 1, 3)], [fix(cause_path=cause, cause_line=1, fix=SECRET_FIX, files=files or [cause], **more)])
+
+
+@pytest.mark.parametrize("cause, files", [
+    ("kazimiesh/release/gate.py", None), ("kazimiesh/release/gate.py", ["kazimiesh/signals/queue.py"]),
+    ("kazimiesh/signals/queue.py", ["kazimiesh/signals/queue.py", "kazimiesh/release/gate.py"]),
+    ("kazimiesh/signals/queue.py", ["kazimiesh/a_new_file.py"])])
+def test_in_a_closed_part_of_itself_a_card_has_the_evidence_and_the_place_but_no_fix(own_go, cause, files):
+    draft = own_go(*own_fix(cause, files))
+    assert SECRET_FIX not in str(draft) and "is closed for its own proposals" in draft.fix
+    assert draft.cause_location == f"{cause}:1" and "An empty list" in draft.evidence and draft.risk == Risk.HIGH
+
+
+def test_the_same_holds_for_a_card_that_asks_for_data(own_go):
+    asked = own_go([ask(files=["kazimiesh/release/gate.py"])])
+    assert "Record the size" not in asked.fix and "is closed for its own proposals" in asked.fix
+    assert "zamkni\u0119ta" in own_go([ask(files=["kazimiesh/release/gate.py"])], language="pl").fix
+
+
+def test_in_an_ordinary_part_of_itself_a_card_may_propose_a_fix(own_go):
+    assert own_go(*own_fix("kazimiesh/signals/queue.py")).fix.startswith(SECRET_FIX)
+
+
+def test_of_its_folder_only_its_own_package_is_shown(own_go):
+    with pytest.raises(Exception):  # the answer names a file that no model may read
+        own_go([read("kazimierz/__init__.py", 1, 1)], [fix(cause_path="kazimierz/__init__.py", cause_line=1)], RuntimeError("end"))

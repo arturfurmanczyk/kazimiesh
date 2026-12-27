@@ -22,10 +22,11 @@ from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, is_migration
-from kazimiesh.core.settings import AppSettings, is_sensitive
+from kazimiesh.core.settings import AppSettings, is_closed, is_sensitive
 from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, without_line
@@ -178,7 +179,7 @@ class Workshop:
         tools = ReadingTools(CodeReader(run.original, Hiding.of(run.app)))
         author = talk.Talk(
             self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
-            talk.task(run.card, run.rules), _AUTHOR_TOKENS,
+            talk.task(run.card, run.rules, run.app.closed_paths), _AUTHOR_TOKENS,
         )
         reason, silent = "no_submission", 0
         for _ in range(MAX_TURNS):
@@ -237,14 +238,15 @@ class Workshop:
             return _refused("bad_submission", "Each file needs one path, and either edits or its whole content.")
         edits, files, tests = parsed
         tree, hiding = run.copy.tree(), Hiding.of(run.app)
+        closed = partial(is_closed, app=run.app)
         try:
             # The paths before anything is read: an answer about an edit tells what stands in the file.
-            check({**files, **dict.fromkeys(edits, "")}, tests, tree, run.rules, hiding)
+            check({**files, **dict.fromkeys(edits, "")}, tests, tree, run.rules, hiding, closed=closed)
             files = {**files, **{path: _edited(run.original, path, pairs) for path, pairs in edits.items()}}
             # Of an edited file the limit counts what the model wrote, not what stood there before.
             sizes = {path: sum(len(new.encode("utf-8", "surrogatepass")) for _, new in pairs)
                      for path, pairs in edits.items()}
-            check(files, tests, tree, run.rules, hiding, sizes)
+            check(files, tests, tree, run.rules, hiding, sizes, closed)
         except Refused as error:
             return _refused(str(error), _EDIT_HELP if str(error).startswith("edit_") else "Nothing was written.")
         run.copy.reset()

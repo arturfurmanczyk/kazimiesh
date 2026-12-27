@@ -5,6 +5,7 @@ import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
 
+from kazimiesh.core import own
 from kazimiesh.core.contracts import CardStore, PastFix, ProblemQueue, SignalStore
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import CardDraft, CardStatus, Problem, ProblemState
@@ -141,7 +142,7 @@ def run(
     `slot` is the weekly time the run belongs to. `problems_per_diagnosis` and the limit of paid
     tries hold for it, however often the run is repeated."""
     slot = now if slot is None else slot
-    free = settings.max_open_cards - cards.open_count()
+    free = cards.places_left(app.id)
     if free <= 0:
         return 0
     queue.refresh(app.id, now.astimezone(UTC).date())
@@ -155,16 +156,17 @@ def run(
         and not any(c.draft.problem_id == problem_id and c.created_at >= called_at for c in known_cards)
     }
     taken = budget.paid_problems(app.id, slot)
+    most = own.MOST_CARDS if app.own else settings.problems_per_diagnosis
     made = paid = looked_at = 0
     # Resting problems and those with a card are passed over and not counted.
     for problem in queue.top(app.id, MAX_LOOKED_AT + len(with_card | resting)):
         # Asked again each time: a diagnosis takes minutes and costs money.
-        if paid == free or looked_at == MAX_LOOKED_AT or cards.open_count() >= settings.max_open_cards:
+        if paid == free or looked_at == MAX_LOOKED_AT or cards.places_left(app.id) <= 0:
             break
         if problem.id in resting and problem.id not in with_card:
             continue
         # A problem already paid for this week may be tried again without taking another place.
-        full = len(taken) >= settings.problems_per_diagnosis
+        full = len(taken) >= most
         if full and problem.id not in taken and problem.id not in with_card:
             continue
         booked = budget.booked

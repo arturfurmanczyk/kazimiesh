@@ -7,6 +7,8 @@ from decimal import Decimal
 import pytest
 from projects_helpers import HOST, USER, Screen, settings, when
 
+from kazimiesh.core.settings import AppSettings
+
 
 @pytest.fixture
 def screen(tmp_path):
@@ -264,3 +266,50 @@ def test_the_newest_diagnosis_comes_first_however_it_was_stored(screen):
     page = screen.page("/projects/demo-shop")
     runs = page[page.index('id="runs"'):page.index('id="costs"')]
     assert runs.index("newer.one") < runs.index("older.one")
+
+
+# --- Kazimiesh itself ------------------------------------------------------------------------------
+
+@pytest.fixture
+def own_screen(tmp_path):
+    known = settings()
+    own = AppSettings("kazimiesh", "Kazimiesh", None, "/app/src", own=True)
+    screen = Screen(tmp_path, replace(known, apps=(*known.apps, own))).sign_in()
+    yield screen
+    screen.conn.close()
+
+
+def test_its_own_part_of_the_limit_is_shown(own_screen):
+    own_screen.cost("kazimiesh", 0.5)
+    own_screen.cost("demo-shop", 3)
+    home = own_screen.page()
+    assert "0.5 of 2 USD" in own_screen.part(home, "kazimiesh")
+    assert "It writes no change to itself" in own_screen.part(home, "kazimiesh")
+    assert "of 2 USD" not in own_screen.part(home, "demo-shop")
+    page = own_screen.page("/projects/kazimiesh")
+    assert "Of this for Kazimiesh itself" in page and "2 USD" in page
+    assert "0,5 z 2 USD" in own_screen.page("/projects/kazimiesh", "pl")
+
+
+def test_the_settings_say_nothing_of_it_when_it_does_not_watch_itself(screen):
+    assert "Kazimiesh itself" not in screen.page("/projects/demo-shop")
+
+
+def test_why_its_own_problems_wait(own_screen):
+    def why():
+        return own_screen.page("/projects/kazimiesh").split('id="queue"')[1].split("</section>")[0]
+
+    own_screen.fetched("kazimiesh")
+    own_screen.problem("kazimiesh")
+    assert "one card about itself" not in why()
+    own_screen.card("kazimiesh", operation="cart.add")
+    assert "one card about itself at a time" in why()
+    own_screen.cost("kazimiesh", 2)
+    assert "may use for itself is used up" in why()
+
+
+def test_the_closed_paths_are_shown(tmp_path):
+    known = settings()
+    screen = Screen(tmp_path, replace(known, apps=(replace(known.apps[0], closed_paths=("*.sql",)),))).sign_in()
+    assert "Paths that no fix may change" in screen.page("/projects/demo-shop") and "*.sql" in screen.page("/projects/demo-shop")
+    screen.conn.close()

@@ -59,3 +59,16 @@ def test_the_order_of_files_does_not_matter():
 ])
 def test_only_the_exact_tested_change(change, code):
     assert decide(3, change=change, approved=True) is code
+
+
+def test_a_file_that_is_closed_does_not_go_out_even_with_a_yes():
+    closed = replace(app(1), closed_paths=("*.sql",))
+    files = (ChangedFile("app/coupons.py"), ChangedFile("db/0002.sql"))
+    change = replace(CHANGE, files=tuple(f.path for f in files))
+    assert refusal(closed, change, CHANGE.commit, files, approved=True) is Code.CLOSED_PATH
+    assert refusal(app(1), change, CHANGE.commit, files, approved=True) is None
+
+
+def test_kazimiesh_itself_never_goes_out():
+    own = replace(app(1), own=True)
+    assert refusal(own, CHANGE, CHANGE.commit, (ChangedFile("app/coupons.py"),), approved=True) is Code.OWN_CODE

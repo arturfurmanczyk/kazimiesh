@@ -1,6 +1,7 @@
 """The card store: the limit, the decisions, the waiting and the history."""
 
 import threading
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -9,6 +10,7 @@ from card_helpers import NOW, FakeQueue, draft, settings
 from kazimiesh.cards.store import CardNotFound, QueueFull, SqliteCards
 from kazimiesh.core.contracts import CardStore, PastFix
 from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.settings import AppSettings
 from kazimiesh.core.types import (
     CardKind,
     CardStatus,
@@ -292,3 +294,47 @@ def test_a_note_never_reaches_what_the_model_is_given(cards):
     cards.rate_cause(card.id, CauseRating.NO, NOW, "SECRET-NOTE")
     cards.decide(card.id, Decision.NO, NOW, RejectReason.WRONG_CAUSE, "SECRET-NOTE")
     assert "SECRET-NOTE" not in repr(cards.history(1)) + cards.work_order(card.id)
+
+
+def with_own(max_open_cards=2):
+    known = settings(max_open_cards)
+    return replace(known, apps=(*known.apps, AppSettings("kazimiesh", "Kazimiesh", None, "", own=True)))
+
+
+@pytest.fixture
+def both(conn):
+    conn.execute("UPDATE problems SET app_id = 'kazimiesh' WHERE id >= 5")
+    return SqliteCards(conn, FakeQueue(), with_own())
+
+
+def test_kazimiesh_has_one_card_about_itself_until_the_verdict(conn, both):
+    assert both.places_left("kazimiesh") == 1
+    card = both.create("kazimiesh", draft(5), NOW)
+    for status in ("open", "later", "in_repair", "measuring"):
+        conn.execute("UPDATE cards SET status = ? WHERE id = ?", (status, card.id))
+        assert both.places_left("kazimiesh") == 0
+        with pytest.raises(QueueFull):
+            both.create("kazimiesh", draft(6), NOW)
+    for status in ("closed", "rejected"):
+        conn.execute("UPDATE cards SET status = ? WHERE id = ?", (status, card.id))
+        assert both.places_left("kazimiesh") == 1
+
+
+def test_its_card_takes_no_place_from_an_application(both):
+    both.create("kazimiesh", draft(5), NOW)
+    assert both.places_left("demo-shop") == 2
+    both.create("demo-shop", draft(1), NOW)
+    both.create("demo-shop", draft(2), NOW)
+    with pytest.raises(QueueFull):
+        both.create("demo-shop", draft(3), NOW)
+
+
+def test_its_postponed_card_wakes_beside_a_full_list(conn, both):
+    own = both.create("kazimiesh", draft(5), NOW)
+    both.decide(own.id, Decision.LATER, NOW)
+    waiting = both.create("demo-shop", draft(1), NOW)
+    both.decide(waiting.id, Decision.LATER, NOW)
+    for number in (2, 3):
+        both.create("demo-shop", draft(number), NOW)
+    assert both.wake(date(2026, 6, 1)) == 1
+    assert (both.get(own.id).status, both.get(waiting.id).status) == ("open", "later")

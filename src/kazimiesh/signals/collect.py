@@ -36,8 +36,10 @@ class CollectResult:
     rejected: int = 0
 
 
-def ssh_command(source: Source, key_file: Path, known_hosts: Path) -> list[str]:
+def ssh_command(source: Source | None, key_file: Path, known_hosts: Path) -> list[str]:
     """The command that prints the export: the key on the server allows nothing else."""
+    if source is None:
+        raise ValueError("this application is not read over ssh")
     for name in (source.host, source.user):
         if name.startswith("-"):
             raise ValueError("a host or user cannot start with -")

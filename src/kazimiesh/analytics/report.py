@@ -218,6 +218,9 @@ def _released(conn, cards: list) -> Iterable[float]:
     """From the card to its release: the day the owner gave, or the workshop's own deployment."""
     deployed = dict(_rows(conn, "SELECT c.card_id, min(s.recorded_at) FROM release_steps s"
                                 " JOIN changes c ON c.id = s.change_id WHERE s.step = 'deployed'"
+                                # Not one that the server put off.
+                                " AND 'merged' IS NOT (SELECT n.step FROM release_steps n"
+                                " WHERE n.change_id = s.change_id AND n.id > s.id ORDER BY n.id LIMIT 1)"
                                 " GROUP BY c.card_id"))
     for card in cards:
         day = card["release_day"] or deployed.get(card["id"], "")[:10]

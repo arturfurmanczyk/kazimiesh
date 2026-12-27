@@ -16,6 +16,7 @@ from kazimiesh.cards.store import SqliteCards
 from kazimiesh.changes.messages import NOT_REPAIRED, READY, Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import UNFINISHED
+from kazimiesh.core.own import is_own_code
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
@@ -55,7 +56,7 @@ def passes(reason: str) -> bool:
 
 def next_card(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Card | None:
     """Give the first approved card that waits for the workshop now."""
-    apps = {app.id: app for app in settings.apps if app.workshop.enabled and not is_paused(conn, app.id)}
+    apps = {app.id: app for app in settings.apps if app.workshop.enabled and not app.own and not is_paused(conn, app.id)}
     if not apps:
         return None
     for card in SqliteCards(conn, SqliteQueue(conn, settings), settings).list(CardStatus.IN_REPAIR):
@@ -130,11 +131,14 @@ def repair_next(
     attempts, change, rejections = 0, None, None
     try:
         source = Path(app.code_path)
-        base = head(source)
+        own_code = is_own_code(source)  # also when the settings call it by another name
+        base = None if own_code else head(source)
     except RepoError:
-        reason = "copy_unreadable"
+        own_code, base = False, None
+    if base is None:
+        reason = "own_code" if own_code else "copy_unreadable"
     else:
-        budget = Budget(conn, settings.monthly_limit_usd, repair_id=run_id)
+        budget = Budget.of(conn, settings, repair_id=run_id)
         workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root,
                             progress=partial(_note_progress, conn, run_id))
         try:

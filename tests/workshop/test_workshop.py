@@ -3,6 +3,7 @@
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -552,3 +553,10 @@ def test_the_settings_of_the_checks_are_not_the_authors_to_change(shop, name):
 def test_the_author_is_told_not_to_repeat_and_not_to_do_more_than_the_card():
     for words in ("same value under two names", "that the card does not ask for", "never silence"):
         assert words in " ".join(AUTHOR.split())
+
+
+def test_the_author_knows_the_closed_paths_and_cannot_write_them(shop, monkeypatch):
+    monkeypatch.setitem(globals(), "APP", replace(APP, closed_paths=("shop/*",)))
+    shop.repair([submit()] * 3)
+    assert "shop/*" in shop.author.requests[0].messages[0]["content"]
+    assert "closed_path" in first_result(shop.author) and shop.store.saved == []

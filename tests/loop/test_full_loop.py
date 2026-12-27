@@ -13,7 +13,7 @@ from kazimiesh.core.settings import AppSettings, ReleaseSettings, Settings, Sour
 from kazimiesh.core.types import CardStatus, NotAllowed, Risk
 from kazimiesh.demo.loop import COMMAND, Shop
 from kazimiesh.nightly import night
-from kazimiesh.release.connector import Health
+from kazimiesh.release.connector import Health, NotNow
 
 
 class Crash(BaseException):
@@ -313,6 +313,44 @@ def stuck(world, monkeypatch):
         assert world.release() == [Step.MERGING]
 
 
+def put_off(world, monkeypatch):
+    """Give the list of deploys, which the server puts off until the list says "yes"."""
+    real, asked, say = world.server.deploy, [], {"yes": False}
+
+    def deploy(commit):
+        asked.append(commit)
+        if not say["yes"]:
+            raise NotNow
+        real(commit)
+    monkeypatch.setattr(world.server, "deploy", deploy)
+    world.repair()
+    world.approve()
+    return asked, say
+
+
+def test_a_server_that_is_busy_is_asked_again_every_ten_minutes(world, monkeypatch):
+    asked, say = put_off(world, monkeypatch)
+    assert world.release() == [Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.MERGED]
+    assert world.view.code == "try_later" and world.view.decidable
+    world.release(minutes=9)
+    assert len(asked) == 1 and world.view.code == "try_later"
+    world.release(minutes=1)
+    assert len(asked) == 2 and world.told()[1:] == [("waiting", "try_later")]
+    assert [step for step, _ in world.view.progress] == [Step.MERGING, Step.MERGED]
+    say["yes"] = True
+    assert world.release(minutes=10)[-1] == Step.HEALTHY
+    assert [step for step, _ in world.view.progress] == [Step.MERGING, Step.MERGED, Step.DEPLOYED, Step.HEALTHY]
+    assert world.server.running == world.view.change.commit
+
+
+def test_a_no_does_not_wait_for_the_ten_minutes(world, monkeypatch):
+    put_off(world, monkeypatch)
+    world.release()
+    world.store.reject("demo-shop", world.view.change.commit, world.now)
+    assert world.release(minutes=1)[-1] == Step.ROLLED_BACK
+    assert world.server.running == world.base
+
+
 def test_the_owner_stops_a_release_that_cannot_go_on(world, monkeypatch):
     stuck(world, monkeypatch)
     world.store.reject("demo-shop", world.view.change.commit, world.now)
@@ -408,3 +446,15 @@ def test_switched_off_worse_numbers_are_still_told(tmp_path, level):
     switch_off(world)
     assert world.release(days=16)[-1] == Step.HEALTHY  # only proposed, also on level 3
     assert world.told()[-1][0] == "rollback_proposed"
+
+
+def test_kazimiesh_does_not_release_itself(world, monkeypatch):
+    world.repair()
+    world.approve()
+    world.set_app(own=True)  # no settings file can say this together with a release
+    assert world.release() == [] and world.view.code is None
+    world.set_app(own=False)
+    with monkeypatch.context() as patch:
+        patch.setattr("kazimiesh.releases.is_own_code", lambda folder: folder == world.view.material.path)
+        assert world.release() == [] and world.view.code == "own_code"
+    assert world.server.running == world.shop.main() == world.base

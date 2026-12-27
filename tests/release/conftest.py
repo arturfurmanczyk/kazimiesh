@@ -8,7 +8,7 @@ import pytest
 from kazimiesh.core.changes import ReadyChange
 from kazimiesh.core.settings import AppSettings, ReleaseSettings, Source
 from kazimiesh.core.types import Risk
-from kazimiesh.release.connector import ConnectorError, Health
+from kazimiesh.release.connector import ConnectorError, Health, NotNow
 from kazimiesh.release.flow import Releases
 from kazimiesh.release.gate import ChangedFile
 from kazimiesh.release.repository import GitError
@@ -42,6 +42,7 @@ class World:
         self.running, self.previous = BASE, {}
         self.sick = sick  # the new version does not work
         self.down = False
+        self.refusals = 0  # so many deploys the server puts off
         self.deploys = self.rollbacks = 0
         self.broken = set()  # operations that fail
         self.told = []
@@ -151,6 +152,10 @@ class Production:
     def deploy(self, commit):
         def act():
             w = self.world
+            if w.refusals:
+                w.refusals -= 1
+                w.point("refused")
+                raise NotNow
             w.deploys += 1
             w.running, w.previous[commit] = commit, w.running
         self.world.effect("deploy", ConnectorError("exit_1"), act)

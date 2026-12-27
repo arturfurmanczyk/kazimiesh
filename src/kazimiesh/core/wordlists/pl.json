@@ -7,6 +7,8 @@
   "files.title": "Pliki wskazane do tej zmiany:",
   "files.new": " (nowy)",
   "files.hidden": " (model go nie widział)",
+  "files.closed": " (zamknięty dla zmian)",
+  "closed.own": "Ta część Kazimiesha jest zamknięta dla jego własnych propozycji, więc karta tylko zgłasza błąd i jego miejsce. Zmianę trzeba znaleźć i sprawdzić samodzielnie.",
   "nocause.evidence": "Diagnoza nie wskazała przyczyny, którą dałoby się potwierdzić w kodzie.",
   "record.error_rate": "Zapisuj przy każdym takim błędzie plik i wiersz, w którym powstaje, oraz wersję aplikacji.",
   "record.error_volume": "Zapisuj przy każdym takim błędzie jego typ, plik i wiersz, w którym powstaje, oraz wersję aplikacji.",

@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime, time, timedelta
 
 from kazimiesh.cards import order
 from kazimiesh.core.contracts import CardRecord, CardResult, PastFix, ProblemQueue
+from kazimiesh.core import own
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.settings import Settings
 from kazimiesh.core.types import (
@@ -73,6 +74,19 @@ class SqliteCards:
         query = "SELECT count(*) FROM cards WHERE status = 'open'"
         return self._conn.execute(query).fetchone()[0]
 
+    def places_left(self, app_id: str) -> int:
+        """Kazimiesh itself has one card at a time, up to its verdict, beside those of the others: so it
+        never takes a place from an application."""
+        own_app = self._settings.own_app
+        if own_app is not None and app_id == own_app.id:
+            active = self._conn.execute(
+                "SELECT count(*) FROM cards WHERE app_id = ? AND status IN ('open', 'later', 'in_repair', 'measuring')",
+                (app_id,)).fetchone()[0]
+            return max(own.MOST_CARDS - active, 0)
+        waiting = self._conn.execute(
+            "SELECT count(*) FROM cards WHERE status = 'open' AND app_id IS NOT ?", (own_app and own_app.id,)).fetchone()[0]
+        return max(self._settings.max_open_cards - waiting, 0)
+
     def unannounced(self) -> int:
         """Count the waiting cards that the owner was not told about."""
         query = "SELECT count(*) FROM cards WHERE status = 'open' AND announced = 0"
@@ -90,7 +104,7 @@ class SqliteCards:
             raise ValueError("promise_invalid")
         with transaction(self._conn):
             # Counted under the write lock, so two at once cannot pass the limit.
-            if self.open_count() >= self._settings.max_open_cards:
+            if self.places_left(app_id) <= 0:
                 raise QueueFull("queue_full")
             problem = load_problem(self._conn, draft.problem_id)
             if problem is None or problem.app_id != app_id:
@@ -296,12 +310,16 @@ class SqliteCards:
     def wake(self, today: date) -> int:
         """Open hidden cards again, the oldest first, as far as there are free places."""
         with transaction(self._conn):
-            free = max(self._settings.max_open_cards - self.open_count(), 0)
-            rows = self._conn.execute(
-                "SELECT id, status FROM cards WHERE status = 'later' AND hidden_until <= ?"
-                " ORDER BY created_at, id LIMIT ?",
-                (today.isoformat(), free),
+            due = self._conn.execute(
+                "SELECT id, app_id, status FROM cards WHERE status = 'later' AND hidden_until <= ?"
+                " ORDER BY created_at, id",
+                (today.isoformat(),),
             ).fetchall()
+            own_app = self._settings.own_app
+            own_id = own_app and own_app.id
+            others = [row for row in due if row["app_id"] != own_id]
+            # The one card about Kazimiesh itself has a place beside those of the others.
+            rows = [*others[:self.places_left("")], *(row for row in due if row["app_id"] == own_id)]
             for row in rows:
                 status = move(CardStatus(row["status"]), CardStatus.OPEN)
                 self._conn.execute(
