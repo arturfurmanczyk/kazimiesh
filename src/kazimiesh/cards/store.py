@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 
 from kazimiesh.cards import order
@@ -204,6 +204,30 @@ class SqliteCards:
                 (version, None if day is None else day.isoformat(), card_id),
             )
         return self._card(card_id)
+
+    def recognise_releases(
+        self, app_id: str, marks: Mapping[int, datetime], version: str | None, day: date
+    ) -> list[int]:
+        """Record the release of the cards in repair that a commit in the running code is for.
+
+        A commit older than its card belongs to a card of an earlier database. What the owner recorded
+        stays, and so does a change that the service releases itself, which it follows step by step."""
+        if version is not None and not _VERSION.fullmatch(version):
+            version = None
+        recorded = []
+        with transaction(self._conn):
+            for card_id, moment in sorted(marks.items()):
+                changed = self._conn.execute(
+                    "UPDATE cards SET release_version = ?, release_day = ?"
+                    " WHERE id = ? AND app_id = ? AND status = 'in_repair' AND created_at <= ?"
+                    "  AND release_version IS NULL AND release_day IS NULL"
+                    "  AND NOT EXISTS (SELECT 1 FROM release_steps s JOIN changes c ON c.id = s.change_id"
+                    "   WHERE c.card_id = cards.id)",
+                    (version, None if version is not None else day.isoformat(), card_id, app_id, utc_text(moment)),
+                )
+                if changed.rowcount == 1:
+                    recorded.append(card_id)
+        return recorded
 
     def work_order(self, card_id: int) -> str:
         card = self._card(card_id)

@@ -6,9 +6,9 @@ Logs carry application ids, codes and counts only.
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
@@ -78,6 +78,18 @@ def _tell(notifier: Notifier | None, cards: SqliteCards, panel_url: str) -> None
             cards.mark_announced()
 
 
+def _recognise(app: AppSettings, version: str | None, marks_of: Callable[[AppSettings, str | None], Mapping[int, datetime]],
+               cards: SqliteCards, today: date) -> None:
+    """Record the release of the cards whose mark is in the code that runs."""
+    try:
+        marks = marks_of(app, version)
+    except CopyError as error:  # the owner can still record a release by hand
+        _log.warning("releases not recognised: app %s, %s", app.id, error)
+        return
+    for card_id in cards.recognise_releases(app.id, marks, version if app.release_by == "version" else None, today):
+        _log.info("release recognised: app %s, card %d", app.id, card_id)
+
+
 def night(
     settings: Settings,
     conn: sqlite3.Connection,
@@ -88,10 +100,12 @@ def night(
     panel_url: str = "",
     clock: Callable[[], datetime] | None = None,
     update_code: Callable[[AppSettings, str | None], None] | None = None,
+    marks_of: Callable[[AppSettings, str | None], Mapping[int, datetime]] | None = None,
 ) -> NightReport:
     """Collect the export of every application, rank its problems and measure its releases.
 
-    `update_code` brings the copy of the code to the version that the export reports."""
+    `update_code` brings the copy of the code to the version that the export reports.
+    `marks_of` then gives the cards that this code says it is for; see `source.marked_cards`."""
     today = now.astimezone(UTC).date()
     signals = SqliteSignals(conn)
     queue = SqliteQueue(conn, settings)
@@ -108,7 +122,10 @@ def night(
                           app.id, collected.row_count, collected.rejected)
                 if update_code is not None and app.code_remote:
                     try:
-                        update_code(app, signals.latest_version(app.id))
+                        version = signals.latest_version(app.id)
+                        update_code(app, version)
+                        if marks_of is not None:
+                            _recognise(app, version, marks_of, cards, today)
                     except CopyError as error:  # the old copy stays
                         _log.warning("code not updated: app %s, %s", app.id, error)
                         failed.append(app.id)

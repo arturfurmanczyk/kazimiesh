@@ -2,12 +2,20 @@
 
 import re
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 from kazimiesh.core.settings import is_git_name
 from kazimiesh.workshop.repo import RepoError, run_git
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_MARK = "Kazimiesh-Card:"
+_MARKED = re.compile(rf"^[ \t]*{_MARK}[ \t]*(\S+)/([1-9][0-9]{{0,17}})[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
+
+
+def mark(app_id: str, card_id: int) -> str:
+    """Give the line in a commit message that says for which card the commit is."""
+    return f"{_MARK} {app_id}/{card_id}"
 
 
 class CopyError(Exception):
@@ -71,6 +79,26 @@ def update(folder: Path, remote: str, version: str | None, tag: str, ssh: str | 
     except OSError:
         raise CopyError("not_written") from None
     return True
+
+
+def marked_cards(folder: Path, app_id: str, version: str | None) -> dict[int, datetime]:
+    """Find the cards that commits of the running version are for, each with its newest commit's time.
+
+    An application may report the commit it runs, while its branch, and the copy, are already further on."""
+    commit = version if version is not None and _COMMIT.fullmatch(version) else "HEAD"
+    try:
+        out = run_git("log", "-z", "--format=%ct%n%B", "--fixed-strings", "--regexp-ignore-case", f"--grep={_MARK}",
+                      "--end-of-options", commit, "--", cwd=folder)
+    except RepoError:
+        raise CopyError("marks_unread") from None
+    found: dict[int, datetime] = {}
+    for entry in filter(None, out.decode("utf-8", "replace").split("\0")):
+        seconds, _, message = entry.partition("\n")
+        for app, card in _MARKED.findall(message):
+            if app == app_id:
+                moment = datetime.fromtimestamp(int(seconds), UTC)
+                found[int(card)] = max(moment, found.get(int(card), moment))
+    return found
 
 
 def _is_at(folder: Path, wanted: str) -> bool:

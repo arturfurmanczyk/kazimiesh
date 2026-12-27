@@ -78,15 +78,33 @@ class SqliteQueue:
             return []
         window = self._window(app_id, today)
         expected = self._apps[app_id].expected_codes
+        since = self._recorded_since(app_id)
         ranked = []
         for row in self._conn.execute(
             "SELECT * FROM problems WHERE app_id = ? AND state = 'queued'", (app_id,)
         ):
             problem = _problem(row)
             finding = _find(window, problem.key, today, expected)
-            if finding.qualifies:
+            if finding.qualifies and not _nothing_new(window, problem, since):
                 ranked.append((-finding.affected, problem.id, problem))
         return [problem for _, _, problem in sorted(ranked, key=lambda item: item[:2])[:limit]]
+
+    def without_new_data(self, app_id: str) -> frozenset[int]:
+        """Queued problems that did not come back since the application began to record more about them."""
+        today, since = self._day_after_the_newest(app_id), self._recorded_since(app_id)
+        if today is None or not since:
+            return frozenset()
+        window = self._window(app_id, today)
+        problems = (_problem(row) for row in self._conn.execute(
+            "SELECT * FROM problems WHERE app_id = ? AND state = 'queued'", (app_id,)))
+        return frozenset(problem.id for problem in problems if _nothing_new(window, problem, since))
+
+    def _recorded_since(self, app_id: str) -> dict[int, date]:
+        """For problems whose newest card only asked to record more: the day this was released."""
+        return {row[0]: date.fromisoformat(row[1]) for row in self._conn.execute(
+            "SELECT problem_id, release_day FROM cards c WHERE app_id = ? AND kind = 'needs_data'"
+            " AND status = 'closed' AND release_day IS NOT NULL"
+            " AND id = (SELECT max(id) FROM cards WHERE problem_id = c.problem_id)", (app_id,))}
 
     def prepare_rejection(self, problem_id: int) -> Callable[[], None]:
         row = self._conn.execute("SELECT * FROM problems WHERE id = ?", (problem_id,)).fetchone()
@@ -168,6 +186,18 @@ def _problem(row: sqlite3.Row) -> Problem:
     key = ProblemKey(ProblemKind(row["kind"]), row["operation"], row["error_type"], row["module"],
                      row["code_location"], row["level"])
     return Problem(row["id"], row["app_id"], key, ProblemState(row["state"]), row["failed_fixes"])
+
+
+def _nothing_new(window: Window, problem: Problem, since: dict[int, date]) -> bool:
+    """Another diagnosis would see what the last one saw. The release day itself may be from before."""
+    released = since.get(problem.id)
+    if released is None:
+        return False
+    repeated = problem.key.kind == ProblemKind.REPEATED_WORK
+    return not any(
+        total.day > released and (total.calls > total.distinct_items if repeated and total.distinct_items
+                                  else not repeated and total.errors)
+        for total in window.totals(problem.key))
 
 
 def _find(window: Window, key: ProblemKey, today: date, expected: tuple[str, ...]) -> _Finding:

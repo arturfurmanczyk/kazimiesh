@@ -408,3 +408,46 @@ def test_a_rejection_is_ranked_before_the_write_lock(conn, queue, tmp_path, monk
     row = conn.execute("SELECT state, rejected_measure FROM problems WHERE id = ?", (problem.id,)).fetchone()
     assert row[0] == ProblemState.REJECTED and row[1] > 0
     panel.close()
+
+
+def recorded_more(conn, released, kind="needs_data", status="closed"):
+    """The only problem has a card whose release is recorded."""
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO cards (app_id, problem_id, kind, evidence, fix, risk, status, created_at, release_day)"
+            " VALUES ('demo-shop', 1, ?, 'e', 'f', 'low', ?, '2026-01-20T05:00:00Z', ?)",
+            (kind, status, None if released is None else str(released)))
+
+
+@pytest.mark.parametrize("last, wanted", [(6, []), (5, []), (4, ["op"])])
+def test_after_a_card_that_asked_for_data_only_a_new_error_counts(conn, queue, last, wanted):
+    rows = [calls(9, 100), calls(9, 10, error="internal_error")]
+    assert found(conn, queue, rows) == ["op"]
+    recorded_more(conn, ago(5))
+    assert found(conn, queue, [*rows, calls(last, 1, error="internal_error")]) == wanted
+    assert queue.without_new_data("demo-shop") == (frozenset() if wanted else {1})
+
+
+def test_repeated_work_counts_as_new_only_when_it_repeats_again(conn, queue):
+    old = [calls(n, 50, distinct=5) for n in (6, 5, 4)]
+    assert found(conn, queue, old) == ["op"]
+    recorded_more(conn, ago(4))
+    assert found(conn, queue, [*old, calls(2, 5, distinct=5)]) == []
+    assert found(conn, queue, [*old, calls(2, 9, distinct=5)]) == ["op"]
+
+
+@pytest.mark.parametrize("changes", [
+    {"released": None}, {"released": ago(5), "kind": "fix"}, {"released": ago(5), "status": "rejected"}])
+def test_other_cards_do_not_make_the_queue_wait_for_data(conn, queue, changes):
+    rows = [calls(9, 100), calls(9, 10, error="internal_error")]
+    assert found(conn, queue, rows) == ["op"]
+    recorded_more(conn, **changes)
+    assert found(conn, queue, rows) == ["op"]
+
+
+def test_a_newer_card_ends_the_waiting_for_data(conn, queue):
+    rows = [calls(9, 100), calls(9, 10, error="internal_error")]
+    assert found(conn, queue, rows) == ["op"]
+    recorded_more(conn, ago(5))
+    recorded_more(conn, None, kind="fix", status="rejected")
+    assert found(conn, queue, rows) == ["op"]

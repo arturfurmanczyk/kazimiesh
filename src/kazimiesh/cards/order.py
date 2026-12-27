@@ -8,6 +8,7 @@ import re
 
 from kazimiesh.core.types import Card, CardKind, Problem, ProblemKind
 from kazimiesh.core.words import number, say
+from kazimiesh.source import mark
 
 PROHIBITIONS = ("tests", "silence", "scope", "owner")
 
@@ -68,6 +69,9 @@ def render(card: Card, problem: Problem) -> str:
             f"{words(f'how.{key.kind}')} {words('how.rest')}",
         ]
     parts += [
+        f"## {words('order.mark')}",
+        words("order.mark_intro"),
+        _quote(mark(card.app_id, card.id)),
         f"## {words('order.prohibitions')}",
         "\n".join(f"- {words(f'prohibition.{name}')}" for name in PROHIBITIONS),
     ]

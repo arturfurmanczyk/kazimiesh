@@ -1,6 +1,7 @@
 """One broken application next to a healthy one, and cards of an application that is gone."""
 
 from dataclasses import replace
+from datetime import timedelta
 
 import pytest
 from loop_helpers import Calendar, copy_code
@@ -83,3 +84,64 @@ def test_a_paused_application_is_still_collected_but_not_diagnosed(tmp_path):
     assert calendar.conn.execute("SELECT count(*) FROM week_apps").fetchone()[0] == 0
     set_pause(calendar.conn, app, False, "owner", calendar.at(6))
     assert week(calendar.settings, calendar.conn, calendar.model, calendar.at(7)).made == 1
+
+
+def approved(tmp_path, **changes):
+    """An application whose code is fetched, with one approved card."""
+    calendar = Calendar(tmp_path)
+    app = replace(calendar.settings.apps[0], code_remote="git@git.invalid:me/shop.git", **changes)
+    calendar.settings = replace(calendar.settings, apps=(app,))
+    calendar.pass_days(1)
+    (card,) = calendar.waiting()
+    calendar.cards.decide(card.id, Decision.YES, calendar.at(9))
+    return calendar, card
+
+
+def a_night(calendar, marks, update=lambda app, version: None):
+    def marks_of(app, version):
+        assert version == SqliteSignals(calendar.conn).latest_version(app.id)
+        return marks
+
+    return night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30), update_code=update, marks_of=marks_of)
+
+
+def test_a_release_is_recorded_from_the_mark_in_the_code(tmp_path):
+    calendar, card = approved(tmp_path)
+    calendar.shop.changes[calendar.today] = (300, 0, "1.5.0")
+    calendar.today += timedelta(days=1)
+    assert a_night(calendar, {card.id: calendar.at(1), 999: calendar.at(1)}).failed == ()
+    found = calendar.cards.get(card.id)
+    assert (found.release_version, found.status, found.release_day) == ("1.5.0", CardStatus.MEASURING, calendar.today)
+
+
+def test_an_application_measured_by_date_gets_the_day(tmp_path):
+    calendar, card = approved(tmp_path, release_by="date")
+    a_night(calendar, {card.id: calendar.at(1)})
+    found = calendar.cards.get(card.id)
+    assert (found.release_version, found.release_day) == (None, calendar.today)
+
+
+def test_a_mark_changes_nothing_that_it_should_not(tmp_path, caplog):
+    calendar, card = approved(tmp_path)
+    a_night(calendar, {card.id: card.created_at - timedelta(seconds=1)})  # from before this card: another database
+    assert calendar.cards.get(card.id).release_version is None
+
+    def fail(app, version):
+        raise CopyError("git_failed")
+
+    a_night(calendar, {card.id: calendar.at(1)}, update=fail)  # the old copy says nothing about today
+    assert calendar.cards.get(card.id).release_version is None
+    calendar.cards.set_release(card.id, version="7.0")  # what the owner wrote stays
+    a_night(calendar, {card.id: calendar.at(1)})
+    assert calendar.cards.get(card.id).release_version == "7.0"
+
+
+def test_marks_that_cannot_be_read_do_not_stop_the_night(tmp_path, caplog):
+    calendar, card = approved(tmp_path)
+
+    def fail(app, version):
+        raise CopyError("marks_unread")
+
+    report = night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30),
+                   update_code=lambda app, version: None, marks_of=fail)
+    assert report.failed == () and "releases not recognised: app demo-shop, marks_unread" in caplog.text

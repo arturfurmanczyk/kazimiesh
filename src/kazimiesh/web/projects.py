@@ -49,7 +49,7 @@ class Waiting:
     """A problem without a card, and why it has none."""
 
     problem: Problem
-    why: str  # paused, next, quiet, budget, cards_full, resting, week_full, manual, rejected
+    why: str  # paused, next, quiet, no_new_data, budget, cards_full, resting, week_full, manual, rejected
     day: date | None = None  # when it may be looked at again
 
 
@@ -171,7 +171,9 @@ class Projects:
         ranked = [problem.id for problem in self._queue.top(app_id, _EVERY)]
         queued = {problem.id: problem for problem in stored if problem.state == ProblemState.QUEUED}
         waiting = self._reasons(app_id, [queued[found] for found in ranked if found in queued], now)
-        waiting += [Waiting(problem, "quiet") for found, problem in queued.items() if found not in ranked]
+        unchanged = self._queue.without_new_data(app_id)
+        waiting += [Waiting(problem, "no_new_data" if found in unchanged else "quiet")
+                    for found, problem in queued.items() if found not in ranked]
         waiting += [Waiting(problem, str(problem.state)) for problem in stored if problem.state != ProblemState.QUEUED]
         return waiting
 

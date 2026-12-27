@@ -179,3 +179,19 @@ def test_another_fix_is_asked_for_only_when_nothing_is_open(store, conn):
         store.ask_again(1, NOW)  # once is enough until the workshop has answered
     with pytest.raises(NotAllowed):
         store.ask_again(add_card(conn, name="other", decision=None).id, NOW)
+
+
+def test_a_mark_in_the_code_does_not_cross_a_release_of_the_service_itself(store, conn):
+    save(store)
+    go(store, Step.MERGING)
+    cards = cards_of(conn)
+    assert cards.recognise_releases("demo-shop", {1: NOW}, "1.5.0", NOW.date()) == []
+    assert cards.get(1).release_version is None
+
+
+def test_a_mark_records_a_change_that_the_owner_released(store, conn):
+    save(store)
+    cards = cards_of(conn)
+    assert cards.recognise_releases("other-app", {1: NOW}, "1.5.0", NOW.date()) == []
+    assert cards.recognise_releases("demo-shop", {1: NOW}, "not a version", NOW.date()) == [1]
+    assert (cards.get(1).release_version, cards.get(1).release_day) == (None, NOW.date())

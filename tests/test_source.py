@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from kazimiesh.source import CopyError, reference, update
+from kazimiesh.source import CopyError, marked_cards, reference, update
 
 
 def git(folder, *words):
@@ -120,3 +120,61 @@ def test_ssh_gets_the_given_command(remote, tmp_path):
 
 def test_a_tag_may_have_another_form():
     assert reference("2.0", "release/{version}") == "refs/tags/release/2.0"
+
+
+def mark(remote, *lines, name="Change"):
+    git(remote, "commit", "-q", "--allow-empty", "-m", "\n".join([name, "", *lines]))
+    return git(remote, "rev-parse", "HEAD")
+
+
+def test_the_marks_of_the_version_that_runs_are_found(remote, tmp_path):
+    copy = tmp_path / "copy"
+    mark(remote, "Kazimiesh-Card: demo-shop/3")
+    mark(remote, "* one", "", "  kazimiesh-card: demo-shop/4  ", "Kazimiesh-Card: demo-shop/5", name="Squashed")
+    git(remote, "tag", "v1.2")
+    mark(remote, "Kazimiesh-Card: demo-shop/6")
+    git(remote, "tag", "v1.3")
+    update(copy, str(remote), "1.2", "v{version}")
+    found = marked_cards(copy, "demo-shop", "1.2")
+    assert set(found) == {3, 4, 5} and all(moment.tzinfo for moment in found.values())
+    update(copy, str(remote), "1.1", "v{version}")  # the older version is back
+    assert marked_cards(copy, "demo-shop", "1.1") == {}
+
+
+def test_only_a_whole_line_for_this_application_is_a_mark(remote, tmp_path):
+    copy = tmp_path / "copy"
+    mark(remote, "Kazimiesh-Card: other-app/3", "See Kazimiesh-Card: demo-shop/4", "Kazimiesh-Card: demo-shop/5 no",
+         "Kazimiesh-Card: demo-shop/0", "Kazimiesh-Card: demo-shop/99999999999999999999999", "Kazimiesh-Card: 6")
+    git(remote, "tag", "v1.2")
+    update(copy, str(remote), "1.2", "v{version}")
+    assert marked_cards(copy, "demo-shop", "1.2") == {}
+
+
+def test_a_card_marked_twice_has_the_moment_of_the_newest_commit(remote, tmp_path):
+    copy = tmp_path / "copy"
+    for day in ("2026-01-05", "2026-01-03"):
+        env_commit(remote, day)
+    git(remote, "tag", "v1.2")
+    update(copy, str(remote), "1.2", "v{version}")
+    assert marked_cards(copy, "demo-shop", "1.2")[3].date().isoformat() == "2026-01-05"
+
+
+def env_commit(remote, day):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_COMMITTER_DATE": f"{day}T12:00:00Z", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    subprocess.run(["git", "-C", str(remote), "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q",
+                    "--allow-empty", "-m", "Change\n\nKazimiesh-Card: demo-shop/3"], check=True, env=env)
+
+
+def test_on_a_branch_the_commit_that_runs_decides(remote, tmp_path):
+    """The branch may be ahead of what is deployed."""
+    copy = tmp_path / "copy"
+    before = mark(remote, "nothing")
+    after = mark(remote, "Kazimiesh-Card: demo-shop/3")
+    git(remote, "branch", "live")
+    update(copy, str(remote), before, "v{version}", branch="live")
+    assert marked_cards(copy, "demo-shop", before) == {}
+    assert set(marked_cards(copy, "demo-shop", after)) == {3}
+    assert set(marked_cards(copy, "demo-shop", None)) == {3}  # it reports no commit: the branch is all there is
+    with pytest.raises(CopyError):
+        marked_cards(copy, "demo-shop", "a" * 40)  # not in the copy

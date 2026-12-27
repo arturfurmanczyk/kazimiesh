@@ -69,3 +69,8 @@ def test_promise_is_written_in_the_unit_of_the_problem(cards, conn):
     for number, target, wanted in ((20, 0.5, "0.5 errors per day"), (21, 1.5, "1.5 calls per item")):
         card = cards.create("demo-shop", draft(number, promise=Promise(target)), NOW)
         assert wanted in cards.work_order(card.id)
+
+
+def test_the_order_gives_the_mark_that_the_night_looks_for(cards):
+    text = order(cards)
+    assert "\nKazimiesh-Card: demo-shop/1\n" in text and "commit message" in outside_blocks(text)

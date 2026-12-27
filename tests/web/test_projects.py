@@ -175,6 +175,7 @@ def test_a_queued_problem_waits_for_the_weekly_diagnosis(screen):
 
 @pytest.mark.parametrize("case, words", [
     ("quiet", "Not enough errors"),
+    ("no_new_data", "records more about it"),
     ("cards_full", "as many cards"),
     ("budget", "monthly limit"),
     ("resting", "no card"),
@@ -195,6 +196,11 @@ def test_a_queued_problem_says_why_it_waits(tmp_path, case, words):
     if case == "quiet":
         screen.conn.execute("DELETE FROM covered_days")
         screen.fetched(errors=0)
+    if case == "no_new_data":
+        screen.conn.execute(
+            "INSERT INTO cards (app_id, problem_id, kind, evidence, fix, risk, status, created_at, release_day)"
+            " VALUES ('demo-shop', ?, 'needs_data', 'e', 'f', 'low', 'closed', '2026-03-01T05:00:00Z', ?)",
+            (problem, screen.clock().date().isoformat()))
     if case == "cards_full":
         screen.card("my-app")
     if case == "budget":

@@ -12,8 +12,8 @@ A self-hosted service that watches your applications, finds out why things fail,
 2. Every night the service fetches them over SSH, groups the errors into problems and ranks them.
 3. Once a week a model with read-only access to a copy of the source code looks for the cause and writes a card: evidence, cause, proposed fix, risk, expected result.
 4. You approve or reject the card in a web panel. Its home page lists the applications of the settings file; each has a page with its cards, problems without a card, downloads, runs, costs and settings. There you can also pause an application. Applications are added in the settings file.
-5. An approved card becomes a work order for the coding tool of your choice. Or, where you switched the workshop on, the service writes the fix itself, tests it and has a second model review it, and you decide about the finished change.
-6. You tell the panel which version or day released the change (the service knows it for its own releases), and it compares the numbers before and after.
+5. An approved card becomes a work order for the coding tool of your choice. It holds a line for the commit message, `Kazimiesh-Card: my-app/7`; with `code_remote`, the service finds it in the version that runs and records the release itself. Or, where you switched the workshop on, the service writes the fix itself, tests it and has a second model review it, and you decide about the finished change.
+6. The service compares the numbers before and after the release. Without that line, you tell the panel which version or day released the change. A card that only asked to record more is closed instead, and its problem is diagnosed again once it comes back.
 
 ## Try the demo
 
@@ -195,6 +195,7 @@ With the full loop, stop and start `releases` together with `service`. To go bac
 - **A password or token written in an ordinary source file is sent to the model provider.** Files that are secret by their name, such as `.env` and keys, are never read.
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.
 - A card that is approved and never released stays in repair; the panel says so after 60 days.
+- A release is recognised only from the line in the commit message. A commit that was taken back later still counts as released; then the numbers say that it did not help.
 - Only databases of the two schemas before are converted. An older one is refused: begin with a new one.
 - What happened before an update was not written down: such cards show as "not recorded" under the engine version.
 - After a restore, the panel knows only the releases that the copy holds. Take no change back before you have checked what runs.
