@@ -27,6 +27,7 @@ from kazimiesh.core.version import engine_version
 
 DAYS = 35  # as other applications are asked for
 _KEPT_DAYS = 92
+_REST = timedelta(minutes=1)  # after a file that did not open
 MOST_KINDS = 500  # of errors on one day; more are counted as one
 _PACKAGE = Path(__file__).resolve().parents[1]
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -37,7 +38,10 @@ _LONG_NUMBER = re.compile(r"[0-9]{7}")
 _DONE = ("no_data", "too_small", "budget_reached", "own_budget_reached")
 # Of the workshop: only what is its own fault. Whether a fix was any good is no signal of this kind.
 _WORKSHOP = ("tester_unavailable", "tester_failed", "workshop_failed", "git_failed", "cost_not_written",
-             "interrupted", "copy_unreadable")
+             "copy_unreadable", "copy_exists", "commit_changed", "not_a_full_commit", "link_in_path", "bad_request")
+
+# An end that was ordered, by a new version or by the owner, is no failure.
+_NOT_ORDERED = "NOT ({} IS NULL AND reason IS 'interrupted')"
 
 _TABLES = """
 CREATE TABLE IF NOT EXISTS errors (
@@ -58,9 +62,13 @@ class OwnErrors:
     def __init__(self, database: Path, clock: Callable[[], datetime]) -> None:
         self._path = path_of(database)
         self._clock = clock
+        self._failed_at: datetime | None = None
 
     def count(self, error_type: str, module: str, location: str = "") -> None:
-        day = self._clock().astimezone(UTC).date().isoformat()
+        now = self._clock()
+        day = now.astimezone(UTC).date().isoformat()
+        if self._failed_at is not None and abs(now - self._failed_at) < _REST:
+            return
         try:
             with self._open() as conn:
                 known = conn.execute("SELECT 1 FROM errors WHERE (day, error_type, module, location) = (?, ?, ?, ?)",
@@ -70,7 +78,10 @@ class OwnErrors:
                     error_type, module, location = "too_many_kinds", "kazimiesh", ""
                 conn.execute("INSERT INTO errors VALUES (?, ?, ?, ?, 1) ON CONFLICT DO UPDATE SET count = count + 1",
                              (day, error_type, module, location))
-        except (sqlite3.Error, OSError):
+            self._failed_at = None
+        except (sqlite3.OperationalError, OSError):
+            self._failed_at = now  # who logs an error must not wait each time
+        except sqlite3.Error:
             pass
 
     def started(self, name: str) -> None:
@@ -112,7 +123,7 @@ class OwnErrors:
     def _open(self) -> Iterator[sqlite3.Connection]:
         if not self._path.exists():
             os.close(os.open(self._path, os.O_WRONLY | os.O_CREAT, 0o600))
-        conn = sqlite3.connect(self._path, timeout=2, isolation_level=None)
+        conn = sqlite3.connect(self._path, timeout=0.2, isolation_level=None)
         try:
             conn.execute("BEGIN IMMEDIATE")
             for statement in _TABLES.split(";"):
@@ -122,6 +133,10 @@ class OwnErrors:
             conn.execute("DELETE FROM errors WHERE day < ?", ((today - timedelta(days=_KEPT_DAYS)).isoformat(),))
             yield conn
             conn.execute("COMMIT")
+        except sqlite3.DatabaseError as error:
+            if error.sqlite_errorcode & 0xFF in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+                os.replace(self._path, f"{self._path}.damaged")  # the next count begins a new one
+            raise
         finally:
             conn.close()
 
@@ -134,6 +149,8 @@ class CountErrors(logging.Handler):
         self._errors = errors
 
     def emit(self, record: logging.LogRecord) -> None:
+        if not getattr(record, "counted", True):
+            return  # the caller knows that this is no failure, or that it is counted elsewhere
         try:
             error = (record.exc_info or sys.exc_info())[1]
             module, location = _place(error, record)
@@ -197,10 +214,12 @@ def _runs(conn: sqlite3.Connection, first: date, last: date) -> Iterator[tuple[s
         yield day, "signals.fetch", _code(error)
     for day, job, ended, failure in rows("started_at", "job, finished_at, failure FROM runs WHERE 1"):
         yield day, f"job.{job}", _code(failure if ended else "cut_off")
-    for day, reason, ended in rows("started_at", "reason, ended_at FROM diagnoses WHERE 1"):
+    for day, reason, ended in rows("started_at", "reason, ended_at FROM diagnoses"
+                                   f" WHERE {_NOT_ORDERED.format('ended_at')}"):
         made = reason is not None and reason.startswith("card_")
         yield day, "diagnosis.run", None if made else _code(reason or (None if ended else "cut_off"))
-    for day, reason, ended in rows("started_at", "reason, finished_at FROM repairs WHERE 1"):
+    for day, reason, ended in rows("started_at", "reason, finished_at FROM repairs"
+                                   f" WHERE {_NOT_ORDERED.format('finished_at')}"):
         code = _code(reason) if ended else "cut_off"
         ours = code is not None and (code in ("cut_off", *_WORKSHOP) or code.startswith("model_"))
         yield day, "workshop.repair", code if ours else None

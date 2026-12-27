@@ -7,7 +7,7 @@ from kazimiesh.core.types import CardDraft, CardKind, Confidence, Problem, Probl
 from kazimiesh.core.words import say
 from kazimiesh.diagnosis.code import CodeError, CodeReader, canonical, visible, without_line
 from kazimiesh.diagnosis.measure import highest_promise, least_possible
-from kazimiesh.diagnosis.risk import decide_risk
+from kazimiesh.diagnosis.risk import decide_risk, files_named
 from kazimiesh.diagnosis.tools import ReadingTools
 
 ANSWER_TOOLS = frozenset({"propose_fix", "ask_for_data"})
@@ -45,8 +45,10 @@ def card_from_answer(
     files = list(places)
     opinion = _choice(fields, "risk", Risk)
     if name == "ask_for_data":
-        record = _proposal(_text(fields, "record"), app, files, language)
-        risk = _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion, language)
+        record = _text(fields, "record")
+        closed = _own_closed(problem, app, reader, files, [record])
+        record = say(language, "closed.own") if closed else record
+        risk = Risk.HIGH if closed else _risk(problem, app, reader, files, [record], fields["changes_existing_test"], opinion, language)
         return CardDraft(
             problem.id, CardKind.NEEDS_DATA, evidence, None, None, None,
             _with_files(record, places, language), risk, None, language,
@@ -54,9 +56,10 @@ def card_from_answer(
 
     cause, fix = _text(fields, "cause"), _text(fields, "fix")
     path, line = _cause(fields["cause_path"], fields["cause_line"], reader, tools)
-    fix = _proposal(fix, app, [path, *files], language)
+    closed = _own_closed(problem, app, reader, [path, *files], [fix])
+    fix = say(language, "closed.own") if closed else fix
     promise = _promise(fields["promise"], value, problem.key.kind)
-    risk = _risk(
+    risk = Risk.HIGH if closed else _risk(
         problem, app, reader, [path, *files], [cause, fix], fields["changes_existing_test"], opinion, language
     )
     return CardDraft(
@@ -70,9 +73,8 @@ def card_without_cause(
 ) -> CardDraft:
     """The card for a diagnosis that ended without a confirmed cause. Written by code, not by the model."""
     record = say(language, f"record.{problem.key.kind}")
-    place = without_line(problem.key.code_location or "")
-    if app.own and place and is_closed(place, app):
-        record = say(language, "closed.own")
+    closed = _own_closed(problem, app, reader, [], [])
+    record = say(language, "closed.own") if closed else record
     return CardDraft(
         problem_id=problem.id,
         kind=CardKind.NEEDS_DATA,
@@ -81,21 +83,24 @@ def card_without_cause(
         cause_location=None,
         confidence=None,
         fix=f"{record} {say(language, 'record.no_personal')}",
-        risk=_risk(problem, app, reader, [], [], False, Risk.LOW, language),
+        risk=Risk.HIGH if closed else _risk(problem, app, reader, [], [], False, Risk.LOW, language),
         promise=None,
         language=language,
     )
 
 
-def _proposal(text: str, app: AppSettings, files: list[str], language: str) -> str:
-    """In a closed part of itself Kazimiesh only reports a failure and its place: what the model would
-    change there does not reach the card."""
-    return say(language, "closed.own") if app.own and any(is_closed(path, app) for path in files) else text
+def _own_closed(problem: Problem, app: AppSettings, reader: CodeReader, files: list[str], texts: list[str]) -> bool:
+    """Whether this is about a closed part of Kazimiesh itself. Then the card only reports the failure and
+    its place: what the model would change there does not reach it. It cannot get around this by naming
+    another file, for the measured place and the files in its text count too."""
+    if not app.own:
+        return False
+    named = files_named(reader, texts)
+    place = without_line(problem.key.code_location or "")
+    return named is None or any(is_closed(path, app) for path in (*files, *named, *([place] if place else [])))
 
 
 def _risk(problem, app, reader, files, texts, changes_test, opinion, language) -> Risk:
-    if app.own and any(is_closed(path, app) for path in files):
-        return Risk.HIGH
     if problem.key.code_location:
         # Written by the application, so it may lie outside the code: read it as a text.
         texts = [*texts, problem.key.code_location]

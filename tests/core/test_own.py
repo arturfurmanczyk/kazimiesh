@@ -62,7 +62,7 @@ def test_nothing_can_be_switched_on_for_itself(more):
         load(OWN % more)
 
 
-@pytest.mark.parametrize("apps", [(OWN % "", SHOP), (OWN % "", OWN.replace("id: kazimiesh", "id: other") % "")])
+@pytest.mark.parametrize("apps", [(OWN % "", SHOP), (OWN % "", SHOP, SHOP.replace('demo-shop', 'x'))])
 def test_it_is_one_and_stands_last(apps):
     with pytest.raises(SettingsError, match="last"):
         load(*apps)
@@ -90,3 +90,8 @@ def test_an_old_copy_of_its_code_is_known_too(tmp_path):
     gate.parent.mkdir(parents=True)
     gate.write_text("")
     assert is_own_code(tmp_path)
+
+
+def test_its_id_is_fixed_so_that_a_new_name_gives_no_new_limits():
+    with pytest.raises(SettingsError, match="id"):
+        load(OWN.replace("id: kazimiesh", "id: other") % "")

@@ -8,6 +8,7 @@ switched on.
 import logging
 import sqlite3
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -88,6 +89,8 @@ class ReleasePart:
     def _finish(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for commit in self._store.unfinished(app.id):
             view = self._store.view(app.id, commit)
+            if is_own_code(view.material.path):  # merged by a version that did not look: it goes back
+                app = replace(app, release=replace(app.release, enabled=False))
             # What stops it does not wait.
             if (view.put_off_at and self._clock() - view.put_off_at < _PUT_OFF and app.release.enabled
                     and view.answer != Order.REJECT):

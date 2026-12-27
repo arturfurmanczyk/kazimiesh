@@ -3,6 +3,7 @@
 import json
 import logging
 import sqlite3
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
@@ -79,11 +80,12 @@ def test_the_work_of_the_service_is_counted_without_a_name(place):
 def test_a_bad_fix_is_no_failure_of_the_service(place):
     place.conn.execute("PRAGMA foreign_keys = OFF")
     at = utc_text(NOW - timedelta(days=1))
-    for reason, finished in (("ready", at), ("tests_fail", at), ("review_rejected", at), ("tester_failed", at), ("interrupted", None)):
+    for reason, finished in (("ready", at), ("tests_fail", at), ("review_rejected", at), ("tester_failed", at), ("bad_request", at),
+                             ("interrupted", None), (None, None)):
         place.add("repairs", card_id=1, order_id=0, started_at=at, finished_at=finished, reason=reason)
     for step in ("merging", "merged", "deployed", "healthy", "rolled_back", "failed"):
         place.add("release_steps", change_id=1, step=step, recorded_at=at)
-    assert place.rows() == {("workshop.repair", None): 3, ("workshop.repair", "tester_failed"): 1, ("workshop.repair", "cut_off"): 1,
+    assert place.rows() == {("workshop.repair", None): 3, ("workshop.repair", "tester_failed"): 1, ("workshop.repair", "bad_request"): 1, ("workshop.repair", "cut_off"): 1,
                             ("release.run", None): 2, ("release.run", "release_failed"): 1}
 
 
@@ -172,3 +174,35 @@ def test_it_is_collected_like_any_other(place):
     app = AppSettings("kazimiesh", "Kazimiesh", None, "x", own=True)
     result = collect(place.conn, app, SqliteSignals(place.conn), lambda: export(place.conn, place.errors, app.id, NOW), NOW)
     assert (result.error, result.row_count, result.rejected) == (None, 1, 0)
+
+
+def test_a_diagnosis_that_was_told_to_stop_is_no_failure(place):
+    at = utc_text(NOW - timedelta(days=1))
+    place.add("diagnoses", app_id=SECRET, problem_id=1, slot=at, started_at=at, reason="interrupted")
+    assert place.rows() == {}
+
+
+def test_what_is_counted_elsewhere_is_not_counted_twice(place, log):
+    log.error("week stopped by the budget", extra={"counted": False})
+    assert place.errors_of() == []
+
+
+def test_a_damaged_file_is_put_aside_and_counting_goes_on(place):
+    path_of(place.database).write_text("this is no database, whatever its name says" * 50)
+    place.errors.count("x", "y")
+    place.errors.count("ValueError", "kazimiesh.x")
+    assert [row.error_type for row in place.errors_of()][-1] == "ValueError"
+
+
+def test_a_locked_file_does_not_hold_up_the_work(place):
+    lock = sqlite3.connect(path_of(place.database), isolation_level=None)
+    lock.execute("BEGIN IMMEDIATE")
+    began = time.monotonic()
+    for _ in range(20):
+        place.errors.count("x", "y")
+    assert time.monotonic() - began < 1
+    lock.execute("ROLLBACK")
+    lock.close()
+    place.now += timedelta(minutes=2)
+    place.errors.count("x", "y")
+    assert len(place.errors_of()) == 1

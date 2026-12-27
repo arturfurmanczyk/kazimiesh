@@ -324,7 +324,7 @@ def test_closed_paths_and_all_below_them(path, closed):
     assert not is_closed(path, one_app())
 
 
-@pytest.mark.parametrize("wrong", ["db", ["/db"], ["db/"], ["a\\b"], [""], ["../db"]])
+@pytest.mark.parametrize("wrong", ["db", ["/db"], ["db/"], ["a\\b"], [""], ["../db"], ["**/*.sql"], ["db/**"]])
 def test_a_closed_path_that_could_never_fit_is_refused(wrong):
     with pytest.raises(SettingsError, match="closed_paths"):
         one_app(closed_paths=wrong)

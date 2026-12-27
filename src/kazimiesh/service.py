@@ -474,13 +474,15 @@ def _finish(conn: sqlite3.Connection, run_id: int, now: datetime, failure: str |
 
 
 def _report(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime, failure: str) -> None:
+    known = {"counted": False}  # the table of the runs has it
     if failure in BUDGET_STOPS:
         _log.error("%s stopped by the budget: %s; after raising the limit run: python -m kazimiesh week",
-                   job, failure)
+                   job, failure, extra=known)
     elif len(_tries(conn, job, settings, now)) < MOST_TRIES:
         _log.warning("%s not done: %s; tried again in an hour", job, failure)
     else:
-        _log.error("%s not done: %s; given up until the next time after %d tries", job, failure, MOST_TRIES)
+        _log.error("%s not done: %s; given up until the next time after %d tries", job, failure, MOST_TRIES,
+                   extra=known)
 
 
 def _forget(conn: sqlite3.Connection, run_id: int) -> None:
@@ -576,7 +578,7 @@ class Scheduler:
                 self._child.terminate()  # asked to stop while it was starting
             status = self._child.wait()
             if status not in (OK, BUSY) and not self._stopping.is_set():
-                _log.error("%s ended with status %d", job, status)
+                _log.error("%s ended with status %d", job, status, extra={"counted": status != FAILED})
                 self._paused[job] = self._clock() + _AFTER_FAILURE
 
 

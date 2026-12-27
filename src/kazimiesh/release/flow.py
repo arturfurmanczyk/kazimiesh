@@ -175,6 +175,8 @@ class Releases:
                 if self._paused():
                     return Result(None, Code.PAUSED)  # nothing is decided either
                 reason = self._automatic.judge(change, files, self._repository.patch(change.base_commit, commit))
+            if last and reason == Code.CLOSED_PATH:  # closed since the merge: it would hold up all others
+                return self._stop(change, reason)
             if reason:
                 return Result(None, reason)
             if self._paused():

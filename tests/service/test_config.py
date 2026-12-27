@@ -2,6 +2,7 @@ import logging
 import os
 import sqlite3
 import stat
+import sys
 from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 from pathlib import Path
@@ -291,3 +292,21 @@ def test_only_an_end_that_nobody_ordered_is_counted(tmp_path, ending, counted):
 def test_without_its_own_entry_nothing_is_counted(tmp_path):
     config = service.load_config(environment(tmp_path))
     assert service._count_errors(config, clock) is None and not (tmp_path / "kazimiesh.db.own").exists()
+
+
+def test_a_job_that_wrote_its_result_is_not_counted_again(watching, tmp_path):
+    config = service.load_config(watching)
+    errors = service._count_errors(config, clock)
+    connect(config.database).close()
+    ends = {"status": service.FAILED}
+    scheduler = service.Scheduler(config, lambda job: [sys.executable, "-c", f"raise SystemExit({ends['status']})"], clock)
+    scheduler.run_due()
+    conn = connect(config.database)
+    service._report(conn, "week", config.settings, clock(), "budget_reached")
+    conn.close()
+    today = clock().date()
+    assert errors.between(today, today) == []
+    ends["status"] = service.WRONG_CONFIGURATION
+    scheduler._paused.clear()
+    scheduler.run_due()
+    assert errors.between(today, today)

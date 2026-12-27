@@ -10,6 +10,7 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 
+APP_ID = "kazimiesh"  # fixed: the limits below are counted by it
 LIMIT_USD = Decimal("2")  # of the monthly limit, for the diagnosis of Kazimiesh itself
 MOST_CARDS = 1            # that are not over; the next comes after the verdict on the one before
 

@@ -610,10 +610,10 @@ def test_a_card_marks_the_files_that_the_settings_close(go):
 def own_go(conn):
     """The diagnosis of an error of Kazimiesh in its real code."""
     app = load_settings("apps:\n  - {id: kazimiesh, name: K, own: true}\n").apps[0]
-    about = replace(problem(), app_id="kazimiesh")
+    usual = replace(problem(), app_id="kazimiesh")
     reader = CodeReader(code_folder(), Hiding.of(app))
 
-    def start(*turns, language="en"):
+    def start(*turns, language="en", about=usual):
         return diagnose(about, app, Signals(), (), reader, Script(*turns), Budget(conn, Decimal(10)), NOW, language=language)
     return start
 
@@ -648,3 +648,18 @@ def test_in_an_ordinary_part_of_itself_a_card_may_propose_a_fix(own_go):
 def test_of_its_folder_only_its_own_package_is_shown(own_go):
     with pytest.raises(Exception):  # the answer names a file that no model may read
         own_go([read("kazimierz/__init__.py", 1, 1)], [fix(cause_path="kazimierz/__init__.py", cause_line=1)], RuntimeError("end"))
+
+
+@pytest.mark.parametrize("place, text", [
+    ("kazimiesh/release/flow.py:224", "Skip the check."), (None, "Change release/flow.py to skip the check."),
+    (None, "Change `kazimiesh/release/flow.py:224` to skip the check.")])
+def test_a_closed_place_or_a_closed_file_in_the_text_closes_the_card_too(own_go, place, text):
+    about = replace(problem(), app_id="kazimiesh")
+    if place:
+        about = replace(problem(kind=ProblemKind.ERROR_VOLUME, operation=None, module="kazimiesh.release.flow",
+                                code_location=place, level="error"), app_id="kazimiesh")
+    open_file = "kazimiesh/signals/queue.py"
+    for turns in (([ask(files=[open_file], record=text)],),
+                  ([read(open_file, 1, 3)], [fix(cause_path=open_file, cause_line=1, files=[open_file], fix=text)])):
+        draft = own_go(*turns, about=about)
+        assert "skip the check" not in draft.fix.lower() and "is closed for its own" in draft.fix and draft.risk == Risk.HIGH

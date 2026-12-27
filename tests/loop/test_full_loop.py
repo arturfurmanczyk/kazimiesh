@@ -458,3 +458,19 @@ def test_kazimiesh_does_not_release_itself(world, monkeypatch):
         patch.setattr("kazimiesh.releases.is_own_code", lambda folder: folder == world.view.material.path)
         assert world.release() == [] and world.view.code == "own_code"
     assert world.server.running == world.shop.main() == world.base
+
+
+def test_a_path_closed_after_the_merge_takes_the_change_back_from_main(world, monkeypatch):
+    """Otherwise it would stay on main and hold up all other releases."""
+    put_off(world, monkeypatch)
+    world.release()
+    world.set_app(closed_paths=world.view.change.files)
+    assert world.release(minutes=10)[-1] == Step.ROLLED_BACK and world.view.code == "closed_path"
+    assert world.server.running == world.base
+
+
+def test_its_own_change_that_an_older_version_merged_is_taken_back(world, monkeypatch):
+    put_off(world, monkeypatch)
+    world.release()
+    monkeypatch.setattr("kazimiesh.releases.is_own_code", lambda folder: True)
+    assert world.release(minutes=1)[-1] == Step.ROLLED_BACK and world.server.running == world.base

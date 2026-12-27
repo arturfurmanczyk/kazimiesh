@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from kazimiesh.core.own import Part, part_of
+from kazimiesh.core.own import APP_ID, Part, part_of
 
 
 class SettingsError(ValueError):
@@ -225,7 +225,8 @@ def is_sensitive(path: str, app: AppSettings) -> bool:
 
 def is_closed(path: str, app: AppSettings) -> bool:
     """Whether no change to this path may be written or released, whoever says yes: for one, because the
-    server refuses to deploy it. A pattern fits a whole path from the root, and closes all below it. Of Kazimiesh itself all is closed that `core.own` does not open."""
+    server refuses to deploy it. A pattern fits a whole path from the root, and closes all below it.
+    Of Kazimiesh itself all is closed that `core.own` does not open."""
     if app.own:
         return part_of(path) == Part.CLOSED
     parts = _normalise(path).split("/")
@@ -249,10 +250,10 @@ def is_git_name(name: str) -> bool:
 def _own(data: dict, where: str) -> AppSettings:
     """Kazimiesh itself. Its data and its code are at hand, and nothing about it can be switched on."""
     data = _mapping(data, where, required=("id", "name", "own"), optional=("expected_codes",))
-    if not _APP_ID.fullmatch(_text(data["id"], f"{where}.id")):
-        raise SettingsError(f"{where}.id: expected [a-z][a-z0-9-]{{0,39}}")
+    if data["id"] != APP_ID:
+        raise SettingsError(f"{where}.id: expected {APP_ID} beside own: true")
     return AppSettings(
-        id=data["id"], name=_text(data["name"], f"{where}.name"), source=None, code_path="", own=True,
+        id=APP_ID, name=_text(data["name"], f"{where}.name"), source=None, code_path="", own=True,
         release_by="date",  # its version is a number made of the code, which nobody knows by heart
         visible_paths=("kazimiesh",),  # beside it stand the packages of others
         expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
@@ -317,7 +318,7 @@ def _app(data: object, where: str) -> AppSettings:
         release_by=release_by,
         expected_codes=_texts(data.get("expected_codes", []), f"{where}.expected_codes"),
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
-        closed_paths=_paths(data.get("closed_paths", []), f"{where}.closed_paths"),
+        closed_paths=_closed(data.get("closed_paths", []), f"{where}.closed_paths"),
         autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
         workshop=_workshop(data.get("workshop", {}), f"{where}.workshop"),
         release=release,
@@ -431,6 +432,13 @@ def _paths(value: object, where: str, *, patterns: bool = True) -> tuple[str, ..
             raise SettingsError(f"{where}: expected paths from the root of the code, such as docs/notes")
         if not patterns and any(char in path for char in "*?"):
             raise SettingsError(f"{where}: expected full paths, without patterns")
+    return paths
+
+
+def _closed(value: object, where: str) -> tuple[str, ...]:
+    paths = _paths(value, where)
+    if any("**" in path for path in paths):  # it would pass over what lies at the root
+        raise SettingsError(f"{where}: write *.sql, which fits in every folder, and not **/*.sql")
     return paths
 
 

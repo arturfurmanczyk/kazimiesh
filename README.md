@@ -179,7 +179,7 @@ Add this as the last application:
     own: true
 ```
 
-It takes no other key except `expected_codes`. No key, port or command on the server is needed: the service counts from its own database how its downloads, runs, diagnoses, repairs and releases ended. Exceptions, and ends that nobody ordered, are counted in a small file beside the database, `kazimiesh.db.own`, which a backup does not hold and an older version passes over. Only numbers, codes, and names and places from its own code are kept, never the name of an application or the message of an exception. `python -m kazimiesh export` prints it.
+The `id` is always `kazimiesh`, and no other key except `expected_codes` is taken. No key, port or command on the server is needed: the service counts from its own database how its downloads, runs, diagnoses, repairs and releases ended. Exceptions, and ends that nobody ordered, are counted in a small file beside the database, `kazimiesh.db.own`, which a backup does not hold and an older version passes over. Only numbers, codes, and names and places from its own code are kept, never the name of an application or the message of an exception. `python -m kazimiesh export` prints it.
 
 These rules are in the code (`core/own.py`) and in no setting:
 
@@ -259,7 +259,7 @@ Do it in this order, and begin with the workshop alone. Add to the application i
 `reviewer_model` (default `claude-opus-5-6`) stands beside `author_model` (default: `model`) and must be another one; see [Models](#models). All count towards `monthly_limit_usd`; the workshop and the diagnosis share that limit and never run at the same time.
 
 - With `code_path`, the folder must now be the root of a git repository, on the commit that you want changes built on. Keep it up to date, or use `code_remote`. That copy stands at the version that runs, so a fix can only be released while the main version holds nothing that is not deployed yet: a change made on an old commit is refused when it no longer joins cleanly.
-- `closed_paths: ["*.sql", composer.lock]`, beside `sensitive_paths`, names what your server refuses to deploy, such as migrations or locked dependencies. The models may read these files. The workshop does not write them and the release part does not merge them, whoever approved the change. Without this setting such a change fails only on the server, after the merge. The setting knows paths, not contents.
+- `closed_paths: ["*.sql", composer.lock]`, beside `sensitive_paths`, names what your server refuses to deploy, such as migrations or locked dependencies. The models may read these files. The workshop does not write them and the release part does not merge them, whoever approved the change. Without this setting such a change fails only on the server, after the merge. A path closed after the merge takes the change back from main. Write `*.sql`, which fits in every folder; `**` is refused. The setting knows paths, not contents.
 - The **tester** must run first; see [Isolation](#isolation).
 - The release part reads four more files in `secrets/`, each a private key without passphrase: `deploy_key`, `health_key`, `rollback_key` and `push_key`. The first three get a forced command each on your server, as in step 3 above; what these commands must do stands at the top of `src/kazimiesh/release/connector.py`. `push_key` may write to that one repository. `known_hosts` must also hold the git server.
 

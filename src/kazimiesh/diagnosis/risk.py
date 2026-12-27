@@ -67,6 +67,16 @@ def decide_risk(
     return max(Risk.LOW, opinion, key=_ORDER.index)
 
 
+def files_named(reader: CodeReader, texts: Iterable[str]) -> set[str] | None:
+    """The files that texts name, however loosely; None when this cannot be told."""
+    index, named = reader.index(), set()
+    for found in (*map(index.meant, _paths_in(texts)), *map(index.module, _names_in(texts))):
+        if found is None:
+            return None
+        named.update(found)
+    return named
+
+
 def _prose(word: str, language: str) -> bool:
     """Say whether this is a word of Polish text, such as "błąd/wyjątek", and no file."""
     return (language == "pl" and not _FILE_END.search(word)
