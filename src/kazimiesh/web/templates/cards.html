@@ -7,6 +7,7 @@
       <a href="/cards/{{ item.card.id }}{% if item.finished %}/changes/{{ item.finished.change.commit }}{% endif %}">
         <strong>{{ item.title }}</strong>
         <span>{{ item.draft.evidence }}</span>
+        {% if status == "in_repair" and item.card.release_version %}<span>{{ t("release.waits_version", version=item.card.release_version) }}</span>{% elif status == "in_repair" and item.card.release_day %}<span>{{ t("release.waits_day", day=item.dates.release_day) }}</span>{% endif %}
         {% if item.waited %}<span class="reminder">{{ t(item.reminder, days=item.waited) }}</span>{% endif %}
         {% if item.record.result %}<span>{{ t("result.title") }}: {{ t("verdict." ~ item.record.result.verdict) }}</span>{% endif %}
         <small>{% if item.draft.kind == "needs_data" %}{{ t("card.needs_data") }} · {% endif %}{{ t("card.risk") }}: {{ t("level." ~ item.draft.risk) }}</small>

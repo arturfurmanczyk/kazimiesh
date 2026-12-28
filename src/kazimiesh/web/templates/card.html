@@ -9,6 +9,9 @@
   {% if finished %} · <a href="/cards/{{ card.id }}/changes/{{ finished.change.commit }}">{{ t("change.waits") }}</a>{% endif %}
   {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 </p>
+{% if card.status == "in_repair" and (card.release_version or card.release_day) %}
+<p class="notice">{% if card.release_version %}{{ t("release.waits_version", version=card.release_version) }}{% else %}{{ t("release.waits_day", day=dates.release_day) }}{% endif %}</p>
+{% endif %}
 
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if by_rules %}<p>{{ t("card.by_rules", moment=by_rules) }}</p>{% endif %}
@@ -104,10 +107,12 @@
 {% if has_work_order %}
 <section class="panel">
   <h2>{{ t("order.title") }}</h2>
-  <p><a class="button{% if card.status == 'in_repair' and (not work or (work.state == "off" and not work.changes)) %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
+  <p><a class="button{% if card.status == 'in_repair' and not card.release_version and not card.release_day and (not work or (work.state == "off" and not work.changes)) %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
+  {% set recorded = card.release_version or card.release_day %}
   {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
   {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
   {% if card.status == "in_repair" %}
+  {% if recorded %}<details><summary>{{ t("release.change") }}</summary>{% endif %}
   <form method="post" action="/cards/{{ card.id }}/release">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <p>{{ t("release.help_workshop" if work and (work.state != "off" or work.changes) else "release.help") }}</p>
@@ -117,6 +122,7 @@
     <input id="day" type="date" name="day" max="{{ today }}">
     <button>{{ t("release.save") }}</button>
   </form>
+  {% if recorded %}</details>{% endif %}
   {% endif %}
 </section>
 {% endif %}

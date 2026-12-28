@@ -86,7 +86,7 @@ def test_without_the_problem_the_card_still_shows(make_panel):
     panel.sign_in()
     page = panel.client.get("/cards/1").text
     assert "Target value: at most 0.01" in page
-    assert "demo-shop · card 1" in page
+    assert "Card 1 · demo-shop" in page
 
 
 def test_a_card_that_needs_data(panel):
@@ -171,3 +171,26 @@ def test_every_state_renders_in_both_languages(panel, language):
 def test_a_recorded_release_is_shown(panel):
     panel.cards.set_release(3, day=date(2026, 3, 5))
     assert "2026-03-05" in panel.client.get("/cards/3").text
+
+
+def test_the_number_of_a_card_stands_in_the_list_and_on_the_card(panel):
+    listed = panel.client.get("/").text
+    for card_id in (1, 2, 3):
+        assert f"<strong>Card {card_id} · demo-shop" in listed
+        assert f"<h1>Card {card_id} · demo-shop" in panel.client.get(f"/cards/{card_id}").text
+
+
+@pytest.mark.parametrize("release, expected", [
+    ({"version": "2.4.1"}, "Release saved: version 2.4.1. The card moves on at night"),
+    ({"day": date(2026, 3, 5)}, "Release saved: 2026-03-05. The card moves on at night"),
+])
+def test_the_owner_sees_that_a_release_is_saved_though_the_card_is_still_in_repair(panel, release, expected):
+    for path in ("/", "/cards/3"):
+        assert "Release saved" not in panel.client.get(path).text
+    panel.cards.set_release(3, **release)
+    for path in ("/", "/cards/3"):
+        assert expected in panel.client.get(path).text, path
+    page = panel.client.get("/cards/3").text
+    assert page.index("Change the saved release") < page.index('action="/cards/3/release"')
+    panel.cards.set_status(3, CardStatus.CLOSED)
+    assert "moves on at night" not in panel.client.get("/cards/3").text

@@ -280,8 +280,8 @@ def create_app(
 
     def title_of(language: str, card: Card, problem: Problem | None) -> str:
         if problem is None:
-            return f"{card.app_id} · {text(language, 'card.number', id=card.id)}"
-        return f"{card.app_id} · {name_of(language, problem)}"
+            return f"{text(language, 'card.number', id=card.id)} · {card.app_id}"
+        return f"{text(language, 'card.number', id=card.id)} · {card.app_id} · {name_of(language, problem)}"
 
     def name_of(language: str, problem: Problem | None) -> str:
         if problem is None:
