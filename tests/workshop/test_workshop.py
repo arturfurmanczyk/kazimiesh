@@ -16,7 +16,7 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import ModelError, Reply, ToolCall, Usage
 from kazimiesh.workshop.repair import Workshop, _edited
 from kazimiesh.workshop.runner import RunnerError, RunResult
-from kazimiesh.workshop.talk import AUTHOR, yes
+from kazimiesh.workshop.talk import AUTHOR, REVIEWER, yes
 
 NOW = datetime(2026, 1, 5, 12, tzinfo=UTC)
 APP = AppSettings(id="demo-shop", name="Demo shop", source=Source("demo.invalid", "demo"), code_path="/code")
@@ -560,3 +560,10 @@ def test_the_author_knows_the_closed_paths_and_cannot_write_them(shop, monkeypat
     shop.repair([submit()] * 3)
     assert "shop/*" in shop.author.requests[0].messages[0]["content"]
     assert "closed_path" in first_result(shop.author) and shop.store.saved == []
+
+
+def test_author_and_reviewer_are_told_to_keep_the_code_in_english():
+    author, reviewer = " ".join(AUTHOR.split()), " ".join(REVIEWER.split())
+    assert "Write names, comments, docstrings and names of tests in English" in author
+    assert "Do not approve new names, comments or docstrings that are not in English" in reviewer
+    assert "Texts that users see" in author and "Texts that users see" in reviewer
