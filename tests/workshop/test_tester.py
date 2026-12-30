@@ -295,3 +295,81 @@ def test_memory_processors_and_space_are_set_for_each_application():
 def test_limits_outside_their_bounds_are_refused(given):
     with pytest.raises(ValueError):
         process_of.load(json.dumps({"a": {"image": "x"} | given}))
+
+SLOW = {"commands": [["slow", "a"], ["slow", "b"], ["slow", "c"]], "timeout_s": 1200}
+
+
+class Parts:
+    """Fails for the parts that are named."""
+
+    def __init__(self, *failing):
+        self.failing, self.commands = failing, []
+
+    def run(self, folder, command):
+        assert (folder / "shop" / "cart.py").is_file()
+        self.commands.append(tuple(command))
+        return RunResult(int(command[-1] in self.failing), "x" * 100_000, False)
+
+
+def slow_tests(place, slow, *failing):
+    given = {"image": "demo-shop-test:1", "command": COMMAND, **({"slow": slow} if slow else {})}
+    made = process_of.load(json.dumps({"demo-shop": given}))["demo-shop"]
+    place.container = Parts(*failing)
+    parts = made.slow and process_of.Slow(place.container, made.slow.commands, made.slow.timeout_s)
+    tester = process_of.Tester(place.spool, place.private,
+                               {"demo-shop": process_of.Tested(place.container, COMMAND, slow=parts)})
+    tester.start()
+    return SpoolRunner(place.spool, "demo-shop", sleep=lambda _: tester.tick())
+
+
+def test_all_parts_of_the_slow_tests_run_and_the_first_failure_ends_them(place):
+    assert [r.exit_code for r in slow_tests(place, SLOW).slow(place.stage)] == [0, 0, 0]
+    assert place.container.commands == [("slow", "a"), ("slow", "b"), ("slow", "c")]
+    results = slow_tests(place, SLOW, "b").slow(place.stage)
+    assert [r.exit_code for r in results] == [0, 1] and len(place.container.commands) == 2
+    assert sum(len(r.output) for r in results) <= 20_000
+
+
+def test_one_part_of_the_slow_tests_can_run_alone(place):
+    results = slow_tests(place, SLOW, "b").slow(place.stage, 1)
+    assert [r.exit_code for r in results] == [1] and place.container.commands == [("slow", "b")]
+
+
+@pytest.mark.parametrize("words", [["3"], ["-1"], ["0", "1"], ["slow"], [0]])
+def test_only_a_known_part_of_the_slow_tests_runs(place, words):
+    runner = slow_tests(place, SLOW)
+    with pytest.raises(RunnerError, match="bad_request"):
+        runner._ask(place.stage, {"slow": words})
+    assert place.container.commands == []
+
+
+def test_an_application_without_slow_tests_is_not_asked_for_them(place):
+    runner = slow_tests(place, None)
+    assert runner.slow(place.stage) == () and place.container.commands == []
+    (place.spool / "requests").rmdir()  # a second request would fail
+    assert runner.slow(place.stage) == ()
+
+
+@pytest.mark.parametrize("slow", [
+    "x", [], {}, {"commands": []}, {"commands": ["slow"]}, {"commands": [[]]}, {"commands": [["x"]] * 6},
+    {"commands": [["x"]], "timeout_s": 3601}, {"commands": [["x"]], "timeout_s": True}, {"commands": [["x"]], "more": 1},
+])
+def test_unclear_slow_tests_are_refused(slow):
+    with pytest.raises(ValueError):
+        process_of.load(json.dumps({"demo-shop": {"image": "x", "slow": slow}}))
+
+
+def test_the_slow_tests_have_a_limit_of_time_of_their_own():
+    app = process_of.load(json.dumps({"demo-shop": {"image": "x", "timeout_s": 60, "memory_mb": 2048, "slow": SLOW}}))["demo-shop"]
+    assert process_of._told(app, "slow") == {"timeout_s": 1200, "runs": 3, "checks": 0, "slow": 3}
+    assert process_of._told(app, "command")["timeout_s"] == 60
+    command = app.slow.runner.command(Path("/code"), ("slow",), "n")
+    assert "2048m" in command and "--network" in command and "timeout -s KILL 1230" in " ".join(command)
+
+
+def test_a_missing_part_of_the_slow_tests_is_never_a_pass(place, monkeypatch):
+    runner = slow_tests(place, SLOW)
+    fine = {"exit_code": 0, "output": "", "timed_out": False}
+    monkeypatch.setattr(process_of.Tester, "_slow", lambda *_: [fine, fine])
+    with pytest.raises(RunnerError, match="tester_failed"):
+        runner.slow(place.stage)

@@ -433,6 +433,8 @@
   "automation.switch_on": "Switch it on",
   "automation.switch_off": "Switch it off",
   "automation.hint": "When it is off, every card and every change waits for you.",
+  "repair.slow_tests_fail": "The fix did not pass the slow tests.",
+  "repair.base_slow_tests_fail": "A part of the slow tests fails even without the change. It may be an old fault, a part of this problem that the card does not name, or too short a limit of time.",
   "repair.checks_fail": "The fix did not pass the style, format or type checks.",
   "repair.base_checks_fail": "The checks fail in these files even without the change. Repair that first.",
   "stats.by_rules": "Approved by the rules",

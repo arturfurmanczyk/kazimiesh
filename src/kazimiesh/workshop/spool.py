@@ -4,14 +4,16 @@
 on the files of the other. A request is a folder with a random name:
 
     requests/<id>/src/           the code
-    requests/<id>/request.json   {"app": ..., "command": [...]} or {"app": ..., "check": [files]},
+    requests/<id>/request.json   {"app": ..., "command": [...]}, {"app": ..., "check": [files]} or
+                                 {"app": ..., "slow": [numbers of parts, as text; none: all]},
                                  put in place last
-    results/<id>.taken           the tester has begun; {"timeout_s": ..., "runs": ..., "checks": ...}
+    results/<id>.taken           the tester has begun; {"timeout_s": ..., "runs": ..., "checks": ...,
+                                 "slow": ...}
     results/<id>.json            {"exit_code": ..., "output": ..., "timed_out": ...}, or
-                                 {"checks": [such results]}, or {"error": code}
+                                 {"checks": [such results]} for the other two, or {"error": code}
 
-The limit of time of an application and its checks stand only in the settings of the tester, which
-tells them in `.taken`, so that the workshop waits as long as is needed.
+The limits of time of an application, its checks and its slow tests stand only in the settings of the
+tester, which tells them in `.taken`, so that the workshop waits as long as is needed.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from kazimiesh.workshop.runner import MAX_OUTPUT_BYTES, RunnerError, RunResult
 
 MAX_RESULT_BYTES = 8 * MAX_OUTPUT_BYTES  # as JSON writes them
 MAX_TIMEOUT_S = 3600  # of one run
-MAX_CHECKS = 5
+MAX_CHECKS = 5  # also of the parts of the slow tests
 _GRACE_S = 100  # of the tester beside the runs: to copy the code and to end a container
 _ERRORS = ("app_unknown", "command_differs", "bad_request", "code_too_large", "tester_failed")
 
@@ -51,7 +53,9 @@ class SpoolRunner:
         self._tick_s = tick_s
         self._clock = clock
         self._sleep = sleep
-        self._checks: int | None = None  # of the application, once the tester told
+        # How many the application has of each, once the tester told.
+        self._checks: int | None = None
+        self._slow: int | None = None
 
     def run(self, folder: Path, command: Sequence[str]) -> RunResult:
         return self._ask(folder, {"command": list(command)})
@@ -61,6 +65,17 @@ class SpoolRunner:
         if self._checks == 0:
             return ()
         return self._ask(folder, {"check": list(files)})
+
+    def slow(self, folder: Path, part: int | None = None) -> tuple[RunResult, ...]:
+        """Run the slow tests, or one part of them. Give a result for each part up to the first that
+        fails, none when the application has no slow tests."""
+        if self._slow == 0:
+            return ()
+        results = self._ask(folder, {"slow": [] if part is None else [str(part)]})
+        # A part that is missing did not pass.
+        if all(r.exit_code == 0 and not r.timed_out for r in results) and len(results) != (self._slow if part is None else 1):
+            raise RunnerError("tester_failed")
+        return results
 
     def _ask(self, folder: Path, what: dict):
         name = uuid.uuid4().hex
@@ -76,11 +91,11 @@ class SpoolRunner:
                 os.replace(draft, request / "request.json")
             except OSError:
                 raise RunnerError("tester_unavailable") from None
-            return self._wait(name, "check" in what)
+            return self._wait(name, "command" not in what)
         finally:
             shutil.rmtree(request, ignore_errors=True)  # which also tells the tester that it is over
 
-    def _wait(self, name: str, checks: bool):
+    def _wait(self, name: str, several: bool):
         asked = self._clock()
         taken: float | None = None
         limit: float | None = None  # as the tester told it
@@ -88,7 +103,7 @@ class SpoolRunner:
             # Read first: the tester takes a request before it answers.
             if limit is None:
                 limit = self._told(name)
-            result = self._read(name, checks)
+            result = self._read(name, several)
             if result is not None:
                 return result
             now = self._clock()
@@ -100,7 +115,7 @@ class SpoolRunner:
             self._sleep(self._tick_s)
 
     def _told(self, name: str) -> float | None:
-        """Read what the tester wrote when it began: how long to wait, and how many checks there are."""
+        """Read what the tester wrote when it began: how long to wait, and what else the application has."""
         text = read_small(self._results / f"{name}.taken", 1000)
         if text is None:
             return None
@@ -113,12 +128,15 @@ class SpoolRunner:
         checks = given.get("checks", 0)
         if type(checks) is int and 0 <= checks <= MAX_CHECKS:
             self._checks = checks
+        slow = given.get("slow", 0)
+        if type(slow) is int and 0 <= slow <= MAX_CHECKS:
+            self._slow = slow
         timeout, runs = given.get("timeout_s"), given.get("runs")
         if type(timeout) is int and type(runs) is int and 1 <= timeout <= MAX_TIMEOUT_S and 1 <= runs <= MAX_CHECKS:
             return timeout * runs + _GRACE_S
         return None
 
-    def _read(self, name: str, checks: bool):
+    def _read(self, name: str, several: bool):
         text = read_small(self._results / f"{name}.json", MAX_RESULT_BYTES)
         if text is None:
             return None
@@ -128,7 +146,7 @@ class SpoolRunner:
             raise RunnerError("tester_failed") from None
         if isinstance(given, dict) and given.get("error") in _ERRORS:
             raise RunnerError(given["error"])
-        if not checks:
+        if not several:
             return _result(given)
         if (not isinstance(given, dict) or given.keys() != {"checks"} or not isinstance(given["checks"], list)
                 or len(given["checks"]) > MAX_CHECKS):

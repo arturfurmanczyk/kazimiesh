@@ -567,3 +567,88 @@ def test_author_and_reviewer_are_told_to_keep_the_code_in_english():
     assert "Write names, comments, docstrings and names of tests in English" in author
     assert "Do not approve new names, comments or docstrings that are not in English" in reviewer
     assert "Texts that users see" in author and "Texts that users see" in reviewer
+
+class Slowly(LocalRunner):
+    """The slow tests have two parts; the second fails while the cart holds the word BAD."""
+
+    def __init__(self, folder, code=1):
+        super().__init__(folder)
+        self.code, self.parts = code, []
+
+    def slow(self, folder, part=None):
+        self.parts.append(part)
+        bad = "BAD" in (folder / "shop" / "cart.py").read_text()
+        second = RunResult(self.code if bad else 0, "test_stock_is_kept failed" if bad else "")
+        return (RunResult(0, ""), second) if part is None else (second,)
+
+
+def test_the_slow_tests_run_once_after_everything_else_passed(shop, tmp_path):
+    shop.runner = Slowly(tmp_path / "slowly")
+    outcome = shop.repair([submit()], [verdict()])
+    assert outcome.reason == "ready" and outcome.change.releasable and shop.runner.parts == [None]
+
+
+def test_a_rejected_change_does_not_reach_the_slow_tests(shop, tmp_path):
+    shop.runner = Slowly(tmp_path / "slowly")
+    shop.repair([submit()] * 3, [verdict(False)] * 3)
+    assert shop.runner.parts == []
+
+
+def test_a_failed_slow_test_goes_back_to_the_author(shop, tmp_path):
+    shop.runner = Slowly(tmp_path / "slowly")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY}), submit()], [verdict(), verdict()])
+    assert outcome.reason == "ready" and outcome.attempts == 2 and outcome.change.releasable
+    assert last_result(shop.author).startswith("slow_tests_fail") and "test_stock_is_kept" in last_result(shop.author)
+    assert shop.runner.parts == [None, 1, None]  # the failed part once more without the change
+
+
+def test_a_change_that_never_passes_the_slow_tests_is_not_releasable(shop, tmp_path):
+    shop.runner = Slowly(tmp_path / "slowly")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY})] * 3, [verdict()] * 3)
+    assert outcome.reason == "slow_tests_fail" and not outcome.change.releasable
+
+
+def test_slow_tests_that_fail_without_the_change_too_are_for_the_owner(shop, git, tmp_path):
+    commit_all(shop, git, {"shop/cart.py": "# BAD\ndef total(lines):\n    return sum(price for price, _ in lines)\n"})
+    shop.runner = Slowly(tmp_path / "slowly")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY})], [verdict()])
+    assert outcome.reason == "base_slow_tests_fail" and outcome.attempts == 1 and not outcome.change.releasable
+
+
+@pytest.mark.parametrize("error", [RunnerError("tester_unavailable"), RunnerError("tester_failed"), OSError()])
+def test_a_tester_that_breaks_down_in_the_slow_tests_leaves_no_releasable_change(shop, tmp_path, error):
+    class Broken(LocalRunner):
+        def slow(self, folder, part=None):
+            raise error
+
+    shop.runner = Broken(tmp_path / "broken")
+    outcome = shop.repair([submit()], [verdict()])
+    assert outcome.reason != "ready" and not outcome.change.releasable and not outcome.change.tests_passed
+
+
+@pytest.mark.parametrize("without, reason", [
+    (RunResult(125, ""), "tester_failed"), (RunResult(127, ""), "base_slow_tests_fail"),
+    (RunResult(137, "", True), "base_slow_tests_fail"), (RunResult(0, ""), "slow_tests_fail"),
+])
+def test_the_run_without_the_change_decides_whose_fault_it_is(shop, tmp_path, without, reason):
+    class Late(LocalRunner):
+        def slow(self, folder, part=None):
+            return (RunResult(127, ""),) if part is None else (without,)
+
+    shop.runner = Late(tmp_path / "late")
+    outcome = shop.repair([submit()] * 3, [verdict()] * 3)
+    assert outcome.reason == reason and not outcome.change.releasable
+
+
+def test_a_secret_file_left_out_of_the_slow_tests_is_named(shop, git, tmp_path):
+    commit_all(shop, git, {"shop/cart.py": "# BAD\ndef total(lines):\n    return sum(price for price, _ in lines)\n",
+                           "shop/credentials.py": "KEY = 1\n"})
+    shop.runner = Slowly(tmp_path / "slowly")
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY})], [verdict()])
+    assert outcome.reason == "secret_files_left_out" and not outcome.change.releasable
+
+
+def test_a_slow_test_that_docker_cannot_start_is_a_broken_tester(shop, tmp_path):
+    shop.runner = Slowly(tmp_path / "slowly", 125)
+    outcome = shop.repair([submit({"shop/cart.py": UNTIDY})], [verdict()])
+    assert outcome.reason == "tester_failed" and not outcome.change.releasable

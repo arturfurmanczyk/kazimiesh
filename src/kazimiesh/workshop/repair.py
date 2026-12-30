@@ -2,7 +2,8 @@
 
 The model hands in files as data. Code checks the paths, a new test must fail on the old code, all
 tests must pass with the fix, so must the application's checks of style and types where the tester
-has some, and another model must say yes to the exact diff. Every result comes
+has some, and another model must say yes to the exact diff. Slow tests, where the tester has some, come
+last, for they may take hours. Every result comes
 from exit codes and git, never from what a model says about them.
 
 `tests_passed` is no proof against hostile code: it runs in the same process as the tests and can end
@@ -44,7 +45,7 @@ MAX_DIFF_BYTES = 150_000
 # How long to wait before a model is asked again after an unusable answer; as many tries in one repair.
 _RETRY_WAITS_S = (5, 15)
 # With these the tries of this repair are over: nothing that the author writes could help.
-_FINAL = ("ready", "base_checks_fail", "tester_failed")
+_FINAL = ("ready", "base_checks_fail", "base_slow_tests_fail", "secret_files_left_out", "tester_failed")
 _AUTHOR_TOKENS = 16_000
 _REVIEWER_TOKENS = 4000
 _OUTPUT_CHARS = 4000  # of a failed run, for the author
@@ -270,7 +271,39 @@ class Workshop:
             if result.exit_code != 0 or result.timed_out:
                 return _refused("tests_fail", result.output)
         run.tests_passed = True
-        return self._checks(run) or self._review(run)
+        refused = self._checks(run) or self._review(run) or self._slow(run)
+        return refused or ("ready", "")
+
+    def _slow(self, run: _Run) -> tuple[str, str] | None:
+        """Run the tests that the application's usual command leaves out; None: all passed."""
+        slow = getattr(self._runner, "slow", None)
+        if slow is None:
+            return None
+        # Not before they passed: a tester that breaks down here must not leave a releasable change.
+        run.tests_passed = False
+        run.stages += 1
+        stage = run.folder / f"stage-{run.stages}"
+        try:
+            run.left_out = run.copy.export(stage, Hiding.of(run.app))
+            results = slow(stage)
+        finally:
+            remove(stage)
+        failed = next((i for i, result in enumerate(results) if result.exit_code != 0 or result.timed_out), None)
+        if failed is None:
+            run.tests_passed = True
+            return None
+        if results[failed].exit_code == 125:  # the docker engine
+            return "tester_failed", ""
+        # They were not run before the change, for the time they take. What fails without it too may be
+        # an old fault or the rest of this problem: only the owner can tell.
+        base = slow(run.original, failed)
+        if any(result.exit_code == 125 for result in base):
+            return "tester_failed", ""
+        if any(result.exit_code != 0 or result.timed_out for result in base):
+            _log.warning("slow tests fail without the change: card %d, part %d, %s", run.card.id, failed,
+                         "out of time" if any(result.timed_out for result in base) else "failed")
+            return "secret_files_left_out" if run.left_out else "base_slow_tests_fail", ""
+        return _refused("slow_tests_fail", results[failed].output)
 
     def _checks(self, run: _Run) -> tuple[str, str] | None:
         """Run the application's checks of style and types on the changed files; None: all passed."""
@@ -314,7 +347,8 @@ class Workshop:
         finally:
             remove(stage)
 
-    def _review(self, run: _Run) -> tuple[str, str]:
+    def _review(self, run: _Run) -> tuple[str, str] | None:
+        """Ask the other model; None: it said yes."""
         diff = run.copy.diff(run.commit)
         if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
             return _refused("diff_too_large", "Change less.")
@@ -328,7 +362,7 @@ class Workshop:
             run.rejections += 1
             return _refused("review_rejected", why)
         run.review_passed = True
-        return "ready", ""
+        return None
 
 
 def _risk(run: _Run, files: Sequence[str]) -> Risk:

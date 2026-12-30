@@ -433,6 +433,8 @@
   "automation.switch_on": "Włącz automat",
   "automation.switch_off": "Wyłącz automat",
   "automation.hint": "Gdy jest wyłączony, każda karta i każda zmiana czeka na Ciebie.",
+  "repair.slow_tests_fail": "Poprawka nie przeszła wolnych testów.",
+  "repair.base_slow_tests_fail": "Część wolnych testów nie przechodzi nawet bez zmiany. To może być stara usterka, część tego problemu, której karta nie wymienia, albo za krótki limit czasu.",
   "repair.checks_fail": "Poprawka nie przeszła kontroli stylu, formatu lub typów.",
   "repair.base_checks_fail": "Kontrole nie przechodzą w tych plikach nawet bez zmiany. Najpierw trzeba to naprawić.",
   "stats.by_rules": "Zatwierdzone przez reguły",

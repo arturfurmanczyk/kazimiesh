@@ -324,6 +324,14 @@ An application whose tests need more can have its own limits. Without them a con
 
 Without `files`, a check gets every changed file. A formatter must only check, and the tool must be in the image. A check that also fails without the change stops the repair.
 
+`slow` (optional) is for tests that `command` leaves out because they take long:
+
+```json
+{"my-app": {"image": "my-app-test:1", "slow": {"commands": [["my-tests", "slow"]], "timeout_s": 1800}}}
+```
+
+Each of the at most 5 commands is a part with a container of its own. They run one after another, only when everything else passed, the review too, and up to the first part that fails. `timeout_s` (at most 3600) is for one part. The same part then runs without the change: when it fails there too, the repair stops and the panel says so; otherwise the author gets the output for the next attempt. While they run, no diagnosis starts. **Without `slow`, a change that is ready has not passed the tests that `command` leaves out.**
+
 What a test prints is shown to the model. So files that are secret by their name (`.env*`, `*.pem`, `credentials.*` and others) or hold a private key are left out of the tests, and no fix may touch them. Tests that need such a file, also a module named `credentials.py`, have to do without it; the panel says so when they fail.
 
 **Whoever may talk to an ordinary Docker engine is root on that server.** Therefore run the tester under a user of its own with [rootless Docker](https://docs.docker.com/engine/security/rootless/), or better on another machine that mounts the same folder:
