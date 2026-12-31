@@ -10,6 +10,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -111,8 +112,7 @@ class Panel:
             t=lambda key, **kwargs: text(language, key, **kwargs),
             language=language,
             other_language=next(other for other in LANGUAGES if other != language),
-            here=local_path(request.url.path),
-            **values,
+            **{"here": self.here_of(request)} | values,
         )
         return HTMLResponse(html, status)
 
@@ -158,8 +158,14 @@ class Panel:
 
     def sign_in_first(self, request: Request) -> RedirectResponse:
         """Ask to sign in, then return to the page that was asked for."""
-        wanted = local_path(request.url.path)
-        return self.redirect("/login" if wanted == "/" else f"/login?next={wanted}")
+        wanted = self.here_of(request)
+        return self.redirect("/login" if wanted == "/" else f"/login?next={quote(wanted)}")
+
+    def here_of(self, request: Request) -> str:
+        """The address of this page to return to. A query that the panel did not write is left out."""
+        path, query = request.url.path, request.url.query
+        whole = f"{path}?{query}" if query else path
+        return whole if local_path(whole) == whole else local_path(path)
 
     def set_cookie(self, response: Response, name: str, value: str) -> None:
         response.set_cookie(

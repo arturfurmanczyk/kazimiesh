@@ -221,6 +221,8 @@ def test_after_signing_in_you_return_to_the_card(anonymous):
 @pytest.mark.parametrize("target", [
     "https://elsewhere.invalid/", "//elsewhere.invalid", "/\\elsewhere.invalid",
     "/cards/1\r\nX-Bad: 1", "/cards/1?x=//elsewhere.invalid", "javascript:alert(1)", "",
+    "/history?app=//elsewhere.invalid", "/history?app=demo-shop&next=//elsewhere.invalid",
+    "/history?before=elsewhere", "/projects/demo-shop/elsewhere", "/projects/demo-shop/costs?app=elsewhere",
 ])
 def test_no_open_redirect(anonymous, target):
     page = anonymous.client.get("/login", params={"next": target})

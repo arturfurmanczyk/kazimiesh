@@ -7,12 +7,11 @@ from datetime import UTC, timedelta
 from fastapi import FastAPI, Request
 from starlette.responses import HTMLResponse
 
-from kazimiesh.core.changes import ReleaseStep
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
-from kazimiesh.web.routes.cards import place_of
+from kazimiesh.web.routes.cards import place_of, what_stopped
 from kazimiesh.web.texts import text
 from kazimiesh.web.timeline import by_day
 from kazimiesh.web.titles import Title, title
@@ -90,16 +89,13 @@ def _shown(panel: Panel, language: str, card: Card) -> dict[str, object]:
 def _place(panel: Panel, card: Card) -> dict[str, object]:
     """The place of a card on its path, as its own page shows it. `why` names the text of what stopped it."""
     step, tone = place_of(panel, card)
-    return {"step": step, "tone": tone, "why": _why(panel, card, step) if tone == "stopped" else None}
-
-
-def _why(panel: Panel, card: Card, step: str) -> str:
-    work = panel.desk.work(card)  # without the workshop nothing stops
-    if step == "release" and work.changes[0].last_step == ReleaseStep.FAILED:
-        return "today.release_stopped"
-    if step == "fix" and work.reason:
-        return f"repair.{work.reason}"
-    return "today.change_over"
+    stopped = what_stopped(panel, card)
+    if stopped == "workshop":
+        why = f"repair.{panel.desk.work(card).reason}"
+    else:
+        why = {"release": "today.release_stopped", "change": "today.change_over",
+               "outdated": "today.change_outdated"}.get(stopped)
+    return {"step": step, "tone": tone, "why": why}
 
 
 def _project(panel: Panel, language: str, app_id: str, every: list[Card]) -> dict[str, object]:

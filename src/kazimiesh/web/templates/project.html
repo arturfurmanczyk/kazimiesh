@@ -1,8 +1,6 @@
 {# The head of an application, the same above every tab. A tab extends this page and fills `tab`. #}
 {% extends "base.html" %}
 {% import "parts.html" as ui with context %}
-{# The form of the language returns to `here`, and only the address of the project itself is a known one. #}
-{% set here = "/projects/" ~ project.id %}
 {% block title %}{{ project.name }}{% if tab != "cards" %} · {{ t("project.tab_" ~ tab) }}{% endif %}{% endblock %}
 {% block content %}
 <header class="head">

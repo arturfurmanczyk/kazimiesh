@@ -81,6 +81,32 @@ def place_of(panel: Panel, card: Card) -> tuple[str, str]:
     return "release", "run"
 
 
+def state_of(panel: Panel, card: Card) -> tuple[str, str]:
+    """The key of the words for the state of one card, and their tone. They agree with the path of the card."""
+    if card.status not in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+        return f"status.{card.status}", "turn" if card.status == CardStatus.OPEN else ""
+    step, tone = place_of(panel, card)
+    if tone == "turn":
+        return "project.change_waits", "turn"
+    if tone == "stopped":
+        return "state.stopped", "bad"
+    return "state.release" if step == "release" else f"status.{card.status}", "run"
+
+
+def what_stopped(panel: Panel, card: Card) -> str | None:
+    """What holds up a card that somebody works on: the "release", the "workshop", the last "change"
+    or a finished change that is "outdated" while nobody writes it again."""
+    step, tone = place_of(panel, card)
+    if tone != "stopped" or card.status not in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+        return None
+    work = panel.desk.work(card)  # without the workshop nothing stops
+    if step == "release" and work.changes[0].last_step == ReleaseStep.FAILED:
+        return "release"
+    if step == "fix" and work.reason:
+        return "workshop"
+    return "outdated" if step == "fix" and work.changes[0].outdated else "change"
+
+
 def _too_long(note: str | None) -> bool:
     try:
         owner_note(note)
@@ -135,6 +161,8 @@ def add(app: FastAPI, panel: Panel) -> None:
             heading=heading_of(panel, language, card),
             step=step,
             tone=tone,
+            state=state_of(panel, card),
+            stopped=what_stopped(panel, card),
             found_on=written_day(language, card.created_at.astimezone(panel.zone).date()),
             chart=chart_of(language, card),
             chart_label=chart_label(card),

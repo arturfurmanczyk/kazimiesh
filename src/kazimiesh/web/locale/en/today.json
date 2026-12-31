@@ -44,5 +44,6 @@
   "today.stopped": "Something has stopped and needs your help.",
   "today.see_stopped": "Show it",
   "today.release_stopped": "The release stopped. Open the card to see why.",
-  "today.change_over": "The last change was rejected or taken back. The card shows what you can do."
+  "today.change_over": "The last change was rejected or taken back. The card shows what you can do.",
+  "today.change_outdated": "The finished change is out of date. The card shows what you can do."
 }

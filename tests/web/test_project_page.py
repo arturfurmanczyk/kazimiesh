@@ -46,7 +46,7 @@ def test_every_tab_has_an_address_and_is_marked(screen, tab):
 def test_every_tab_needs_the_owner_and_a_known_application(tmp_path, tab):
     screen = Screen(tmp_path)
     answer = screen.client.get(HOME + tab)
-    assert answer.status_code == 303 and answer.headers["location"] == f"/login?next={HOME}"
+    assert answer.status_code == 303 and answer.headers["location"] == f"/login?next={HOME}{tab}"
     screen.sign_in()
     for app_id in ("nope", "NOPE", "a" * 60):
         answer = screen.client.get(f"/projects/{app_id}{tab}")
@@ -232,8 +232,8 @@ def test_a_switch_returns_only_to_a_known_tab(screen, tab):
 
 
 @pytest.mark.parametrize("tab", TABS)
-def test_the_change_of_the_language_stays_in_the_project(screen, tab):
-    assert re.findall(r'name="next" value="([^"]+)"', screen.page(HOME + tab)) == [HOME, HOME]
+def test_the_change_of_the_language_stays_on_the_tab(screen, tab):
+    assert re.findall(r'name="next" value="([^"]+)"', screen.page(HOME + tab)) == [HOME + tab] * 2
 
 
 def test_its_own_application_says_that_it_changes_nothing_in_itself(tmp_path):

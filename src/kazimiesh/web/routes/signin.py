@@ -54,7 +54,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         value = request.cookies.get(panel.signin_cookie)
         if not is_cookie_value(value):
             value = new_cookie_value()
-        response = panel.page(request, "login.html", status, target=target, error=error,
+        response = panel.page(request, "login.html", status, target=target, here=target, error=error,
                               csrf=panel.sessions.anonymous_csrf(value), signed_in=False)
         panel.set_cookie(response, panel.signin_cookie, value)
         return response

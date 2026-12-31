@@ -1,5 +1,6 @@
 """The frame of every page: the menu, the applications, the limit, the language and the way out."""
 
+import html
 import re
 from dataclasses import replace
 from decimal import Decimal
@@ -146,3 +147,42 @@ def test_the_font_is_served_from_the_panel_itself(anonymous):
 @pytest.mark.parametrize("name", ["OFL.txt", "nope.woff2", "..%2Fcommon.css", "%2e%2e%2f%2e%2e%2fapp.py"])
 def test_only_the_fonts_are_given_out(anonymous, name):
     assert anonymous.client.get(f"/static/fonts/{name}").status_code == 404
+
+
+CURSOR = "before=2026-03-09T05%3A00%3A00Z~04~1"
+
+
+@pytest.mark.parametrize("address", [
+    "/projects/demo-shop/costs", "/projects/demo-shop/history", f"/projects/demo-shop/history?{CURSOR}",
+    "/history?app=demo-shop", f"/history?{CURSOR}", f"/history?app=demo-shop&{CURSOR}",
+])
+def test_the_language_and_signing_in_keep_the_place(screen, address):
+    page = screen.page(address)
+    form = page[page.index('action="/language"'):]
+    kept = html.unescape(re.search(r'name="next" value="([^"]*)"', form).group(1))
+    assert kept == address
+    token = re.search(r'name="csrf" value="([^"]+)"', form).group(1)
+    answer = screen.client.post("/language", data={"csrf": token, "lang": "pl", "next": kept})
+    assert answer.headers["location"] == address
+    screen.client.cookies.clear()
+    asked = screen.client.get(address).headers["location"]
+    assert asked.startswith("/login?next=")
+    # The address travels inside another one, so its own signs must not end it.
+    assert f'name="next" value="{html.escape(address)}"' in screen.client.get(asked).text
+
+
+def test_an_address_with_unknown_questions_keeps_only_its_path(screen):
+    assert 'name="next" value="/history"' in screen.page("/history?app=demo-shop&x=1")
+
+
+@pytest.mark.parametrize("address", ["/cards/999", "/nothing", "/history?app=nope"])
+def test_a_page_that_is_not_there_has_a_heading(screen, address):
+    page = screen.client.get(address)
+    # A role on the heading itself would take the heading away from a screen reader.
+    assert page.status_code == 404 and len(re.findall(r"<h1>[^<]+</h1>", page.text)) == 1
+
+
+def test_the_language_of_the_sign_in_page_keeps_the_way_back(screen):
+    screen.client.cookies.clear()
+    page = screen.client.get("/history?app=demo-shop", follow_redirects=True).text
+    assert re.findall(r'name="next" value="([^"]*)"', page) == ["/history?app=demo-shop"] * 2

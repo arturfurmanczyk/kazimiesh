@@ -16,6 +16,7 @@ from kazimiesh.core.types import Card, CardStatus, Verdict
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import KNOWN_STOPS, Panel
+from kazimiesh.web.routes.cards import state_of
 from kazimiesh.web.security import Refused, local_path
 from kazimiesh.web.texts import text
 from kazimiesh.web.titles import Title, title
@@ -41,8 +42,7 @@ def add(app: FastAPI, panel: Panel) -> None:
     def show(request: Request, app_id: str, tab: str, values_of: Callable[[str, list[Card]], dict[str, object]]):
         """One tab under the head that all of them share. `values_of` is asked only about a known application."""
         if panel.session_of(request) is None:
-            # Signing in returns to the project: `local_path` knows no address of a tab.
-            return panel.redirect(f"/login?next={local_path(f'/projects/{app_id}')}")
+            return panel.sign_in_first(request)
         every = list(panel.cards.list())
         own = [card for card in every if card.app_id == app_id]
         if not _APP_ID.fullmatch(app_id) or (panel.projects.app(app_id) is None and not own):
@@ -131,6 +131,8 @@ def add(app: FastAPI, panel: Panel) -> None:
         state, tone = _ONE_CARD.get(group, f"status.{group}"), _TONES.get(group, "")
         if group == CardStatus.CLOSED and result:
             state, tone = f"verdict.{result.verdict}", _VERDICT_TONES.get(result.verdict, "")
+        if card.status in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+            state, tone = state_of(panel, card)
         release = None
         if group == CardStatus.IN_REPAIR and card.release_version:
             release = text(language, "release.waits_version", version=card.release_version)
