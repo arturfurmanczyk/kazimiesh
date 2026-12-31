@@ -1,0 +1,23 @@
+{% extends "project.html" %}
+{% import "parts.html" as ui with context %}
+{% block tab %}
+<h2 class="unseen">{{ t("project.tab_cards") }}</h2>
+{% if not cards %}<p>{{ t("project.no_cards") }}</p>{% else %}
+{% if cards|length > 1 %}<p class="counts">{% for state, count in counts.items() %}<span>{{ state }}: {{ count }}</span>{% endfor %}</p>{% endif %}
+<ul class="rows">
+  {% for card in cards %}
+  <li>
+    <div>
+      <a class="title" href="{{ card.href }}">{{ card.title }}</a>
+      <p class="seen">{{ card.draft.evidence }}</p>
+      {% if card.release %}<p>{{ card.release }}</p>{% endif %}
+      {% if card.reminder %}<p class="reminder">{{ card.reminder }}</p>{% endif %}
+      {% if card.verdict %}<p>{{ t("result.title") }}: {{ card.verdict }}</p>{% endif %}
+      <small>{{ t("card.number", id=card.id) }}, {{ card.day }} · {% if card.draft.kind == "needs_data" %}{{ t("card.needs_data") }} · {% endif %}{{ t("card.risk") }}: {{ t("level." ~ card.draft.risk) }}{% if card.technical %} · {{ card.technical }}{% endif %}</small>
+    </div>
+    <div>{{ ui.tag(card.state, card.tone) }}</div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endblock %}

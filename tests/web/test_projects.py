@@ -107,7 +107,7 @@ def test_the_project_page_shows_only_its_own_cards_by_state(screen):
     screen.card()
     other = screen.card("my-app", operation="only.mine")
     page = screen.page("/projects/demo-shop")
-    assert "Waiting for you" in page and "demo-shop · search.query" in page
+    assert "Waiting for you" in page and "search.query" in page
     assert "only.mine" not in page
     assert f'href="/cards/{other.id}"' in screen.page("/projects/my-app")
 
@@ -132,14 +132,14 @@ def test_the_project_page_shows_the_downloads_and_runs(screen):
                         " ('2026-03-09T05:00:00Z', 'demo-shop', 'no_data')")
     problem = screen.problem(state="queued")
     screen.diagnosed("demo-shop", problem, when("2026-03-09T05:01:00Z"), "too_small")
-    page = screen.page("/projects/demo-shop")
+    page = screen.page("/projects/demo-shop/history")
     assert "2.3.1" in page and "too_large" in page
     assert "model_unavailable" in page
     assert "Too small to halve" in page
 
 
 def test_the_settings_are_shown_without_secrets_hosts_or_keys(screen):
-    page = screen.page("/projects/demo-shop")
+    page = screen.page("/projects/demo-shop/settings")
     assert "forbidden" in page
     for secret in (HOST, USER, "2222", "SECRET", "git.demo-shop.invalid", "/srv/demo-shop"):
         assert secret not in page, secret
@@ -155,8 +155,8 @@ def test_the_costs_of_a_project_by_month(screen):
     screen.cost("demo-shop", 0.5, repair_id=1)
     screen.cost("demo-shop", 1)
     screen.cost("my-app", 9)
-    page = screen.page("/projects/demo-shop")
-    costs = page[page.index('id="costs"'):page.index('id="settings"')]
+    page = screen.page("/projects/demo-shop/costs")
+    costs = page[page.index('id="costs"'):page.index("</main>")]
     assert "2026-03" in costs and "2026-02" in costs
     for amount in ("1.5 USD", "1 USD", "0.5 USD", "2 USD"):
         assert amount in costs, amount
@@ -164,13 +164,13 @@ def test_the_costs_of_a_project_by_month(screen):
 
 
 def queue_part(page):
-    return page[page.index('id="queue"'):page.index('id="downloads"')]
+    return page[page.index('id="queue"'):page.index("</main>")]
 
 
 def test_a_queued_problem_waits_for_the_weekly_diagnosis(screen):
     screen.fetched()
     screen.queue.refresh("demo-shop", screen.clock().date())
-    part = queue_part(screen.page("/projects/demo-shop"))
+    part = queue_part(screen.page("/projects/demo-shop/problems"))
     assert "search.query" in part and "internal_error" in part
     assert "Waits for the diagnosis" in part and "2026-03-16" in part
 
@@ -212,19 +212,19 @@ def test_a_queued_problem_says_why_it_waits(tmp_path, case, words):
     if case == "week_full":
         other = screen.problem(state="queued", operation="other")
         screen.diagnosed("demo-shop", other, when("2026-03-09T05:00:00Z"), slot=when("2026-03-09T05:00:00Z"))
-    assert words in queue_part(screen.page("/projects/demo-shop"))
+    assert words in queue_part(screen.page("/projects/demo-shop/problems"))
 
 
 @pytest.mark.parametrize("state, words", [("manual", "by hand"), ("rejected", "rejected")])
 def test_problems_that_will_not_be_diagnosed_say_why(screen, state, words):
     screen.problem(state=state)
-    assert words in queue_part(screen.page("/projects/demo-shop"))
+    assert words in queue_part(screen.page("/projects/demo-shop/problems"))
 
 
 def test_solved_and_carded_problems_are_not_in_the_queue(screen):
     screen.problem(state="solved", operation="gone.one")
     screen.card(operation="has.card")
-    part = queue_part(screen.page("/projects/demo-shop"))
+    part = queue_part(screen.page("/projects/demo-shop/problems"))
     assert "gone.one" not in part and "has.card" not in part
     assert "The queue is empty" in part
 
@@ -263,8 +263,8 @@ def test_the_newest_diagnosis_comes_first_however_it_was_stored(screen):
     older = screen.problem(operation="older.one")
     screen.diagnosed("demo-shop", newer, when("2026-03-09T05:00:00Z"))
     screen.diagnosed("demo-shop", older, when("2026-03-02T05:00:00Z"))
-    page = screen.page("/projects/demo-shop")
-    runs = page[page.index('id="runs"'):page.index('id="costs"')]
+    page = screen.page("/projects/demo-shop/history")
+    runs = page[page.index('id="runs"'):page.index("</main>")]
     assert runs.index("newer.one") < runs.index("older.one")
 
 
@@ -286,18 +286,18 @@ def test_its_own_part_of_the_limit_is_shown(own_screen):
     assert "0.5 of 2 USD" in own_screen.part(home, "kazimiesh")
     assert "It writes no change to itself" in own_screen.part(home, "kazimiesh")
     assert "of 2 USD" not in own_screen.part(home, "demo-shop")
-    page = own_screen.page("/projects/kazimiesh")
+    page = own_screen.page("/projects/kazimiesh/settings")
     assert "Of this for Kazimiesh itself" in page and "2 USD" in page
     assert "0,5 z 2 USD" in own_screen.page("/projects/kazimiesh", "pl")
 
 
 def test_the_settings_say_nothing_of_it_when_it_does_not_watch_itself(screen):
-    assert "Kazimiesh itself" not in screen.page("/projects/demo-shop")
+    assert "Kazimiesh itself" not in screen.page("/projects/demo-shop/settings")
 
 
 def test_why_its_own_problems_wait(own_screen):
     def why():
-        return own_screen.page("/projects/kazimiesh").split('id="queue"')[1].split("</section>")[0]
+        return own_screen.page("/projects/kazimiesh/problems").split('id="queue"')[1].split("</section>")[0]
 
     own_screen.fetched("kazimiesh")
     own_screen.problem("kazimiesh")
@@ -311,5 +311,5 @@ def test_why_its_own_problems_wait(own_screen):
 def test_the_closed_paths_are_shown(tmp_path):
     known = settings()
     screen = Screen(tmp_path, replace(known, apps=(replace(known.apps[0], closed_paths=("*.sql",)),))).sign_in()
-    assert "Paths that no fix may change" in screen.page("/projects/demo-shop") and "*.sql" in screen.page("/projects/demo-shop")
+    assert "Paths that no fix may change" in screen.page("/projects/demo-shop/settings") and "*.sql" in screen.page("/projects/demo-shop/settings")
     screen.conn.close()

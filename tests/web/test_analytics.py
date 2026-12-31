@@ -119,3 +119,147 @@ def test_the_list_links_to_the_screen(tmp_path):
 def test_a_panel_without_numbers_has_no_screen(panel):
     assert panel.client.get("/analytics").status_code == 404
     assert 'href="/analytics"' not in panel.client.get("/").text
+
+
+# --- The conclusion and the answers come first ----------------------------------------------------------
+
+def content(page):
+    return page[page.index("<main"):page.index("</main>")]
+
+
+def heading(page):
+    return re.search(r"<h1>(.*?)</h1>", page).group(1)
+
+
+def answer(page, name):
+    """One answer as plain words."""
+    found = re.search(rf'<li id="answer-{name}">(.*?)</li>', page, re.S).group(1)
+    return " ".join(re.sub(r"<[^>]+>", " ", found).split())
+
+
+def decide(screen, card, decision, reason=None):
+    screen.conn.execute("INSERT INTO decisions (card_id, decision, reason, decided_at) VALUES (?, ?, ?, ?)",
+                        (card, decision, reason, NOW))
+
+
+def last_card(screen):
+    return screen.conn.execute("SELECT max(id) FROM cards").fetchone()[0]
+
+
+@pytest.mark.parametrize("language, conclusion", [
+    ("en", "Too few rated cards to say how well it works."),
+    ("pl", "Na razie za mało ocenionych kart, żeby ocenić skuteczność."),
+])
+def test_without_enough_cards_the_page_says_so_first(screen, language, conclusion):
+    page = content(screen.client.get("/analytics", headers={"accept-language": language}).text)
+    assert heading(page) == conclusion
+    assert page.index("<h1>") < page.index('id="progress"') < page.index('id="answer-cause"') < page.index("<form")
+
+
+@pytest.mark.parametrize("right, wrong, conclusion", [
+    (6, 0, "Among the first 10 cards enough causes were right."),
+    (0, 5, "Among the first 10 cards too few causes were right."),
+    (5, 4, "Too few rated cards to say how well it works."),
+])
+def test_the_conclusion_follows_the_threshold(screen, right, wrong, conclusion):
+    for number in range(right + wrong):
+        screen.card(rating="yes" if number < right else "no", problem=number + 1)
+    assert heading(screen.client.get("/analytics").text) == conclusion
+
+
+def test_the_first_ten_cards_are_drawn_and_told(screen):
+    for number, rating in enumerate(("yes", "yes", "no", None, "unknown"), 1):
+        screen.card(rating=rating, problem=number)
+    page = content(screen.client.get("/analytics").text)
+    drawn = page[page.index('class="slots"'):]
+    drawn = drawn[:drawn.index("</div>")]
+    assert re.findall(r'<i class="(\w+)">', drawn) == ["right"] * 2 + ["wrong"] + ["unrated"] * 2 + ["free"] * 5
+    for words in ("Right: 2", "Wrong: 1", "Not judged: 2", "Free places: 5"):
+        assert words in page
+
+
+def test_an_empty_database_is_told_in_words_and_not_in_zeros(screen):
+    page = content(screen.client.get("/analytics").text)
+    assert answer(page, "cause").endswith("No cause has been rated as right or wrong.")
+    assert answer(page, "worth").endswith("There are no cards.")
+    assert answer(page, "help").endswith("No fix has been measured.")
+    assert answer(page, "cost").endswith("Nothing has been spent on the model.")
+    assert answer(page, "stops").endswith("There has been no diagnosis.")
+    assert answer(page, "workshop").endswith("The workshop has done nothing.")
+    assert "<td>0</td>" not in page
+
+
+def test_the_answers_are_sentences_with_the_numbers_of_the_report(screen):
+    decisions = [("yes", None), ("yes", None), ("no", "not_worth_it"), ("later", None), None]
+    for number, given in enumerate(decisions, 1):
+        screen.card(rating="yes" if number < 3 else None, problem=number)
+        if given:
+            decide(screen, last_card(screen), *given)
+    screen.conn.execute("INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
+                        " cost_microusd, called_at, diagnosis_id) VALUES ('shop', 1, 'm', 1, 1, 1234000, ?, 1)", (NOW,))
+    screen.conn.execute("INSERT INTO diagnoses (app_id, problem_id, slot, started_at, ended_at, reason, calls)"
+                        " VALUES ('shop', 99, ?, ?, ?, 'too_small', 1)", (NOW, NOW, NOW))
+    page = content(screen.client.get("/analytics").text)
+    assert "2 of 2 rated causes were right. That is too few for a conclusion." in answer(page, "cause")
+    assert "You approved 2 of 5 cards. Rejected: 1. Postponed: 1. No decision: 1." in answer(page, "worth")
+    assert "Spent on the model: 1.23 USD. A card costs 1.23 USD on average." in answer(page, "cost")
+    assert "Diagnoses without a card: 1. Too small to halve: 1." in answer(page, "stops")
+    page = content(screen.client.get("/analytics", headers={"accept-language": "pl"}).text)
+    assert "Zatwierdzone przez Ciebie: 2 z 5 kart." in answer(page, "worth") and "1,23 USD" in answer(page, "cost")
+
+
+def test_a_choice_is_named_above_the_answers_and_can_be_taken_back(screen):
+    screen.card()
+    page = content(screen.client.get("/analytics").text)
+    assert 'id="chosen"' not in page and '<details id="numbers">' in page
+    page = content(screen.client.get("/analytics?days=30&app=shop&version=v1").text)
+    chosen = page[page.index('id="chosen"'):page.index('id="answer-cause"')]
+    assert "Last 30 days" in chosen and "shop" in chosen and "v1" in chosen and 'href="/analytics"' in chosen
+    assert '<details id="numbers" open>' in page  # what was asked for below is in sight
+
+
+def test_an_answer_of_a_choice_is_only_about_what_is_missing(screen):
+    screen.card()
+    page = content(screen.client.get("/analytics?app=shop").text)
+    assert "You approved 0 of 1 cards. No decision: 1." in answer(page, "worth")
+    assert answer(page, "help").endswith("No fix has been measured.")
+
+
+def test_i_do_not_know_is_a_rating_too(screen):
+    screen.card(rating="unknown")
+    said = answer(content(screen.client.get("/analytics").text), "cause")
+    assert said.endswith("No cause has been rated as right or wrong. I do not know: 1.")
+
+
+def test_the_answer_does_not_contradict_the_conclusion(screen):
+    for number in range(1, 7):
+        screen.card(rating="yes", problem=number)
+    said = answer(content(screen.client.get("/analytics").text), "cause")
+    assert "6 of 6" in said and "too few" not in said
+    assert "too few" in answer(content(screen.client.get("/analytics?days=30").text), "cause")
+
+
+def test_failed_runs_are_told_even_without_a_diagnosis(screen):
+    for _ in range(2):
+        screen.conn.execute("INSERT INTO runs (job, started_at, finished_at, failure) VALUES ('week', ?, ?, 'x')",
+                            (NOW, NOW))
+    said = answer(content(screen.client.get("/analytics").text), "stops")
+    assert said.endswith("There has been no diagnosis. Scheduled runs that failed: 2.")
+
+
+def test_the_table_of_reasons_needs_a_rejected_card(screen):
+    screen.card()
+    assert "Reasons for no" not in screen.client.get("/analytics").text
+    decide(screen, last_card(screen), "no", "not_worth_it")
+    assert "Reasons for no" in screen.client.get("/analytics").text
+
+
+def test_a_strange_name_of_a_version_is_shown_as_text(screen):
+    screen.card(version="<script>x</script>")
+    page = screen.client.get("/analytics", params={"version": "<script>x</script>"}).text
+    assert "<script" not in page and "&lt;script&gt;" in page
+
+
+def test_the_page_has_no_scripts_or_styles_of_its_own(screen):
+    screen.card(rating="yes")
+    assert not re.search(r"<script|<style|\sstyle=|\son\w+=|javascript:", screen.client.get("/analytics").text)

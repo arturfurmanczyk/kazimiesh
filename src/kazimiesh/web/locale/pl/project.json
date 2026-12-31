@@ -4,7 +4,7 @@
   "project.last_data": "Ostatnie dane: {moment}",
   "project.no_data": "Nie ma jeszcze danych. Dane są pobierane co noc o {hour}.",
   "project.version": "Wersja aplikacji: {version}",
-  "project.waiting": "Czeka na ciebie: {count}",
+  "project.waiting": "Czeka na Ciebie: {count}",
   "project.repairing": "W naprawie: {count}",
   "project.cost_own": "Koszt w tym miesiącu: {amount} z {limit} USD, czyli własnej części miesięcznego limitu",
   "project.own": "Tu Kazimiesh pilnuje samego siebie. Nie pisze zmian w sobie i ich nie wdraża.",
@@ -119,5 +119,18 @@
   "automation.switch_off": "Wyłącz automat",
   "automation.hint": "Gdy jest wyłączony, każda karta i każda zmiana czeka na Ciebie.",
   "notice.automation_moved_on": "Stan zmienił się od otwarcia tej strony, więc nic nie zmieniono. Sprawdź go jeszcze raz.",
-  "settings.zone": "Strefa czasu panelu"
+  "settings.zone": "Strefa czasu panelu",
+  "project.tabs": "Części projektu",
+  "project.tab_cards": "Karty",
+  "project.tab_problems": "Problemy bez karty",
+  "project.tab_history": "Historia",
+  "project.tab_costs": "Koszty",
+  "project.tab_settings": "Ustawienia",
+  "project.chart": "Błędy dziennie, ostatnie 30 dni. Blade pola to dni bez danych.",
+  "project.change_waits": "Gotowa zmiana czeka na Ciebie",
+  "project.no_history": "Nic się tu jeszcze nie wydarzyło.",
+  "project.older": "Starsze wydarzenia",
+  "project.newest": "Najnowsze wydarzenia",
+  "project.work": "Liczby z pobrań i przebiegów",
+  "project.card_closed": "Zamknięta"
 }

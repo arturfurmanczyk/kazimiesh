@@ -11,6 +11,7 @@ from kazimiesh.core.pauses import read_pause, set_pause
 from kazimiesh.core.settings import AutomaticSettings, ReleaseSettings, WorkshopSettings
 
 HOME = "/projects/demo-shop"
+SETTINGS = f"{HOME}/settings"
 
 
 def automatic():
@@ -42,7 +43,7 @@ def send(screen, path, **fields):
 
 
 def seen(screen):
-    return re.search(r'name="seen" value="([^"]+)"', screen.page(HOME)).group(1)
+    return re.search(r'name="seen" value="([^"]+)"', screen.page(SETTINGS)).group(1)
 
 
 def switches(screen, app_id="demo-shop"):
@@ -89,29 +90,29 @@ def test_a_paused_application_says_so_at_its_problems_and_cards(screen):
     card = screen.card(operation="cart.add")
     screen.approve(card)
     set_pause(screen.conn, "demo-shop", True, "owner", when("2026-03-10T08:00:00Z"))
-    assert "You paused this application" in screen.page(HOME).split('id="queue"')[1].split("</section>")[0]
+    assert "You paused this application" in screen.page(f"{HOME}/problems").split('id="queue"')[1].split("</section>")[0]
     assert "This application is paused" in screen.page(f"/cards/{card.id}")
 
 
 def test_the_automation_is_not_offered_where_the_settings_do_not_allow_it(screen):
-    assert f"{HOME}/automation" not in screen.page(HOME)
+    assert f"{HOME}/automation" not in screen.page(SETTINGS)
     send(screen, f"{HOME}/automation", on="yes")
-    assert switches(screen) == [] and "settings do not allow" in screen.page(HOME)
+    assert switches(screen) == [] and "settings do not allow" in screen.page(SETTINGS)
 
 
 def test_the_owner_switches_the_automation(auto):
     auto.conn.execute("INSERT INTO automation_switches (app_id, switched_on, switched_by, after_step, after_verdict,"
                       " switched_at) VALUES ('demo-shop', 1, 'settings', 0, 0, ?)", (utc_text(auto.clock()),))
-    page = auto.page(HOME)
+    page = auto.page(SETTINGS)
     assert "0 of 3" in page and 'name="on" value="no"' in page
     old = seen(auto)
     send(auto, f"{HOME}/automation", on="no", seen=old)
-    page = auto.page(HOME)
+    page = auto.page(SETTINGS)
     assert switches(auto)[-1] == (0, "owner") and "You switched it off" in page and 'name="on" value="yes"' in page
     # An old page may not forgive what the owner has not seen.
     for stale in (old, "", "x"):
         send(auto, f"{HOME}/automation", on="yes", seen=stale)
-        assert len(switches(auto)) == 2 and "The state has changed" in auto.page(HOME)
+        assert len(switches(auto)) == 2 and "The state has changed" in auto.page(SETTINGS)
     send(auto, f"{HOME}/automation", on="yes", seen=seen(auto))
     assert switches(auto)[-1] == (1, "owner")
 
@@ -133,4 +134,4 @@ def test_every_state_has_its_words_in_both_languages(auto, language):
                           (*row, utc_text(auto.clock())))
         for paused in (True, False):
             set_pause(auto.conn, "demo-shop", paused, "owner", auto.clock())
-            assert 'id="switches"' in auto.page(HOME, language)
+            assert 'id="switches"' in auto.page(SETTINGS, language)
