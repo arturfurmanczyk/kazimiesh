@@ -164,9 +164,13 @@ class TestInTheWorkshop:
         # The service writes the day of a healthy release on the card, and only a rollback that succeeds clears it.
         repaired.screen.conn.execute("UPDATE cards SET release_day = '2026-03-10' WHERE id = ?", (repaired.card.id,))
         assert repaired.way() == ("now", "Release")
+        assert "The card moves on at night" in repaired.screen.page(f"/cards/{repaired.card.id}")
         for step in (ReleaseStep.ROLLING_BACK, ReleaseStep.FAILED):
             repaired.store.record_step("demo-shop", B, step, now)
         assert repaired.way() == ("now stopped", "Release")
+        # Nothing may calm the owner here: this release is stopped and needs a person.
+        page = repaired.screen.page(f"/cards/{repaired.card.id}")
+        assert "The card moves on at night" not in page and '<p class="alert">Stopped: needs you</p>' in page
 
     def test_with_releases_off_the_card_promises_no_release(self, repaired):
         repaired.ran("ready")

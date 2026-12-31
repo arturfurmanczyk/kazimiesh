@@ -129,7 +129,10 @@
 </p>
 {{ ui.path(step, tone=tone, notes={"found": found_on}) }}
 
-{% if card.status == "in_repair" and recorded %}
+{# A rollback that failed leaves the release recorded, but it goes nowhere without a person. #}
+{% if card.status == "in_repair" and recorded and tone == "stopped" %}
+<p class="alert">{{ t("change.state.failed") }}</p>
+{% elif card.status == "in_repair" and recorded %}
 <p class="notice">{% if card.release_version %}{{ t("release.waits_version", version=card.release_version) }}{% else %}{{ t("release.waits_day", day=dates.release_day) }}{% endif %}</p>
 {% endif %}
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
