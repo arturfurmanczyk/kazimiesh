@@ -56,13 +56,13 @@ def place_of(panel: Panel, card: Card) -> Place:
 
 def state_of(panel: Panel, card: Card) -> tuple[str, str]:
     """The name of the text for the state of one card, and its tone. They agree with the path of the card."""
+    step, tone, why = place_of(panel, card)
+    if why is not None:  # also on a closed card, when taking its fix back has failed
+        return "state.stopped", "bad"
     if card.status not in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
         return f"status.{card.status}", "turn" if card.status == CardStatus.OPEN else ""
-    step, tone, _ = place_of(panel, card)
     if tone == "turn":
         return "project.change_waits", "turn"
-    if tone == "stopped":
-        return "state.stopped", "bad"
     return "state.release" if step == "release" else f"status.{card.status}", "run"
 
 

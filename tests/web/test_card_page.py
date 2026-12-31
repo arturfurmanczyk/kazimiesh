@@ -171,6 +171,12 @@ class TestInTheWorkshop:
         # Nothing may calm the owner here: this release is stopped and needs a person.
         page = repaired.screen.page(f"/cards/{repaired.card.id}")
         assert "The card moves on at night" not in page and '<p class="alert">The release stopped and needs you.' in page
+        row = repaired.screen.page("/projects/demo-shop")
+        assert "Stopped" in row and "The card moves on at night" not in row
+        # A fix that made things worse closes the card, and the broken release is still there.
+        repaired.screen.conn.execute("UPDATE cards SET status = 'closed' WHERE id = ?", (repaired.card.id,))
+        for page in (f"/cards/{repaired.card.id}", "/projects/demo-shop"):
+            assert re.search(r'class="tag bad"[^>]*>Stopped<', repaired.screen.page(page)), page
 
     def states(self, repaired):
         """What the card and its row in the list of the project say about it."""

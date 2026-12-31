@@ -16,7 +16,7 @@ from kazimiesh.core.types import Card, CardStatus, Verdict
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import KNOWN_STOPS, Panel
-from kazimiesh.web.place import state_of
+from kazimiesh.web.place import place_of, state_of
 from kazimiesh.web.security import Refused, local_path
 from kazimiesh.web.texts import text
 from kazimiesh.web.titles import Title, title
@@ -131,12 +131,14 @@ def add(app: FastAPI, panel: Panel) -> None:
         state, tone = _ONE_CARD.get(group, f"status.{group}"), _TONES.get(group, "")
         if group == CardStatus.CLOSED and result:
             state, tone = f"verdict.{result.verdict}", _VERDICT_TONES.get(result.verdict, "")
-        if card.status in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+        stopped = place_of(panel, card).why is not None
+        if stopped or card.status in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
             state, tone = state_of(panel, card)
         release = None
-        if group == CardStatus.IN_REPAIR and card.release_version:
+        moves_on = group == CardStatus.IN_REPAIR and not stopped
+        if moves_on and card.release_version:
             release = text(language, "release.waits_version", version=card.release_version)
-        elif group == CardStatus.IN_REPAIR and card.release_day:
+        elif moves_on and card.release_day:
             release = text(language, "release.waits_day", day=item["dates"]["release_day"])
         change = f"/changes/{item['finished'].change.commit}" if item["finished"] else ""
         return {
@@ -145,7 +147,7 @@ def add(app: FastAPI, panel: Panel) -> None:
             "day": written_day(language, card.created_at.astimezone(panel.zone).date()),
             "state": text(language, state), "tone": tone, "release": release,
             "reminder": item["waited"] and text(language, item["reminder"], days=item["waited"]),
-            "verdict": result and group != CardStatus.CLOSED and text(language, f"verdict.{result.verdict}"),
+            "verdict": result and (stopped or group != CardStatus.CLOSED) and text(language, f"verdict.{result.verdict}"),
         }
 
     def work_of(language: str, app_id: str) -> dict[str, object]:
