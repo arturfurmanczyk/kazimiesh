@@ -4,6 +4,7 @@
   .area-change { --added: #143822; --removed: #47201f; }
 }
 .area-change .step-failed strong, .area-change .step-rolled_back strong { color: var(--bad); }
+.area-change .files { grid-column: 1 / -1; }
 .area-change .file { margin-bottom: 1rem; }
 .area-change .file summary code { display: inline; }
 .area-change .count { color: var(--soft); font-weight: 400; white-space: nowrap; }

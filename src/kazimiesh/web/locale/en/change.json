@@ -34,7 +34,7 @@
   "change.approved": "You approved this change",
   "change.reject": "No, reject",
   "change.stop": "Stop, do not release",
-  "change.reject_hint": "You can then ask the workshop for another fix.",
+  "change.reject_hint": "you can then ask the workshop for another fix.",
   "change.releases_off": "Releases are switched off",
   "change.releases_off_hint": "Download the change as a file and release it yourself, with the line from the work order in the commit message. Without that line, or when the service does not fetch the code itself, give the version or the date on the card.",
   "change.rollback_question": "Take this change back?",
@@ -81,5 +81,7 @@
   "code.main_moved": "The main version moved during the release. Check it by hand.",
   "change.waits": "A finished change waits for you",
   "change.quote": "“{text}”",
-  "code.paused": "Waiting: you paused this application. If the change is already in the main version of the code, it is released once you let the application go on. Deploy nothing by hand until then."
+  "code.paused": "Waiting: you paused this application. If the change is already in the main version of the code, it is released once you let the application go on. Deploy nothing by hand until then.",
+  "change.what": "What it changes",
+  "change.version": "Change {commit}"
 }
