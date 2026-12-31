@@ -154,6 +154,27 @@ class TestInTheWorkshop:
         assert repaired.way() == ("now", "Fix")
 
 
+    def test_a_rollback_that_failed_is_not_shown_as_a_release_that_goes_on(self, repaired):
+        now = repaired.screen.clock()
+        repaired.ran("ready")
+        repaired.save()
+        repaired.store.approve("demo-shop", B, now)
+        for step in (ReleaseStep.MERGING, ReleaseStep.DEPLOYED, ReleaseStep.HEALTHY):
+            repaired.store.record_step("demo-shop", B, step, now)
+        # The service writes the day of a healthy release on the card, and only a rollback that succeeds clears it.
+        repaired.screen.conn.execute("UPDATE cards SET release_day = '2026-03-10' WHERE id = ?", (repaired.card.id,))
+        assert repaired.way() == ("now", "Release")
+        for step in (ReleaseStep.ROLLING_BACK, ReleaseStep.FAILED):
+            repaired.store.record_step("demo-shop", B, step, now)
+        assert repaired.way() == ("now stopped", "Release")
+
+    def test_with_releases_off_the_card_promises_no_release(self, repaired):
+        repaired.ran("ready")
+        repaired.save()  # the settings of this panel release nothing
+        page = repaired.screen.page(f"/cards/{repaired.card.id}")
+        assert "Releases are switched off" in page and "goes out only after your yes" not in page
+
+
 def test_yellow_is_only_for_what_waits_for_the_owner(panel):
     for status in CardStatus:
         panel.cards.set_status(1, status)
@@ -265,6 +286,21 @@ def test_the_owner_chooses_a_version_or_a_day(panel):
     assert re.search(r'type="radio" name="by" value="version" checked', form)
     assert re.search(r'type="radio" name="by" value="day"(?! checked)', form)
     assert "<legend>" in form
+
+
+def test_the_browser_does_not_block_the_form_over_the_field_it_hides(panel):
+    page = panel.client.get("/cards/3").text
+    assert re.search(r'<form[^>]*action="/cards/3/release"[^>]* novalidate', page)
+
+
+@pytest.mark.parametrize("path, fields, name", [
+    ("/cards/1/decision", {"decision": "no"}, "decision"),
+    ("/cards/1/cause", {"rating": "no", "note": "x" * 501}, "cause"),
+])
+def test_a_refusal_is_tied_to_its_field(panel, path, fields, name):
+    page = panel.post(path, **fields).text
+    assert f'id="{name}-error"' in page and f'aria-describedby="{name}-error"' in page
+    assert "aria-describedby" not in panel.client.get("/cards/1").text
 
 
 def test_the_choice_begins_with_what_the_settings_say(tmp_path):

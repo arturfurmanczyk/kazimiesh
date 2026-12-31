@@ -78,6 +78,7 @@
   "decide.yes_record": "Tak, zapisuj",
   "decide.look": "Obejrzyj i zdecyduj",
   "decide.waits_hint": "Poprawka jest napisana, przetestowana i sprawdzona. Wdrożenie zacznie się dopiero po Twojej zgodzie.",
+  "decide.waits_hint_off": "Poprawka jest napisana, przetestowana i sprawdzona. Wdrożenia są wyłączone, więc wdrażasz ją samodzielnie.",
   "cause.note": "Dodaj uwagę",
   "release.which": "Podaj jedno z dwóch",
   "notice.need_version": "Wpisz wersję albo wybierz datę wdrożenia. Nic się nie zmieniło.",

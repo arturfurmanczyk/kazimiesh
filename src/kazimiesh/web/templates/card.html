@@ -3,6 +3,7 @@
 {% block title %}{{ heading }}{% endblock %}
 {% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
 {% macro refusal(form) %}{% if written.form == form %}<p class="alert" role="alert" id="{{ form }}-error">{{ refused }}</p>{% endif %}{% endmacro %}
+{% macro described(form) %}{% if written.form == form %} aria-describedby="{{ form }}-error"{% endif %}{% endmacro %}
 {% set recorded = card.release_version or card.release_day %}
 {% set records = draft.kind == "needs_data" %}
 
@@ -23,14 +24,14 @@
       <form method="post" action="/cards/{{ card.id }}/decision">
         {{ token() }}
         {{ refusal("decision") }}
-        <fieldset>
+        <fieldset{{ described("decision") }}>
           <legend>{{ t("decide.why") }}</legend>
           {% for reason in reasons %}
           <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required{% if written.form == "decision" and written.reason == reason %} checked{% endif %}> {{ t("reason." ~ reason) }}</label>
           {% endfor %}
         </fieldset>
         <label for="no-note">{{ t("note.label") }}</label>
-        <textarea id="no-note" name="note" maxlength="{{ note_limit }}" rows="2">
+        <textarea id="no-note"{{ described("decision") }} name="note" maxlength="{{ note_limit }}" rows="2">
 {{ written.note if written.form == "decision" }}</textarea>
         {{ ui.button(t("decide.confirm_no"), "decision", "no") }}
       </form>
@@ -41,7 +42,7 @@
 {% call ui.sheet(turn=true) %}
   <div class="asked" id="decision">
     <h2>{{ t("change.waits") }}</h2>
-    <small>{{ t("decide.waits_hint") }}</small>
+    <small>{{ t("decide.waits_hint" if releases_on else "decide.waits_hint_off") }}</small>
   </div>
   <div class="acts">{{ ui.link_button(t("decide.look"), "/cards/" ~ card.id ~ "/changes/" ~ finished.change.commit, main=true) }}</div>
 {% endcall %}
@@ -75,7 +76,8 @@
   {% set refused_here = written.form == "release" %}
   {% set by = written.by if refused_here and written.by in ("version", "day") else release_by %}
   {% if recorded %}<details{% if refused_here %} open{% endif %}><summary>{{ t("release.change") }}</summary>{% endif %}
-  <form method="post" action="/cards/{{ card.id }}/release" class="release" id="release">
+  <form method="post" action="/cards/{{ card.id }}/release" class="release" id="release" novalidate>
+    {# No checks in the browser: one about the hidden field would stop the form without a word. #}
     {{ token() }}
     {{ refusal("release") }}
     <p><small>{{ t("release.help" if by_hand else "release.help_workshop") }}</small></p>
@@ -106,7 +108,7 @@
     <details{% if written.form == "cause" %} open{% endif %}>
       <summary>{{ t("cause.note") }}</summary>
       <label for="cause-note">{{ t("note.label") }}</label>
-      <textarea id="cause-note" name="note" maxlength="{{ note_limit }}" rows="2">
+      <textarea id="cause-note"{{ described("cause") }} name="note" maxlength="{{ note_limit }}" rows="2">
 {{ written.note if written.form == "cause" }}</textarea>
     </details>
     <div class="answers">{% for rating in ratings %}{{ ui.button(t("cause." ~ rating), "rating", rating) }}{% endfor %}</div>

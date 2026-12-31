@@ -78,6 +78,7 @@
   "decide.yes_record": "Yes, record it",
   "decide.look": "Look and decide",
   "decide.waits_hint": "The fix is written, tested and reviewed. It goes out only after your yes.",
+  "decide.waits_hint_off": "The fix is written, tested and reviewed. Releases are switched off, so you release it yourself.",
   "cause.note": "Add a note",
   "release.which": "Give one of the two",
   "notice.need_version": "Write the version, or choose the release date. Nothing was changed.",

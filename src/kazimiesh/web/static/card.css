@@ -5,7 +5,7 @@
 .area-card > p, .area-card > .warning { max-width: 46rem; }
 .area-card .cols { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.5rem 2.5rem; align-items: start; margin-top: 2rem; }
 .area-card .story { grid-column: 1; }
-.area-card .story:only-child { grid-column: 1 / -1; }
+.area-card .cols:not(:has(> .beside)) .story { grid-column: 1 / -1; }
 .area-card .story > section + section { margin-top: 2rem; }
 .area-card .story h2 { margin: 0 0 .35rem; }
 .area-card .story p { max-width: 66ch; margin: 0 0 .35rem; }
@@ -14,11 +14,13 @@
 .area-card .chart .axis-label, .area-card .chart .marker-label { font-size: 14px; }
 .area-card .story section > small[aria-hidden] { margin-top: 1rem; }
 .area-card .story .day:first-of-type { margin-top: 1rem; }
+/* Yellow asks the owner; a mark on a chart only tells. */
+.area-card .chart .marker-card, .area-card .chart .marker-decision { stroke: var(--field); }
 .area-card .past { display: grid; gap: 1.25rem; margin: .75rem 0 0; padding: 0; list-style: none; }
 
 .area-card .beside { grid-column: 2; grid-row: 1; display: grid; gap: 1rem; }
 /* A decision stays in sight while the story is read. What does not fit the screen scrolls on its own. */
-.area-card .beside:has(> .turn) { position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); border-radius: 14px; overflow-y: auto; scrollbar-width: thin; }
+.area-card .beside:has(.acts) { position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); border-radius: 14px; overflow-y: auto; scrollbar-width: thin; }
 .area-card .beside h2 { margin: 0 0 .5rem; }
 .area-card .beside small { margin: .35rem 0; }
 .area-card .beside form { margin: 0; }
@@ -41,11 +43,11 @@
 @media (max-width: 56rem) {
   /* The boxes of the side vanish, so that the bar of buttons can stay in sight along the whole story. */
   .area-card .cols { display: block; margin-top: 1.25rem; }
-  .area-card .beside, .area-card .beside > .turn { display: contents; }
+  .area-card .beside, .area-card .sheet:has(> .acts) { display: contents; }
   .area-card .sheet { padding: 1.25rem; }
   .area-card .beside > .sheet, .area-card .asked { margin-top: 1rem; }
-  .area-card .turn > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 14px 14px 0 0; background: var(--paper); }
-  .area-card .turn > .acts {
+  .area-card .sheet > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 14px 14px 0 0; background: var(--paper); }
+  .area-card .sheet > .acts {
     position: sticky;
     bottom: calc(3.8rem + env(safe-area-inset-bottom)); /* just above the menu */
     z-index: 1;
@@ -55,10 +57,11 @@
     max-height: calc(100dvh - 8rem);
     margin: 0 -1rem;
     padding: .75rem 1rem;
-    border-top: 3px solid var(--turn);
+    border-top: 3px solid var(--line);
     background: var(--paper);
     overflow-y: auto;
   }
+  .area-card .turn > .acts { border-color: var(--turn); }
   .area-card .acts > :first-child { flex: 1 0 auto; }
   .area-card .acts > details { flex: 0 1 auto; }
   .area-card .acts > details[open] { flex-basis: 100%; }
@@ -68,5 +71,5 @@
 }
 /* On a phone held sideways the bar would take the place of the text. */
 @media (max-width: 56rem) and (max-height: 28rem) {
-  .area-card .turn > .acts { position: static; max-height: none; }
+  .area-card .sheet > .acts { position: static; max-height: none; }
 }

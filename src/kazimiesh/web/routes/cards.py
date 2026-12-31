@@ -60,12 +60,14 @@ def place_of(panel: Panel, card: Card) -> tuple[str, str]:
         return "done", "run"
     if panel.waits(card):
         return "release", "turn"
-    if card.release_version or card.release_day:
-        return "release", "run"
     work = panel.desk.work(card) if panel.desk else None
+    newest = work.changes[0] if work and work.changes else None
+    if card.release_version or card.release_day:
+        # A rollback that failed leaves the day of the release on the card.
+        failed = newest is not None and newest.last_step == ReleaseStep.FAILED
+        return "release", "stopped" if failed else "run"
     if work is None or work.state in ("waiting", "working", "later"):
         return "fix", "run"
-    newest = work.changes[0] if work.changes else None
     if newest is not None and newest.steps:
         over = newest.last_step in (ReleaseStep.FAILED, ReleaseStep.ROLLED_BACK)
         return "release", "stopped" if over else "run"
@@ -143,6 +145,7 @@ def add(app: FastAPI, panel: Panel) -> None:
             note_limit=NOTE_LIMIT,
             work=panel.desk.work(card) if panel.desk else None,
             takes=bool(panel.desk and panel.desk.workshop_takes(card)),
+            releases_on=bool(panel.desk and panel.desk.releases_on(card.app_id)),
             paused=bool(panel.desk and panel.desk.paused(card.app_id)),
             by_rules=(passed := panel.desk and panel.desk.passed_by_rules(card)) and panel.moment_of(language, passed),
             **panel.view(language, card),
