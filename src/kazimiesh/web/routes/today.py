@@ -11,6 +11,7 @@ from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
+from kazimiesh.web.place import place_of
 from kazimiesh.web.texts import text
 from kazimiesh.web.timeline import by_day
 from kazimiesh.web.titles import Title, title
@@ -32,7 +33,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         # A finished change is one answer away from the application, so it goes first.
         waiting.sort(key=lambda item: item["finished"] is None)
         running = [card for card in every if card.status in _UNDER_WAY and not panel.waits(card) or _left_broken(panel, card)]
-        placed = [_shown(panel, language, card) | panel.place_of(card)._asdict() for card in reversed(_by_age(running))]
+        placed = [_shown(panel, language, card) | place_of(panel, card)._asdict() for card in reversed(_by_age(running))]
         placed.sort(key=lambda item: item["why"] is None)  # what needs help first
         shared = {
             "area": "today",
@@ -63,7 +64,7 @@ def add(app: FastAPI, panel: Panel) -> None:
 
 def _left_broken(panel: Panel, card: Card) -> bool:
     """Whether the card closed, as when a fix made things worse, but taking the fix back has just failed."""
-    if card.status != CardStatus.CLOSED or panel.place_of(card).why is None:
+    if card.status != CardStatus.CLOSED or place_of(panel, card).why is None:
         return False
     _, failed_at = panel.desk.work(card).changes[0].steps[-1]
     return panel.clock() - failed_at < _RECALLED

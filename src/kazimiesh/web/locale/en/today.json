@@ -44,6 +44,6 @@
   "today.stopped": "Something has stopped and needs your help.",
   "today.see_stopped": "Show it",
   "today.release_stopped": "The release stopped. Open the card to see why.",
-  "today.change_over": "The last change was rejected or taken back. On the card you can ask for another one.",
+  "today.change_over": "The last change was rejected or taken back. The card says what you can do next.",
   "today.by_hand": "The last change will not go out, and writing fixes is switched off. This problem has to be fixed by hand."
 }

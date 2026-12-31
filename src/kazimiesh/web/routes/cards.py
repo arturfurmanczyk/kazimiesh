@@ -23,6 +23,7 @@ from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story, titles
 from kazimiesh.web.config import DEMO_MARK
 from kazimiesh.web.panel import Panel
+from kazimiesh.web.place import place_of
 from kazimiesh.web.security import Refused, Session
 
 _MAX_VERSION = 100
@@ -87,7 +88,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         language = panel.language_of(request)
         written = written_in(session, card)
         notice = panel.take_notice(request)
-        step, tone, _ = panel.place_of(card)
+        step, tone, _ = place_of(panel, card)
         app = panel.projects.app(card.app_id) if panel.projects else None
         return panel.page(
             request,

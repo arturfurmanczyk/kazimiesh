@@ -10,7 +10,6 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -19,7 +18,6 @@ from starlette.responses import HTMLResponse, RedirectResponse, Response
 
 from kazimiesh.analytics.report import Filters
 from kazimiesh.changes.desk import ChangeDesk
-from kazimiesh.core.changes import ReleaseStep
 from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.own import LIMIT_USD
 from kazimiesh.core.types import REMIND_DAYS, Card, CardStatus, Problem, ProblemKind
@@ -45,14 +43,6 @@ _LIST_ORDER = (
     CardStatus.REJECTED,
     CardStatus.CLOSED,
 )
-
-
-class Place(NamedTuple):
-    """Where a card stands on `ui.path`. `why` names the text of what stopped it there."""
-
-    step: str
-    tone: str
-    why: str | None = None
 
 
 class Panel:
@@ -145,41 +135,6 @@ class Panel:
     def waits(self, card: Card) -> bool:
         """Whether the owner has something to decide about the card."""
         return card.status == CardStatus.OPEN or bool(self.desk and self.desk.waiting(card))
-
-    def place_of(self, card: Card) -> Place:
-        """The step and tone of a card, the same on every screen. Only what waits for the owner is a "turn"."""
-        if card.status == CardStatus.OPEN:
-            return Place("decision", "turn")
-        if card.status in (CardStatus.LATER, CardStatus.REJECTED):
-            return Place("decision", "stopped")
-        if self.waits(card):
-            return Place("release", "turn")
-        work = self.desk.work(card) if self.desk else None
-        newest = work.changes[0] if work and work.changes else None
-        released = bool(card.release_version or card.release_day)
-        if newest is not None and newest.last_step == ReleaseStep.FAILED:
-            # Taking back can fail after the release was saved on the card. A release by hand that
-            # followed a failed one leaves no healthy step, and then the card is right.
-            if not released or any(step == ReleaseStep.HEALTHY for step, _ in newest.steps):
-                return Place("release", "stopped", "today.release_stopped")
-        if card.status == CardStatus.CLOSED:
-            return Place("done", "run")
-        if card.status == CardStatus.MEASURING:
-            return Place("measure", "run")
-        if released or (newest is not None and not newest.over):
-            return Place("release", "run")
-        if work is not None and work.state == "stopped":
-            return Place("fix", "stopped", f"repair.{work.reason}")
-        # The workshop writes again by itself only after a change that main has overtaken.
-        if newest is not None and work.state in ("ready", "off"):
-            step = "release" if newest.last_step == ReleaseStep.ROLLED_BACK else "fix"
-            if work.state == "off":
-                return Place(step, "stopped", "today.by_hand")
-            if not newest.outdated:
-                return Place(step, "stopped", "today.change_over")
-            if newest.code == "closed_path":
-                return Place(step, "stopped", "code.closed_path")
-        return Place("fix", "run")
 
     def app_ids(self, every: list[Card]) -> list[str]:
         """The applications of the settings, then those that left them: their cards must stay reachable."""
