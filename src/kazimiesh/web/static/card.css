@@ -76,6 +76,7 @@
   .area-card .sheet > .acts:has(> details[open]) {
     max-height: min(100vh - 8rem, max(24rem, 100vh - 19rem));
     max-height: min(100dvh - 8rem, max(24rem, 100dvh - 19rem));
+    scroll-padding-bottom: 3rem; /* a browser brings only the line with the cursor in sight, not the whole field */
   }
   .area-card .cols:has(.acts > details[open]) .story a { scroll-margin-bottom: calc(100vh - 8rem); scroll-margin-bottom: calc(100dvh - 8rem); }
   .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); scroll-margin-bottom: calc(100dvh - 19rem); }
