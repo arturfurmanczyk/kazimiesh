@@ -1,16 +1,15 @@
 """Cases found by the security review of the panel."""
 
 import asyncio
-import json
 import re
 from datetime import date
-from pathlib import Path
 from urllib.parse import urlencode
 
 import pytest
 from web_helpers import BASE, PASSWORD
 
-import kazimiesh.web.app as web_app
+from kazimiesh.web.texts import text
+
 
 ACTIONS = [
     ("/cards/1/decision", {"decision": "yes"}),
@@ -95,8 +94,7 @@ def test_wrong_addresses_show_our_page(anonymous, method, path, status, language
     assert answer.status_code == status
     assert answer.headers["content-type"].startswith("text/html")
     key = "error.no_page" if status == 404 else "error.method"
-    locale = Path(web_app.__file__).parent / "locale" / f"{language}.json"
-    assert json.loads(locale.read_text(encoding="utf-8"))[key] in answer.text
+    assert text(language, key) in answer.text
     assert '<a href="/">' in answer.text
     assert answer.headers["x-frame-options"] == "DENY"
 

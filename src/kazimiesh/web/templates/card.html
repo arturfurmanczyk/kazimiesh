@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ title }}{% endblock %}
+{% block width %}narrow{% endblock %}
 {% block content %}
 <p class="back"><a href="{{ back_to }}">{{ t(back_text) }}</a></p>
 <h1>{{ title }}</h1>
@@ -133,7 +134,7 @@
   <p><small>{{ t("cause.hint") }}</small></p>
   {% if record.cause_rating %}<p>{{ t("cause.answered", answer=t("cause." ~ record.cause_rating)) }}</p>{% endif %}
   {% if record.cause_note %}<p class="text">{{ t("note.yours", note=record.cause_note) }}</p>{% endif %}
-  <form method="post" action="/cards/{{ card.id }}/cause" class="row" aria-labelledby="cause-question">
+  <form method="post" action="/cards/{{ card.id }}/cause" class="answers" aria-labelledby="cause-question">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="cause-note">{{ t("note.label") }}</label>
     <textarea id="cause-note" name="note" maxlength="{{ note_limit }}" rows="2"></textarea>
@@ -146,16 +147,16 @@
 
 {% if history %}
 <section>
-  <h2>{{ t("history.title") }}</h2>
+  <h2>{{ t("past.title") }}</h2>
   <ul class="history">
     {% for past in history %}
     <li>
       <p class="text">{{ past.fix }}</p>
       {% if past.cause %}<p class="text"><small>{{ t("card.cause") }}: {{ past.cause }}</small></p>{% endif %}
       <small>
-        {% if past.decision %}{{ t("history." ~ past.decision) }}{% else %}{{ t("history.undecided") }}{% endif %}
+        {% if past.decision %}{{ t("past." ~ past.decision) }}{% else %}{{ t("past.undecided") }}{% endif %}
         {% if past.reject_reason %} · {{ t("reason." ~ past.reject_reason) }}{% endif %}
-        {% if past.verdict %} · {{ t("history.result") }}: {{ t("verdict." ~ past.verdict) }}{% endif %}
+        {% if past.verdict %} · {{ t("past.result") }}: {{ t("verdict." ~ past.verdict) }}{% endif %}
       </small>
     </li>
     {% endfor %}

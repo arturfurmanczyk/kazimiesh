@@ -1,0 +1,22 @@
+/* A finished change and its diff. */
+.area-change { --added: #dff3e4; --removed: #fbe3e3; }
+@media (prefers-color-scheme: dark) {
+  .area-change { --added: #143822; --removed: #47201f; }
+}
+.area-change .step-failed strong, .area-change .step-rolled_back strong { color: var(--bad); }
+.area-change .file { margin-bottom: 1rem; }
+.area-change .file summary code { display: inline; }
+.area-change .count { color: var(--soft); font-weight: 400; white-space: nowrap; }
+.area-change .diff {
+  margin: 0;
+  padding: .5rem 0;
+  border-radius: 9px;
+  background: var(--paper);
+  font: .8125rem/1.5 ui-monospace, Consolas, Menlo, monospace;
+  white-space: pre-wrap;
+  tab-size: 4;
+}
+.area-change .diff span { display: block; padding: 0 .5rem 0 1.75rem; text-indent: -1.25rem; }
+.area-change .diff .hunk { border-top: 1px solid var(--line); color: var(--soft); }
+.area-change .diff .add { background: var(--added); }
+.area-change .diff .del { background: var(--removed); }

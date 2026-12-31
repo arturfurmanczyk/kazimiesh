@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from starlette.requests import Request
@@ -21,6 +22,7 @@ from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.own import LIMIT_USD
 from kazimiesh.core.types import REMIND_DAYS, Card, CardStatus, Problem, ProblemKind
 from kazimiesh.core.words import day as written_day
+from kazimiesh.nightly import latest_slot
 from kazimiesh.web.config import WebConfig
 from kazimiesh.web.projects import Projects
 from kazimiesh.web.security import SESSION_LIFE, Refused, Session, Sessions, checked_form, is_cookie_value, local_path
@@ -62,6 +64,7 @@ class Panel:
         self.desk = desk
         self.analytics = analytics
         self.projects = projects
+        self.zone = ZoneInfo(projects.settings.time_zone if projects else "UTC")
         self.sessions = Sessions()
         # __Host- makes the browser refuse a cookie set by a neighbouring subdomain.
         self.cookie_name = "__Host-kazimiesh" if config.secure_cookies else "kazimiesh"
@@ -93,13 +96,16 @@ class Panel:
             request.cookies.get(LANGUAGE_COOKIE), request.headers.get("accept-language", "")
         )
 
-    def page(self, request: Request, template: str, status: int = 200, **values: object) -> HTMLResponse:
+    def page(self, request: Request, template: str, status: int = 200, *, area: str = "common",
+             app_id: str | None = None, **values: object) -> HTMLResponse:
+        """Make a page. `area` chooses its styles and its place in the menu, `app_id` its application there."""
         language = self.language_of(request)
         values.setdefault("csrf", self.csrf_of(request))
         values.setdefault("signed_in", self.session_of(request) is not None)
         values.setdefault("notice", None)
         values["demo"] = self.config.demo
-        values["has_analytics"] = self.analytics is not None
+        values["area"] = area
+        values["frame"] = self.frame(language, app_id) if values["signed_in"] else None
         values["home_text"] = "back.projects" if self.projects else "back"
         html = self._templates.get_template(template).render(
             t=lambda key, **kwargs: text(language, key, **kwargs),
@@ -109,6 +115,43 @@ class Panel:
             **values,
         )
         return HTMLResponse(html, status)
+
+    def frame(self, language: str, app_id: str | None) -> dict[str, object]:
+        """What stands around every page of the owner."""
+        every = list(self.cards.list()) if self.cards else []
+        waiting = [card.app_id for card in every if self.waits(card)]
+        frame = {"waiting": len(waiting), "has_score": self.analytics is not None, "app_id": app_id,
+                 "projects": None}
+        if self.projects is not None:
+            limit, spent = self.projects.settings.monthly_limit_usd, self.projects.spent_usd(self.clock())
+            frame |= {
+                "projects": [{"id": found, "name": self.app_name(found), "state": self.state_of(found),
+                              "waiting": waiting.count(found)} for found in self.app_ids(every)],
+                "spent": self.money(language, spent), "limit": self.money(language, limit),
+                "spent_usd": spent, "limit_usd": limit,
+            }
+        return frame
+
+    def waits(self, card: Card) -> bool:
+        """Whether the owner has something to decide about the card."""
+        return card.status == CardStatus.OPEN or bool(self.desk and self.desk.waiting(card))
+
+    def app_ids(self, every: list[Card]) -> list[str]:
+        """The applications of the settings, then those that left them: their cards must stay reachable."""
+        configured = [app.id for app in self.projects.settings.apps]
+        return configured + sorted({card.app_id for card in every} - set(configured))
+
+    def app_name(self, app_id: str) -> str:
+        settings = self.projects.app(app_id)
+        return settings.name if settings else app_id
+
+    def state_of(self, app_id: str) -> str:
+        if self.projects.app(app_id) is None:
+            return "gone"
+        if self.projects.pause(app_id):
+            return "paused"
+        data = self.projects.data(app_id)
+        return "failed" if data.failed else "good" if data.good else "empty"
 
     def redirect(self, path: str) -> RedirectResponse:
         return RedirectResponse(path, status_code=303)
@@ -147,8 +190,16 @@ class Panel:
         return self.redirect(f"/login?next={local_path(f'/cards/{card_id}')}&lost=1")
 
     def moment_of(self, language: str, moment: datetime) -> str:
-        utc = moment.astimezone(UTC)
-        return f"{written_day(language, utc.date())}, {utc:%H:%M} UTC"
+        """The day and hour of a moment in the zone of the settings."""
+        return f"{written_day(language, moment.astimezone(self.zone).date())}, {self.hour_of(moment)}"
+
+    def hour_of(self, moment: datetime) -> str:
+        return f"{moment.astimezone(self.zone):%H:%M}" + (" UTC" if self.zone.key == "UTC" else "")
+
+    def next_run(self, job: str) -> datetime:
+        """When the job `night` or `week` starts next. Its hour in the zone depends on the season."""
+        step = timedelta(days=7 if job == "week" else 1)
+        return latest_slot(job, self.projects.settings, self.clock()) + step
 
     def find_card(self, card_id: str) -> Card:
         # At most 18 digits, so that the number fits in the database.
@@ -257,14 +308,14 @@ class Panel:
         data, pause = self.projects.data(app_id), self.projects.pause(app_id)
         return {
             "id": app_id,
-            "name": settings.name if settings else app_id,
+            "name": self.app_name(app_id),
             "settings": settings,
             "good": data.good,
             "good_at": data.good and self.moment_of(language, data.good.at),
             "failed_at": data.failed and self.moment_of(language, data.failed.at),
             "failed_reason": data.failed and self.fetch_reason(language, data.failed.error),
             "paused_at": pause and self.moment_of(language, pause.changed_at),
-            "night": f"{self.projects.settings.night_at:%H:%M}",
+            "night": self.hour_of(self.next_run("night")),
             "waiting": sum(card.status == CardStatus.OPEN or card.id in finished for card in own),
             "repairing": sum(card.status == CardStatus.IN_REPAIR and card.id not in finished for card in own),
             "cost": self.money(language, self.projects.spent_usd(now, app_id)),

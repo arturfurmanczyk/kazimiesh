@@ -1,0 +1,11 @@
+{
+  "list.title": "Cards",
+  "list.nothing": "Nothing waits for you.",
+  "home.title": "Projects",
+  "home.month": "Spent on the model this month, all applications: {spent} of {limit} USD.",
+  "add.title": "How to add an application",
+  "add.entry": "Add an entry under apps in the settings file: id, name, source (host and user) and code_remote or code_path.",
+  "add.server": "On the application's server, let the key of Kazimiesh run only the export, and add the server to the known hosts.",
+  "add.code": "With code_remote, put the key that reads the repository into the folder of code keys, in a file named after the id.",
+  "add.restart": "Restart the service. The application shows here at once, and its data after the next night."
+}

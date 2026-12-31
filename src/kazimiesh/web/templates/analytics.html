@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t("stats.title") }}{% endblock %}
+{% block width %}narrow{% endblock %}
 {% block content %}
 <p class="back"><a href="/">{{ t(home_text) }}</a></p>
 <h1>{{ t("stats.title") }}</h1>
@@ -85,11 +86,11 @@
 {% if decisions %}
 <table class="numbers"><tbody>
   <tr><th scope="row">{{ t("stats.cards") }}</th><td>{{ count(decisions.cards) }}</td></tr>
-  <tr><th scope="row">{{ t("history.yes") }}</th><td>{{ count(decisions.yes) }}</td></tr>
+  <tr><th scope="row">{{ t("past.yes") }}</th><td>{{ count(decisions.yes) }}</td></tr>
   <tr><th scope="row">{{ t("stats.by_rules") }}</th><td>{{ count(decisions.by_rules) }}</td></tr>
-  <tr><th scope="row">{{ t("history.no") }}</th><td>{{ count(decisions.no) }}</td></tr>
-  <tr><th scope="row">{{ t("history.later") }}</th><td>{{ count(decisions.later) }}</td></tr>
-  <tr><th scope="row">{{ t("history.undecided") }}</th><td>{{ count(decisions.waiting) }}</td></tr>
+  <tr><th scope="row">{{ t("past.no") }}</th><td>{{ count(decisions.no) }}</td></tr>
+  <tr><th scope="row">{{ t("past.later") }}</th><td>{{ count(decisions.later) }}</td></tr>
+  <tr><th scope="row">{{ t("past.undecided") }}</th><td>{{ count(decisions.waiting) }}</td></tr>
   <tr class="group"><th colspan="2">{{ t("stats.reasons") }}</th></tr>
   {% for reason, value in decisions.reasons.items() %}<tr><th scope="row">{{ t("reason." ~ reason) }}</th><td>{{ count(value) }}</td></tr>{% endfor %}
 </tbody></table>

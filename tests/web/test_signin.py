@@ -14,9 +14,9 @@ from kazimiesh.web.security import Attempts
 
 HASH = PasswordHasher(time_cost=1, memory_cost=64, parallelism=1).hash("x")
 
-OPEN_PATHS = {"/health", "/login", "/language", "/static/style.css"}
+OPEN_PATHS = {"/health", "/login", "/language", "/static/style.css", "/static/fonts/{name}"}
 CHANGE = f"/cards/1/changes/{'b' * 40}"
-PAGES = ["/", CHANGE, f"{CHANGE}/patch", "/cards/1", "/cards/999", "/cards/abc", "/cards/1/work-order", "/cards/3/work-order"]
+PAGES = ["/", "/history", CHANGE, f"{CHANGE}/patch", "/cards/1", "/cards/999", "/cards/abc", "/cards/1/work-order", "/cards/3/work-order"]
 ACTIONS = ["/cards/1/decision", "/cards/1/cause", "/cards/3/release", "/logout",
            "/cards/1/again", f"{CHANGE}/decision"]
 
@@ -199,7 +199,7 @@ def test_a_too_large_form_is_refused(anonymous):
 def test_headers_against_framing_and_foreign_scripts(panel, path):
     headers = panel.client.get(path).headers
     policy = headers["content-security-policy"]
-    for part in ("default-src 'none'", "style-src 'self'", "frame-ancestors 'none'",
+    for part in ("default-src 'none'", "style-src 'self'", "font-src 'self'", "frame-ancestors 'none'",
                  "form-action 'self'", "base-uri 'none'"):
         assert part in policy
     assert "script-src" not in policy and "unsafe" not in policy

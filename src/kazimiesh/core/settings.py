@@ -97,6 +97,7 @@ class Settings:
     night_at: time = time(2, 30)             # UTC, every night
     diagnosis_day: int = 0                   # 0 is Monday
     diagnosis_at: time = time(5, 0)          # UTC
+    time_zone: str = "UTC"                   # of the hours in the panel; days are counted in UTC all the same
     language: str = "en"                     # of new cards; set by KAZIMIESH_LANGUAGE, not the file
 
     @property
@@ -149,7 +150,7 @@ def load_settings(text: str) -> Settings:
         "settings",
         required=("apps",),
         optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model", "author_model",
-                  "reviewer_model", "openrouter_prices", "night_at", "diagnosis_at"),
+                  "reviewer_model", "openrouter_prices", "night_at", "diagnosis_at", "time_zone"),
     )
     if not isinstance(data["apps"], list) or not data["apps"]:
         raise SettingsError("apps: expected a list with at least one application")
@@ -180,6 +181,8 @@ def load_settings(text: str) -> Settings:
             raise SettingsError('diagnosis_at: expected a day and an hour, as "mon 05:00"')
         values["diagnosis_day"] = _DAYS.index(day)
         values["diagnosis_at"] = _hour(hour, "diagnosis_at")
+    if "time_zone" in data:
+        values["time_zone"] = _zone(data["time_zone"], "time_zone")
     settings = Settings(apps=apps, **values)
     author = settings.author_model or settings.model
     if any(app.workshop.enabled for app in apps) and _bare(author) == _bare(settings.reviewer_model):
@@ -364,11 +367,7 @@ def _release(data: object, where: str) -> ReleaseSettings:
         if values["window"][0] == values["window"][1]:
             raise SettingsError(f"{where}.window: expected two different hours")
     if "zone" in data:
-        values["zone"] = _text(data["zone"], f"{where}.zone")
-        try:
-            ZoneInfo(values["zone"])
-        except (ZoneInfoNotFoundError, ValueError, OSError):
-            raise SettingsError(f"{where}.zone: expected a time zone, as Europe/Warsaw") from None
+        values["zone"] = _zone(data["zone"], f"{where}.zone")
     return ReleaseSettings(enabled=enabled, **values)
 
 
@@ -409,6 +408,14 @@ def _text(value: object, where: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise SettingsError(f"{where}: expected text")
     return value
+
+
+def _zone(value: object, where: str) -> str:
+    try:
+        ZoneInfo(name := _text(value, where))
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # a SettingsError is a ValueError
+        raise SettingsError(f"{where}: expected a time zone, as Europe/Warsaw") from None
+    return name
 
 
 def _ssh_name(value: object, where: str) -> str:

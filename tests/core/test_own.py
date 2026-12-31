@@ -20,6 +20,7 @@ def load(*apps):
     "web/app.py", "release/gate.py", "release/flow.py", "releases.py", "changes/automation.py", "outcomes/run.py",
     "analytics/report.py", "core/own.py", "signals/own.py", "service.py", "a_new_file.py", "web/templates/login.html",
     "web/templates/change.html", "web/templates/analytics.html", "web/locale/../../release/gate.py",
+    "web/locale/en.json", "web/locale/en/../../app.py", "web/routes/signin.py", "web/panel.py", "web/static/fonts/x.woff2",
     "signals/queue.py/x", "Signals/queue.py", "signals/queue.py\n", "web/templates/../auth.py"])
 def test_what_no_list_names_is_closed(path):
     assert part_of(f"src/kazimiesh/{path}") == part_of(f"kazimiesh/{path}") == Part.CLOSED
@@ -35,9 +36,9 @@ def test_what_is_outside_the_package_is_closed(path):
 
 @pytest.mark.parametrize("path, part", [
     ("signals/queue.py", Part.ORDINARY), ("cards/store.py", Part.ORDINARY), ("cards/order.py", Part.ORDINARY),
-    ("web/templates/project.html", Part.ORDINARY), ("web/static/style.css", Part.ORDINARY),
+    ("web/templates/project.html", Part.ORDINARY), ("web/static/common.css", Part.ORDINARY),
     ("notify/telegram.py", Part.ORDINARY), ("diagnosis/prompt.py", Part.ORDINARY), ("core/schema.sql", Part.ORDINARY),
-    ("web/locale/en.json", Part.OPEN), ("web/locale/pl.json", Part.OPEN)])
+    ("web/locale/en/common.json", Part.OPEN), ("web/locale/pl/score.json", Part.OPEN)])
 def test_the_named_parts_exist(path, part):
     assert part_of(f"src/kazimiesh/{path}") == part
     assert (ROOT / "src" / "kazimiesh" / path).is_file()  # a list of files that moved would close them unnoticed

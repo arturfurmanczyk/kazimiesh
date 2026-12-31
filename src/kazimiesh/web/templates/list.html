@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t("list.title") }}{% endblock %}
+{% block width %}narrow{% endblock %}
 {% block content %}
 <h1>{{ t("list.title") }}</h1>
 {% if nothing_waits %}<p>{{ t("list.nothing") }}</p>{% endif %}

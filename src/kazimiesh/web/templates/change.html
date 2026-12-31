@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ t("change.title") }}: {{ title }}{% endblock %}
+{% block width %}narrow{% endblock %}
 {% block content %}
 {% set c = change.change %}
 <p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>

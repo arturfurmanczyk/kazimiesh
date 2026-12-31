@@ -1,36 +1,77 @@
+{# The frame of every page. A page may fill: title, width ("narrow" keeps the text of the older screens
+   in one readable column) and content. `panel.Panel.page` gives the rest. #}
+{% macro forms() %}
+  {% if csrf %}
+  <form method="post" action="/language">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="next" value="{{ here }}">
+    <input type="hidden" name="lang" value="{{ other_language }}">
+    <button lang="{{ other_language }}">{{ t("language.other") }}</button>
+  </form>
+  {% if signed_in %}
+  <form method="post" action="/logout">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button>{{ t("signout") }}</button>
+  </form>
+  {% endif %}
+  {% endif %}
+{% endmacro %}
+{% macro foot() %}
+  {% if frame.projects is not none %}
+  <p>{{ t("nav.models", spent=frame.spent, limit=frame.limit) }}</p>
+  {% if frame.limit_usd > 0 %}<progress max="{{ frame.limit_usd }}" value="{{ frame.spent_usd }}" aria-hidden="true"></progress>{% endif %}
+  {% endif %}
+  <div>{{ forms() }}</div>
+{% endmacro %}
+{% macro number(count) %}{% if count %}<span class="number">{{ count }} <span class="unseen">{{ t("nav.waiting") }}</span></span>{% endif %}{% endmacro %}
+{% macro mark(name) %}{% if area == name %} aria-current="page"{% endif %}{% endmacro %}
+{% macro brand() %}<a class="brand" href="/"><svg viewBox="0 0 32 24" aria-hidden="true" fill="currentColor"><rect width="19" height="7" rx="1.5"/><rect x="21" width="11" height="7" rx="1.5"/><rect y="8.5" width="11" height="7" rx="1.5"/><rect class="stone" x="13" y="8.5" width="19" height="7" rx="1.5"/><rect y="17" width="19" height="7" rx="1.5"/><rect x="21" y="17" width="11" height="7" rx="1.5"/></svg>Kazimiesh</a>{% endmacro %}
 <!doctype html>
 <html lang="{{ language }}">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>{% block title %}{% endblock %} · Kazimiesh</title>
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
+{% if frame %}<a class="skip" href="#main">{{ t("nav.skip") }}</a>{% endif %}
 {% if demo %}<p class="demo" role="note">{{ t("demo.banner") }}</p>{% endif %}
-<header>
-  <a class="brand" href="/">Kazimiesh</a>
-  <div class="tools">
-    {% if csrf %}
-    <form method="post" action="/language">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="next" value="{{ here }}">
-      <input type="hidden" name="lang" value="{{ other_language }}">
-      <button class="quiet" lang="{{ other_language }}">{{ t("language.other") }}</button>
-    </form>
-    {% endif %}
-    {% if signed_in and has_analytics %}<a class="link" href="/analytics">{{ t("stats.title") }}</a>{% endif %}
-    {% if csrf and signed_in %}
-    <form method="post" action="/logout">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="quiet">{{ t("signout") }}</button>
-    </form>
-    {% endif %}
-  </div>
-</header>
-<main>
+{% if frame %}
+<div class="shell">
+<aside class="side">
+  {{ brand() }}
+  <nav class="nav" aria-label="{{ t("nav.main") }}">
+    <a href="/"{{ mark("today") }}>{{ t("nav.today") }} {{ number(frame.waiting) }}</a>
+    <a href="/history"{{ mark("history") }}>{{ t("nav.history") }}</a>
+    {% if frame.has_score %}<a href="/analytics"{{ mark("score") }}>{{ t("nav.score") }}</a>{% endif %}
+  </nav>
+  {% if frame.projects %}
+  <nav class="nav" aria-labelledby="nav-projects">
+    <h2 id="nav-projects">{{ t("nav.projects") }}</h2>
+    {% for project in frame.projects %}
+    <a href="/projects/{{ project.id }}"{% if project.id == frame.app_id %} aria-current="{{ "page" if area == "project" else "true" }}"{% endif %}><span class="dot{{ {"good": " good", "failed": " bad"}.get(project.state, "") }}"></span><span>{{ project.name }}<span class="unseen">, {{ t("nav.state." ~ project.state) }}</span></span> {{ number(project.waiting) }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  <div class="foot">{{ foot() }}</div>
+</aside>
+{% else %}
+<header class="plain">{{ brand() }}{{ forms() }}</header>
+{% endif %}
+<main id="main" class="area-{{ area }} {% block width %}{% endblock %}">
 {% if notice %}<p class="notice" role="status">{{ notice }}</p>{% endif %}
 {% block content %}{% endblock %}
 </main>
+{% if frame %}
+<div class="foot below">{{ foot() }}</div>
+<nav class="tabbar" aria-label="{{ t("nav.main") }}">
+  <a href="/"{{ mark("today") }}>{{ t("nav.today") }} {{ number(frame.waiting) }}</a>
+  {% if frame.projects %}<a href="/#projects"{% if frame.app_id %} aria-current="true"{% endif %}>{{ t("nav.projects") }}</a>{% endif %}
+  <a href="/history"{{ mark("history") }}>{{ t("nav.history") }}</a>
+  {% if frame.has_score %}<a href="/analytics"{{ mark("score") }}>{{ t("nav.score") }}</a>{% endif %}
+</nav>
+</div>
+{% endif %}
 </body>
 </html>

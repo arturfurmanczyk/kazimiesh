@@ -1,0 +1,11 @@
+{
+  "list.title": "Karty",
+  "list.nothing": "Nic na Ciebie nie czeka.",
+  "home.title": "Projekty",
+  "home.month": "Wydane na model w tym miesiącu, wszystkie aplikacje: {spent} z {limit} USD.",
+  "add.title": "Jak dodać aplikację",
+  "add.entry": "Dopisz wpis pod apps w pliku ustawień: id, name, source (host i user) oraz code_remote albo code_path.",
+  "add.server": "Na serwerze aplikacji pozwól kluczowi Kazimiesha uruchamiać tylko eksport i dopisz serwer do znanych hostów.",
+  "add.code": "Przy code_remote włóż klucz do czytania repozytorium do folderu z kluczami kodu, do pliku o nazwie takiej jak id.",
+  "add.restart": "Uruchom usługę ponownie. Aplikacja pojawi się tu od razu, a jej dane po najbliższej nocy."
+}

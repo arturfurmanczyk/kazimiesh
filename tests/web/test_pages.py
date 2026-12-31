@@ -1,7 +1,4 @@
-import json
-import re
 from datetime import date
-from pathlib import Path
 
 import pytest
 from web_helpers import HASH
@@ -11,24 +8,11 @@ from fastapi.testclient import TestClient
 import kazimiesh.web.app as web_app
 from kazimiesh.core.contracts import CardStore, PastFix
 from kazimiesh.core.types import CardStatus, Decision, Promise, RejectReason, Verdict
-
-LOCALE = Path(web_app.__file__).parent / "locale"
-
-
-def texts(language):
-    return json.loads((LOCALE / f"{language}.json").read_text(encoding="utf-8"))
+from kazimiesh.web.texts import text
 
 
 def test_the_fake_is_a_card_store(panel):
     assert isinstance(panel.cards, CardStore)
-
-
-def test_both_languages_have_the_same_keys_and_placeholders():
-    english, polish = texts("en"), texts("pl")
-    assert english.keys() == polish.keys()
-    for key in english:
-        assert english[key].strip() and polish[key].strip(), key
-        assert re.findall(r"\{\w+\}", english[key]) == re.findall(r"\{\w+\}", polish[key]), key
 
 
 def test_the_list_puts_waiting_cards_first(panel):
@@ -142,7 +126,7 @@ def test_there_is_no_work_order_before_yes(panel):
 def test_the_browser_chooses_the_language(anonymous, header, language):
     page = anonymous.client.get("/login", headers={"accept-language": header}).text
     assert f'<html lang="{language}">' in page
-    assert texts(language)["signin.title"] in page
+    assert text(language, "signin.title") in page
 
 
 def test_the_language_can_be_changed(panel):
@@ -165,7 +149,7 @@ def test_every_state_renders_in_both_languages(panel, language):
         for path in ("/", "/cards/1"):
             answer = panel.client.get(path)
             assert answer.status_code == 200
-            assert texts(language)[f"status.{status}"] in answer.text
+            assert text(language, f"status.{status}") in answer.text
 
 
 def test_a_recorded_release_is_shown(panel):

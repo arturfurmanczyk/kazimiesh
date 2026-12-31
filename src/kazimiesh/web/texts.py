@@ -8,12 +8,23 @@ from pathlib import Path
 
 from kazimiesh.core.words import LANGUAGES
 
-_TEXTS = {
-    language: json.loads(
-        (Path(__file__).parent / "locale" / f"{language}.json").read_text(encoding="utf-8")
-    )
-    for language in LANGUAGES
-}
+# One file for what several areas say, and one for each area, in a folder of each language.
+FILES = ("common", "today", "history", "card", "change", "project", "score")
+
+
+def read_texts(folder: Path) -> dict[str, str]:
+    """All texts of one language. A key stands in one file only, or one of its texts would be lost unseen."""
+    texts: dict[str, str] = {}
+    for name in FILES:
+        # As pairs: a dict would already have dropped a key that repeats inside the file.
+        for key, value in json.loads((folder / f"{name}.json").read_text(encoding="utf-8"), object_pairs_hook=list):
+            if key in texts:
+                raise ValueError(f"{name}.json: {key} is used twice")
+            texts[key] = value
+    return texts
+
+
+_TEXTS = {language: read_texts(Path(__file__).parent / "locale" / language) for language in LANGUAGES}
 
 
 def text(language: str, key: str, **values: object) -> str:

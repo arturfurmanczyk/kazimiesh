@@ -1,0 +1,71 @@
+{#
+The parts that every area shares. At the top of a template, under its `extends`, write
+
+    {% import "parts.html" as ui with context %}
+
+and then:
+
+    {{ ui.path("decision", tone="turn", notes={"found": "28.12"}) }}
+        The six steps of a card. First the present step: found, cause, decision, fix, release, measure,
+        or "done" when all are over. `tone` of the present step: "run" (work goes on), "turn" (the owner
+        is asked) or "stopped" (it ends here, as a rejected card). `notes` adds words to steps.
+    {{ ui.tag("Waits for you", "turn") }}
+        A small label. Tones: good, bad, run, turn, or none.
+    <ul class="rows">{% call ui.row("Title", "/cards/4", "Card 4") %}{{ ui.tag("Rejected") }}{% endcall %}</ul>
+        A row of a list. All of it can be pressed, so nothing inside may be a link or a button of its own.
+        `wide=true` gives the right side more place, for a path or a chart.
+    {{ ui.timeline([{"label": "Today", "entries": [{"text": "...", "time": "3:30", "tone": "good", "href": "/cards/4"}]}]) }}
+        Days with what happened. Only `text` is needed in an entry. Tones: good, bad, run, turn, quiet.
+        An empty `label` leaves out the column of days. `heading` is the level of the labels, "h3".
+    {% call ui.sheet("Title", id="decision", turn=true) %}...{% endcall %}
+        A white sheet. `turn` marks the one that asks the owner. Title and id may be left out.
+    {{ ui.button("Yes, fix it", "decision", "yes", main=true) }}   {{ ui.link_button("Look", "/cards/4") }}
+        A button inside a form, and a link that looks like one. One `main` for each decision.
+    {{ ui.tabs("Parts of the project", [("Cards", "/projects/a", true), ("Costs", "/projects/a/costs", false)]) }}
+        Tabs are links to pages: text, address, whether it is this page.
+
+Dates, hours and amounts come already written; `Panel` in panel.py writes them.
+#}
+{% macro path(step, tone="run", notes={}) %}
+{% set steps = ["found", "cause", "decision", "fix", "release", "measure"] %}
+{% set at = 6 if step == "done" else steps.index(step) %}
+<ol class="path" aria-label="{{ t("path.label") }}">
+  {% for name in steps %}
+  {% set state = "done" if loop.index0 < at else ("now" ~ (" " ~ tone if tone != "run" else "")) if loop.index0 == at else "" %}
+  <li{% if state %} class="{{ state }}"{% endif %}{% if loop.index0 == at %} aria-current="step"{% endif %}><span>{{ t("path.your_decision" if name == "decision" and loop.index0 == at and tone == "turn" else "path." ~ name) }}{% if notes[name] is defined %} {{ notes[name] }}{% endif %}{% if loop.index0 < at %}<span class="unseen">, {{ t("path.over") }}</span>{% endif %}</span></li>
+  {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro tag(text, tone="") %}<span class="tag{{ " " ~ tone if tone }}">{{ text }}</span>{% endmacro %}
+
+{% macro row(title, href, detail="", wide=false) %}
+<li{% if wide %} class="wide"{% endif %}><div><a class="title" href="{{ href }}">{{ title }}</a>{% if detail %}<small>{{ detail }}</small>{% endif %}</div><div>{{ caller() }}</div></li>
+{% endmacro %}
+
+{% macro timeline(days, heading="h3") %}
+{% for day in days %}
+<div class="day">{% if day.label|default("") %}<{{ heading }}>{{ day.label }}</{{ heading }}>{% endif %}<ol>
+  {% for entry in day.entries %}
+  <li{% if entry.tone|default("") %} class="{{ entry.tone }}"{% endif %}>{% if entry.href|default("") %}<a href="{{ entry.href }}">{{ entry.text }}</a>{% else %}{{ entry.text }}{% endif %}{% if entry.time|default("") %} <span class="time">{{ entry.time }}</span>{% endif %}</li>
+  {% endfor %}
+</ol></div>
+{% endfor %}
+{% endmacro %}
+
+{% macro sheet(title="", id="", turn=false) %}
+<section class="sheet{{ " turn" if turn }}"{% if id %} id="{{ id }}"{% endif %}>
+  {% if title %}<h2>{{ title }}</h2>{% endif %}
+  {{ caller() }}
+</section>
+{% endmacro %}
+
+{% macro button(text, name="", value="", main=false) %}<button{% if main %} class="primary"{% endif %}{% if name %} name="{{ name }}" value="{{ value }}"{% endif %}>{{ text }}</button>{% endmacro %}
+
+{% macro link_button(text, href, main=false) %}<a class="button{{ " primary" if main }}" href="{{ href }}">{{ text }}</a>{% endmacro %}
+
+{% macro tabs(label, items) %}
+<nav class="tabs" aria-label="{{ label }}"><ul>
+  {% for text, href, here in items %}<li><a href="{{ href }}"{% if here %} aria-current="page"{% endif %}>{{ text }}</a></li>{% endfor %}
+</ul></nav>
+{% endmacro %}

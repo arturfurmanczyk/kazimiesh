@@ -39,7 +39,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         if all(version in versions for version in pair):
             compared = [(version, panel.analytics(Filters(chosen.days, chosen.app, version))) for version in pair]
         return panel.page(
-            request, "analytics.html", report=found, chosen=chosen, periods=PERIODS, pair=pair, compared=compared,
+            request, "analytics.html", area="score", report=found, chosen=chosen, periods=PERIODS, pair=pair, compared=compared,
             query=request.url.query, enough=ENOUGH, known=KNOWN_STOPS, repair_reasons=repair_reasons(language),
             count=lambda value: missing(language, value),
             score=lambda value: score_of(language, value),

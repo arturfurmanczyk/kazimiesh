@@ -21,7 +21,7 @@ class Part(StrEnum):
     OPEN = "open"          # the texts of the panel
 
 
-_OPEN = re.compile(r"web/locale/[a-z]{2}\.json")
+_OPEN = re.compile(r"web/locale/[a-z]{2}/[a-z]+\.json")
 _ORDINARY = re.compile("|".join((
     r"signals/queue\.py",                         # the queue
     r"cards/(store|order|__init__)\.py",          # the cards

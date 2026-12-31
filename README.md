@@ -47,7 +47,10 @@ You need a Linux server with Docker, a proxy with HTTPS in front of it, and an A
    problems_per_diagnosis: 3
    night_at: "02:30"               # UTC
    diagnosis_at: "mon 05:00"       # UTC
+   time_zone: Europe/Warsaw        # of the hours that the panel shows; without it UTC
    ```
+
+   `time_zone` changes only what the panel shows. `night_at` and `diagnosis_at` stay in UTC, and so do the days by which errors, costs and results are counted. A release window has a zone of its own.
 
    Instead of `code_path`, the service can keep the copy itself. Every night it takes the version that the export reports, as a tag or a full commit:
 

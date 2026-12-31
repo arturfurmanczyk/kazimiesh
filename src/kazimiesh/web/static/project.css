@@ -1,0 +1,4 @@
+/* The page of one application. */
+.area-project .months { font-size: .9375rem; }
+.area-project .months th, .area-project .months td { padding: .5rem .4rem; }
+.area-project .history .bad { box-shadow: inset .3rem 0 0 var(--bad); }

@@ -1,0 +1,4 @@
+/* One card and the answers to it. */
+.area-card .answers { display: flex; flex-wrap: wrap; gap: .5rem; }
+.area-card .answers label, .area-card .answers textarea { flex: 1 0 100%; margin: 0; }
+.area-card .answers button { margin: 0; }

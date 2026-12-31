@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% block title %}{{ project.name }}{% endblock %}
+{% block width %}narrow{% endblock %}
 {% block content %}
 <p class="back"><a href="/">{{ t("back.projects") }}</a></p>
 <h1>{{ project.name }}</h1>
@@ -125,8 +126,9 @@
     {% if common.own_app %}<tr><th scope="row">{{ t("settings.own_limit") }}</th><td>{{ own_limit }} USD</td></tr>{% endif %}
     <tr><th scope="row">{{ t("settings.max_cards") }}</th><td>{{ common.max_open_cards }}</td></tr>
     <tr><th scope="row">{{ t("settings.per_week") }}</th><td>{{ common.problems_per_diagnosis }}</td></tr>
-    <tr><th scope="row">{{ t("settings.night") }}</th><td>{{ common.night_at.strftime("%H:%M") }} UTC</td></tr>
-    <tr><th scope="row">{{ t("settings.diagnosis") }}</th><td>{{ t("weekday." ~ common.diagnosis_day) }} {{ common.diagnosis_at.strftime("%H:%M") }} UTC</td></tr>
+    <tr><th scope="row">{{ t("settings.night") }}</th><td>{{ night }}</td></tr>
+    <tr><th scope="row">{{ t("settings.diagnosis") }}</th><td>{{ t("weekday." ~ diagnosis_day) }} {{ diagnosis_at }}</td></tr>
+    <tr><th scope="row">{{ t("settings.zone") }}</th><td>{{ zone }}</td></tr>
     <tr><th scope="row">{{ t("settings.model") }}</th><td>{{ common.model }}</td></tr>
     <tr><th scope="row">{{ t("settings.reviewer") }}</th><td>{{ common.reviewer_model }}</td></tr>
   </tbody></table>

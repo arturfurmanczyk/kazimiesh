@@ -64,12 +64,15 @@ def add(app: FastAPI, panel: Panel) -> None:
              "workshop": panel.money(language, item.workshop_usd), "total": panel.money(language, item.total_usd)}
             for item in panel.projects.months(app_id)
         ]
+        week = panel.next_run("week")
         return panel.page(
-            request, "project.html", project=panel.project_of(language, app_id, every, now),
+            request, "project.html", area="project", app_id=app_id, project=panel.project_of(language, app_id, every, now),
             groups=panel.grouped(language, own), waiting=waiting, downloads=downloads, diagnoses=diagnoses,
             repairs=repairs, runs=runs, weeks=weeks, months=months, common=panel.projects.settings,
             limit=panel.money(language, panel.projects.settings.monthly_limit_usd),
-            own_limit=panel.money(language, LIMIT_USD), automation=panel.projects.automation(app_id), notice=panel.take_notice(request),
+            own_limit=panel.money(language, LIMIT_USD), automation=panel.projects.automation(app_id),
+            zone=panel.zone.key, night=panel.hour_of(panel.next_run("night")), diagnosis_at=panel.hour_of(week),
+            diagnosis_day=week.astimezone(panel.zone).weekday(), notice=panel.take_notice(request),
         )
 
     async def switch(request: Request, app_id: str, name: str, save: Callable[[bool, dict[str, str]], str]):

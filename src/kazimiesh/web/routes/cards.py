@@ -38,6 +38,8 @@ def add(app: FastAPI, panel: Panel) -> None:
         return panel.page(
             request,
             "card.html",
+            area="card",
+            app_id=card.app_id,
             notice=panel.take_notice(request),
             history=list(reversed(panel.cards.history(card.draft.problem_id, before_card=card.id))),
             back_to=f"/projects/{card.app_id}" if panel.projects else "/",

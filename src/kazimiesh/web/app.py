@@ -23,20 +23,20 @@ from kazimiesh.web.config import DEMO_MARK, WebConfig
 from kazimiesh.web.panel import Panel
 from kazimiesh.web.projects import Projects
 from kazimiesh.web.routes import cards as card_routes
-from kazimiesh.web.routes import changes, score, signin, today
+from kazimiesh.web.routes import changes, history, score, signin, today
 from kazimiesh.web.routes import projects as project_routes
 from kazimiesh.web.security import Refused
-from kazimiesh.web.texts import text
+from kazimiesh.web.texts import FILES, text
 
 __all__ = ["WebConfig", "create_app"]
 
 log = logging.getLogger(__name__)
 
-_HERE = Path(__file__).parent
+_STATIC = Path(__file__).parent / "static"
 _HEADERS = {
     # No scripts at all: default-src 'none' refuses them, also ones slipped into a text.
     "Content-Security-Policy": (
-        "default-src 'none'; style-src 'self'; form-action 'self'; "
+        "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; "
         "frame-ancestors 'none'; base-uri 'none'"
     ),
     "X-Frame-Options": "DENY",
@@ -65,7 +65,9 @@ def create_app(
     # A slash redirect would take its address from the Host header, which anybody can set.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
     panel = Panel(cards, config, clock, problem_of=problem_of, desk=desk, analytics=analytics, projects=projects)
-    stylesheet = (_HERE / "static" / "style.css").read_text(encoding="utf-8")
+    # Sent as one file, though every area writes its own.
+    stylesheet = "\n".join((_STATIC / f"{name}.css").read_text(encoding="utf-8") for name in FILES)
+    fonts = {path.name: path.read_bytes() for path in (_STATIC / "fonts").glob("*.woff2")}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -110,8 +112,15 @@ def create_app(
         return Response(stylesheet, media_type="text/css",
                         headers={"Cache-Control": "max-age=300"})
 
+    @app.get("/static/fonts/{name}")
+    async def font(name: str):
+        if name not in fonts:
+            raise HTTPException(404)
+        return Response(fonts[name], media_type="font/woff2", headers={"Cache-Control": "max-age=2592000"})
+
     signin.add(app, panel)
     today.add(app, panel)
+    history.add(app, panel)
     if projects is not None:
         project_routes.add(app, panel)
     if analytics is not None:  # without the numbers there is no such page

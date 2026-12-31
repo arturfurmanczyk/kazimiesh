@@ -30,7 +30,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         card, shown = find_change(card_id, commit)
         language = panel.language_of(request)
         return panel.page(
-            request, "change.html", notice=panel.take_notice(request), change=shown, files=parse(shown.material.diff),
+            request, "change.html", area="change", app_id=card.app_id, notice=panel.take_notice(request), change=shown, files=parse(shown.material.diff),
             review=visible_text(shown.material.review),
             sensitive=panel.desk.sensitive_files(shown), releases_on=panel.desk.releases_on(card.app_id),
             can_take_back=shown.can_roll_back and panel.desk.can_take_back(card.app_id),
