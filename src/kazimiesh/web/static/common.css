@@ -201,6 +201,24 @@ progress::-moz-progress-bar { background: var(--ink); }
 .tabs [aria-current] { border-color: var(--ink); color: var(--ink); font-weight: 650; }
 .tabs a:focus-visible { outline-offset: -3px; }
 
+/* charts: charts.py draws them and gives no colours of its own */
+.chart { display: block; width: 100%; direction: ltr; }
+.chart-spark { height: 2.25rem; }
+.chart-large { height: auto; min-width: 38rem; }
+/* From right to left, so that a narrow screen opens at the newest day. */
+.chart-box { direction: rtl; overflow-x: auto; }
+.chart .bar { fill: var(--bar); }
+.chart .bar-highlight { fill: var(--turn); }
+.chart .highlight-band { fill: var(--turn-wash); }
+.chart .no-data { fill: var(--line); opacity: .45; }
+.chart .gridline { stroke: var(--line); }
+.chart .axis-label, .chart .marker-label { fill: var(--soft); font-size: 12px; }
+.chart .marker-label { fill: var(--ink); font-weight: 600; }
+.chart .marker { stroke: var(--field); stroke-dasharray: 3 3; }
+.chart .marker-card, .chart .marker-decision { stroke: var(--turn); }
+.chart .marker-release { stroke: var(--run); }
+.chart .marker-rollback { stroke: var(--bad); }
+
 /* What the screens from before the parts still use */
 .back, .status { margin: .5rem 0; }
 .status { color: var(--soft); font-weight: 600; }

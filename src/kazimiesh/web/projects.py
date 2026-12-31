@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
@@ -22,6 +23,7 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.diagnose import PAUSE_DAYS
 from kazimiesh.nightly import latest_slot
 from kazimiesh.signals.queue import SqliteQueue
+from kazimiesh.web import series, timeline, titles
 
 _MONTHS = 6
 _EVERY = 10_000  # more problems than one application ever has
@@ -73,6 +75,21 @@ class Projects:
         self._apps = {app.id: app for app in settings.apps}
         self._queue = SqliteQueue(conn, settings)
         self._budget = Budget.of(conn, settings)
+
+    def history(self, tz: ZoneInfo, *, app_id: str | None = None, card_id: int | None = None,
+                before: str | None = None, limit: int = 30) -> timeline.Page:
+        """What happened, the newest first. ValueError when `before` is not the `older` of a page."""
+        return timeline.read(self._conn, tz=tz, app_id=app_id, card_id=card_id, before=before, limit=limit)
+
+    def titles(self, card_ids: Collection[int], language: str) -> dict[int, titles.Title]:
+        return titles.card_titles(self._conn, card_ids, language)
+
+    def app_errors(self, app_id: str, last: date, days: int = 30) -> series.Series:
+        app = self._apps.get(app_id)
+        return series.app_series(self._conn, app_id, last=last, days=days, expected=app.expected_codes if app else ())
+
+    def card_errors(self, card_id: int, last: date, days: int = 30) -> series.Series:
+        return series.problem_series(self._conn, card_id, last=last, days=days)
 
     def app(self, app_id: str) -> AppSettings | None:
         return self._apps.get(app_id)
