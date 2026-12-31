@@ -232,8 +232,12 @@ def test_a_switch_returns_only_to_a_known_tab(screen, tab):
 
 
 @pytest.mark.parametrize("tab", TABS)
-def test_the_change_of_the_language_stays_in_the_project(screen, tab):
-    assert re.findall(r'name="next" value="([^"]+)"', screen.page(HOME + tab)) == [HOME, HOME]
+def test_the_change_of_the_language_stays_on_the_tab(screen, tab):
+    page = screen.page(HOME + tab)
+    assert re.findall(r'name="next" value="([^"]+)"', page) == [HOME + tab] * 2
+    csrf = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+    answer = screen.client.post("/language", data={"csrf": csrf, "lang": "pl", "next": HOME + tab})
+    assert answer.headers["location"] == HOME + tab
 
 
 def test_its_own_application_says_that_it_changes_nothing_in_itself(tmp_path):
@@ -243,10 +247,3 @@ def test_its_own_application_says_that_it_changes_nothing_in_itself(tmp_path):
     page = content(screen.page("/projects/kazimiesh"))
     assert "It writes no change to itself" in page and "of 2 USD" in page and "Writing fixes" not in page
     screen.conn.close()
-
-
-@pytest.mark.parametrize("tab", TABS)
-def test_a_change_of_language_stays_on_the_tab(screen, tab):
-    csrf = re.search(r'name="csrf" value="([^"]+)"', screen.page(HOME + tab)).group(1)
-    answer = screen.client.post("/language", data={"csrf": csrf, "lang": "pl", "next": HOME + tab})
-    assert answer.headers["location"] == HOME + tab
