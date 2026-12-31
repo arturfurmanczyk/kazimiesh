@@ -14,8 +14,6 @@
 .area-card .chart .axis-label, .area-card .chart .marker-label { font-size: 14px; }
 .area-card .story section > small[aria-hidden] { margin-top: 1rem; }
 .area-card .story .day:first-of-type { margin-top: 1rem; }
-/* Yellow asks the owner; a mark on a chart only tells. */
-.area-card .chart .marker-card, .area-card .chart .marker-decision { stroke: var(--field); }
 .area-card .past { display: grid; gap: 1.25rem; margin: .75rem 0 0; padding: 0; list-style: none; }
 
 .area-card .beside { grid-column: 2; grid-row: 1; display: grid; gap: 1rem; }

@@ -8,7 +8,6 @@ from datetime import UTC, date, timedelta
 from fastapi import FastAPI, Request
 from starlette.responses import RedirectResponse, Response
 
-from kazimiesh.core.changes import ReleaseStep
 from kazimiesh.core.types import (
     NOTE_LIMIT,
     Card,
@@ -46,34 +45,6 @@ def heading_of(panel: Panel, language: str, card: Card) -> str:
     if problem is None:
         return panel.title_of(language, card, None)
     return titles.title(card.draft.cause, problem.key, language).text
-
-
-def place_of(panel: Panel, card: Card) -> tuple[str, str]:
-    """The step of `ui.path` where the card stands, and its tone. Only what waits for the owner is a "turn"."""
-    if card.status == CardStatus.OPEN:
-        return "decision", "turn"
-    if card.status in (CardStatus.LATER, CardStatus.REJECTED):
-        return "decision", "stopped"
-    if card.status == CardStatus.MEASURING:
-        return "measure", "run"
-    if card.status == CardStatus.CLOSED:
-        return "done", "run"
-    if panel.waits(card):
-        return "release", "turn"
-    work = panel.desk.work(card) if panel.desk else None
-    newest = work.changes[0] if work and work.changes else None
-    if card.release_version or card.release_day:
-        # A rollback that failed leaves the day of the release on the card.
-        failed = newest is not None and newest.last_step == ReleaseStep.FAILED
-        return "release", "stopped" if failed else "run"
-    if work is None or work.state in ("waiting", "working", "later"):
-        return "fix", "run"
-    if newest is not None and newest.steps:
-        over = newest.last_step in (ReleaseStep.FAILED, ReleaseStep.ROLLED_BACK)
-        return "release", "stopped" if over else "run"
-    if newest is None or newest.over:
-        return "fix", "stopped" if work.state != "off" or newest is not None else "run"
-    return "release", "run"
 
 
 def _too_long(note: str | None) -> bool:
@@ -116,7 +87,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         language = panel.language_of(request)
         written = written_in(session, card)
         notice = panel.take_notice(request)
-        step, tone = place_of(panel, card)
+        step, tone, _ = panel.place_of(card)
         app = panel.projects.app(card.app_id) if panel.projects else None
         return panel.page(
             request,

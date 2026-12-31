@@ -145,7 +145,7 @@ def test_a_release_that_waits_for_the_night_is_shown(screen):
     ((), "approve", ("", "Release")),
     (("merging", "merged"), "approve", ("", "Release")),
     (("merging", "failed"), "approve", ("stopped", "Release")),
-    (("deployed", "rolled_back"), "approve", ("stopped", "Fix")),
+    (("deployed", "rolled_back"), "approve", ("stopped", "Release")),
     ((), "reject", ("stopped", "Fix")),
 ])
 def test_the_change_of_a_card_moves_it_along_the_path(screen, steps, answer, expected):

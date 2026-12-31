@@ -26,9 +26,6 @@
 .area-today .apps .version { white-space: nowrap; }
 .area-today .tags { display: flex; flex-wrap: wrap; gap: .25rem; }
 
-/* Inside a line, so the padding makes the link easier to press and moves nothing. */
-.area-today .day a { padding: .25rem 0; }
-
 @media (max-width: 56rem) {
   .area-today section { margin-top: 2.25rem; }
   .area-today .sheet { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }

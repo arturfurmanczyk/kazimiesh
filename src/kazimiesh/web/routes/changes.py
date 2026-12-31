@@ -11,7 +11,7 @@ from kazimiesh.changes.store import ChangeView
 from kazimiesh.core.types import Card, NotAllowed
 from kazimiesh.web.diff import parse, visible_text
 from kazimiesh.web.panel import Panel
-from kazimiesh.web.routes.cards import heading_of, place_of
+from kazimiesh.web.routes.cards import heading_of
 from kazimiesh.web.security import Refused
 
 
@@ -31,7 +31,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         card, shown = find_change(card_id, commit)
         language = panel.language_of(request)
         waiting = panel.desk.waiting(card)
-        step, tone = place_of(panel, card)
+        step, tone, _ = panel.place_of(card)
         return panel.page(
             request, "change.html", area="change", app_id=card.app_id, notice=panel.take_notice(request), change=shown, files=parse(shown.material.diff),
             heading=heading_of(panel, language, card), step=step, tone=tone,

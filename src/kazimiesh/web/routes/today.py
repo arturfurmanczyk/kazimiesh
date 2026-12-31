@@ -7,7 +7,6 @@ from datetime import UTC, timedelta
 from fastapi import FastAPI, Request
 from starlette.responses import HTMLResponse
 
-from kazimiesh.core.changes import ReleaseStep
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
@@ -31,7 +30,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         # A finished change is one answer away from the application, so it goes first.
         waiting.sort(key=lambda item: item["finished"] is None)
         running = [card for card in every if card.status in _UNDER_WAY and not panel.waits(card)]
-        placed = [_shown(panel, language, card) | place_of(panel, card) for card in reversed(_by_age(running))]
+        placed = [_shown(panel, language, card) | panel.place_of(card)._asdict() for card in reversed(_by_age(running))]
         placed.sort(key=lambda item: item["why"] is None)  # what needs help first
         shared = {
             "area": "today",
@@ -84,32 +83,6 @@ def _shown(panel: Panel, language: str, card: Card) -> dict[str, object]:
         "since": panel.moment_of(language, change.saved_at) if change
         else written_day(language, card.created_at.astimezone(panel.zone).date()),
     }
-
-
-def place_of(panel: Panel, card: Card) -> dict[str, object]:
-    """Where an approved card stands on its path. `why` names the text of what stopped it there."""
-
-    def at(step: str, why: str | None = None) -> dict[str, object]:
-        return {"step": step, "tone": "stopped" if why else "run", "why": why}
-
-    work = panel.desk.work(card) if panel.desk else None
-    newest = work.changes[0] if work and work.changes else None
-    released = bool(card.release_version or card.release_day)
-    if newest is not None and newest.last_step == ReleaseStep.FAILED:
-        # Taking back can fail after the release was saved on the card. A release by hand that
-        # followed a failed one leaves no healthy step, and then the card is right.
-        if not released or any(step == ReleaseStep.HEALTHY for step, _ in newest.steps):
-            return at("release", "today.release_stopped")
-    if card.status == CardStatus.MEASURING:
-        return at("measure")
-    if released or (newest is not None and not newest.over):
-        return at("release")
-    if work is not None and work.state == "stopped":
-        return at("fix", f"repair.{work.reason}")
-    # The workshop writes again by itself only after a change that main has overtaken.
-    if work is not None and work.state == "ready" and newest is not None and not newest.outdated:
-        return at("fix", "today.change_over")
-    return at("fix")
 
 
 def _project(panel: Panel, language: str, app_id: str, every: list[Card]) -> dict[str, object]:

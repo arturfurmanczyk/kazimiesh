@@ -41,8 +41,7 @@ def add(app: FastAPI, panel: Panel) -> None:
     def show(request: Request, app_id: str, tab: str, values_of: Callable[[str, list[Card]], dict[str, object]]):
         """One tab under the head that all of them share. `values_of` is asked only about a known application."""
         if panel.session_of(request) is None:
-            # Signing in returns to the project: `local_path` knows no address of a tab.
-            return panel.redirect(f"/login?next={local_path(f'/projects/{app_id}')}")
+            return panel.sign_in_first(request)
         every = list(panel.cards.list())
         own = [card for card in every if card.app_id == app_id]
         if not _APP_ID.fullmatch(app_id) or (panel.projects.app(app_id) is None and not own):

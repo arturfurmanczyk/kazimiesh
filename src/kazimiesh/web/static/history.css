@@ -8,5 +8,3 @@
 .area-history .filter [aria-current] { border-color: var(--act); background: var(--act); color: var(--on-act); font-weight: 600; }
 .area-history .pages { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; }
 .area-history .pages a:not(.button) { padding: .6rem 0; }
-/* Inside a line, so the padding makes the link easier to press and moves nothing. */
-.area-history .day a { padding: .25rem 0; }

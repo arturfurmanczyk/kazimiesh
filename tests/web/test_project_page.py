@@ -46,7 +46,7 @@ def test_every_tab_has_an_address_and_is_marked(screen, tab):
 def test_every_tab_needs_the_owner_and_a_known_application(tmp_path, tab):
     screen = Screen(tmp_path)
     answer = screen.client.get(HOME + tab)
-    assert answer.status_code == 303 and answer.headers["location"] == f"/login?next={HOME}"
+    assert answer.status_code == 303 and answer.headers["location"] == f"/login?next={HOME}{tab}"
     screen.sign_in()
     for app_id in ("nope", "NOPE", "a" * 60):
         answer = screen.client.get(f"/projects/{app_id}{tab}")
@@ -243,3 +243,10 @@ def test_its_own_application_says_that_it_changes_nothing_in_itself(tmp_path):
     page = content(screen.page("/projects/kazimiesh"))
     assert "It writes no change to itself" in page and "of 2 USD" in page and "Writing fixes" not in page
     screen.conn.close()
+
+
+@pytest.mark.parametrize("tab", TABS)
+def test_a_change_of_language_stays_on_the_tab(screen, tab):
+    csrf = re.search(r'name="csrf" value="([^"]+)"', screen.page(HOME + tab)).group(1)
+    answer = screen.client.post("/language", data={"csrf": csrf, "lang": "pl", "next": HOME + tab})
+    assert answer.headers["location"] == HOME + tab
