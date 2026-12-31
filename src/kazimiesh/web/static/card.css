@@ -39,8 +39,10 @@
 
 @media (min-width: 56.01rem) {
   .area-card .chart-large { min-width: 34rem; }
+  .area-card .story .chart-box { margin-right: -.75rem; }
 }
-@media (max-width: 56rem) {
+/* Two columns only where the whole chart fits beside the decision: narrower, they squeeze the story. */
+@media (max-width: 79rem) {
   /* The boxes of the side vanish, so that the bar of buttons can stay in sight along the whole story. */
   .area-card .cols { display: block; margin-top: 1.25rem; }
   .area-card .beside, .area-card .sheet:has(> .acts) { display: contents; }
@@ -49,27 +51,34 @@
   .area-card .sheet > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 14px 14px 0 0; background: var(--paper); }
   .area-card .sheet > .acts {
     position: sticky;
-    bottom: calc(3.8rem + env(safe-area-inset-bottom)); /* just above the menu */
+    bottom: 0;
     z-index: 1;
     display: flex;
     flex-wrap: wrap;
     max-height: calc(100vh - 8rem);
     max-height: calc(100dvh - 8rem);
-    margin: 0 -1rem;
-    padding: .75rem 1rem;
+    padding: .75rem 1.25rem;
     border-top: 3px solid var(--line);
     background: var(--paper);
     overflow-y: auto;
   }
   .area-card .turn > .acts { border-color: var(--turn); }
-  .area-card .acts > :first-child { flex: 1 0 auto; }
-  .area-card .acts > details { flex: 0 1 auto; }
+  .area-card .acts > * { flex: 0 1 auto; }
+  .area-card .acts button, .area-card .acts .button { width: auto; min-width: 9rem; }
   .area-card .acts > details[open] { flex-basis: 100%; }
   .area-card .acts summary { padding: .6rem .25rem; }
   /* What gets the focus must not end up under the bar. */
   .area-card .cols a, .area-card .cols summary, .area-card .cols pre, .area-card .chart-box { scroll-margin-bottom: 6rem; }
+  /* With the reasons of a refusal open, the bar takes most of a phone: what gets the focus goes to the top. */
+  .area-card .cols:has(.acts > details[open]) .story a { scroll-margin-bottom: calc(100vh - 9rem); }
+  .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); }
+}
+@media (max-width: 56rem) {
+  .area-card .sheet > .acts { bottom: calc(3.8rem + env(safe-area-inset-bottom)); /* just above the menu */ margin: 0 -1rem; padding: .75rem 1rem; }
+  .area-card .acts > :first-child { flex: 1 0 auto; }
+  .area-card .acts button, .area-card .acts .button { width: 100%; min-width: 0; }
 }
 /* On a phone held sideways the bar would take the place of the text. */
-@media (max-width: 56rem) and (max-height: 28rem) {
+@media (max-width: 79rem) and (max-height: 28rem) {
   .area-card .sheet > .acts { position: static; max-height: none; }
 }
