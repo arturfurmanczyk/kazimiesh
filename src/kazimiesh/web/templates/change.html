@@ -1,44 +1,61 @@
 {% extends "base.html" %}
-{% block title %}{{ t("change.title") }}: {{ title }}{% endblock %}
-{% block width %}narrow{% endblock %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ t("change.title") }}: {{ heading }}{% endblock %}
+{# A change is a page of its card, so it takes the layout of the card from card.css. #}
+{% block width %}area-card{% endblock %}
+{% macro answer(text, value, main=false) %}
+<form method="post" action="/cards/{{ card.id }}/changes/{{ change.change.commit }}/decision"><input type="hidden" name="csrf" value="{{ csrf }}">{{ ui.button(text, "decision", value, main=main) }}</form>
+{% endmacro %}
 {% block content %}
 {% set c = change.change %}
+{% set state = change.last_step or ("outdated" if change.outdated else ("replaced" if not change.newest else ("unfit" if not c.releasable else (change.answer or "waiting")))) %}
+{% set asks = can_decide and change.answer != "reject" %}
+{% if asks and not change.answer %}<a class="skip" href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 <p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>
-<h1>{{ t("change.title") }}: {{ title }}</h1>
-<p class="status">{{ t("change.state." ~ (change.last_step or ("outdated" if change.outdated else ("replaced" if not change.newest else ("unfit" if not c.releasable else (change.answer or "waiting")))))) }}
-  {% if can_decide and not change.answer %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}</p>
+<h1>{{ t("change.title") }}: {{ heading }}</h1>
+{% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
+<p class="tags">{{ ui.tag(t("change.state." ~ state), "turn" if my_turn else {"healthy": "good", "failed": "bad", "rolled_back": "bad", "unfit": "bad", "reject": "", "outdated": "", "replaced": "", "waiting": ""}.get(state, "run")) }}</p>
+{{ ui.path(step, tone=tone) }}
 
 {% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
 {% if (change.rollback_asked and change.last_step != "rolled_back") or (change.answer == "reject" and change.under_way) %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
-
 {% if c.has_migration %}<p class="warning">{{ t("change.migration") }}</p>{% endif %}
 {% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
 
-<dl>
-  <dt>{{ t("card.record" if draft.kind == "needs_data" else "card.fix") }}</dt>
-  <dd class="text">{{ draft.fix }}</dd>
-  <dt>{{ t("change.tests") }}</dt>
-  <dd>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</dd>
-  <dt>{{ t("change.review") }}</dt>
-  <dd>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}
-    {% if review %}<span class="text">{{ t("change.quote", text=review) }}</span>{% endif %}
-    <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small></dd>
-  <dt>{{ t("card.risk") }}</dt>
-  <dd class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</dd>
-  <dt>{{ t("change.commit") }}</dt>
-  <dd><code>{{ c.commit }}</code><small>{{ t("change.saved", moment=saved) }}</small></dd>
-</dl>
+<div class="cols">
+<div class="story sheet">
+  <section>
+    <h2>{{ t("change.what") }}</h2>
+    <p class="text">{{ draft.fix }}</p>
+    <small>{{ t("card.risk") }}: <span class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</span></small>
+  </section>
+  <section>
+    <h2>{{ t("change.tests") }}</h2>
+    <p>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</p>
+  </section>
+  <section>
+    <h2>{{ t("change.review") }}</h2>
+    <p>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}</p>
+    {% if review %}<p class="text">{{ t("change.quote", text=review) }}</p>{% endif %}
+    <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small>
+  </section>
+  <section>
+    <h2>{{ t("change.commit") }}</h2>
+    <code>{{ c.commit }}</code>
+    <small>{{ t("change.saved", moment=saved) }}</small>
+  </section>
+  {% if steps %}
+  <section>
+    <h2>{{ t("change.progress") }}</h2>
+    <ol class="steps">
+      {% for step, moment in steps %}<li class="step-{{ step }}"><strong>{{ t("step." ~ step) }}</strong><small>{{ moment }}</small></li>{% endfor %}
+    </ol>
+  </section>
+  {% endif %}
+</div>
 
-{% if steps %}
-<section>
-  <h2>{{ t("change.progress") }}</h2>
-  <ol class="steps">
-    {% for step, moment in steps %}<li class="step-{{ step }}"><strong>{{ t("step." ~ step) }}</strong><small>{{ moment }}</small></li>{% endfor %}
-  </ol>
-</section>
-{% endif %}
-
-<section>
+{# Before the decision, so that on a phone the bar with the yes stays in sight while the files are read. #}
+<section class="files">
   <h2>{{ t("change.files", count=files|length) }}</h2>
   {% for file in files %}
   <details class="file"{% if files|length <= 4 and file.lines|length <= 200 %} open{% endif %}>
@@ -49,36 +66,33 @@
   <p><a href="/cards/{{ card.id }}/changes/{{ c.commit }}/patch">{{ t("change.patch") }}</a></p>
 </section>
 
-{% if can_decide and change.answer != "reject" %}
-<section class="panel" id="decision">
-  {% if change.answer == "approve" %}<h2>{{ t("change.approved") }}</h2>
-  {% elif releases_on %}<h2>{{ t("change.question") }}</h2>
-  <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="primary" name="decision" value="approve">{{ t("change.approve") }}</button>
-    <small>{{ t("change.approve_hint", commit=c.commit[:12]) }}</small>
-  </form>
-  {% else %}<h2>{{ t("change.releases_off") }}</h2><p>{{ t("change.releases_off_hint") }}</p>{% endif %}
-  <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button name="decision" value="reject">{{ t("change.stop" if change.answer == "approve" else "change.reject") }}</button>
-    <small>{{ t("change.reject_hint") }}</small>
-  </form>
-</section>
+{% if asks or can_take_back %}
+<div class="beside">
+{% if asks %}
+{% call ui.sheet(turn=my_turn) %}
+  <div class="asked" id="decision">
+    {% if change.answer == "approve" %}<h2>{{ t("change.approved") }}</h2>
+    {% elif releases_on %}<h2>{{ t("change.question") }}</h2><small>{{ t("change.approve_hint", commit=c.commit[:12]) }}</small>
+    {% else %}<h2>{{ t("change.releases_off") }}</h2><small>{{ t("change.releases_off_hint") }}</small>{% endif %}
+    <small><strong>{{ t("change.stop" if change.answer == "approve" else "change.reject") }}:</strong> {{ t("change.reject_hint") }}</small>
+  </div>
+  <div class="acts">
+    {% if change.answer != "approve" and releases_on %}{{ answer(t("change.approve"), "approve", main=true) }}{% endif %}
+    {{ answer(t("change.stop" if change.answer == "approve" else "change.reject"), "reject") }}
+  </div>
+{% endcall %}
 {% endif %}
-
 {% if can_take_back %}
-<section class="panel" id="rollback">
-  <h2>{{ t("change.rollback_question") }}</h2>
+{% call ui.sheet(t("change.rollback_question"), id="rollback") %}
   <details>
     <summary>{{ t("change.rollback") }}</summary>
-    <form method="post" action="/cards/{{ card.id }}/changes/{{ c.commit }}/decision">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <p>{{ t("change.rollback_hint") }}</p>
-      {% if c.has_migration %}<p class="warning">{{ t("code.migration") }}</p>{% endif %}
-      <button name="decision" value="roll_back">{{ t("change.rollback_confirm") }}</button>
-    </form>
+    <p>{{ t("change.rollback_hint") }}</p>
+    {% if c.has_migration %}<p class="warning">{{ t("code.migration") }}</p>{% endif %}
+    {{ answer(t("change.rollback_confirm"), "roll_back") }}
   </details>
-</section>
+{% endcall %}
 {% endif %}
+</div>
+{% endif %}
+</div>
 {% endblock %}
