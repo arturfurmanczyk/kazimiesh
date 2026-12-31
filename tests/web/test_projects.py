@@ -43,20 +43,21 @@ def test_the_home_page_says_what_each_application_needs(screen):
     screen.approve(second)
     screen.cost("demo-shop", 1.25)
     screen.cost("demo-shop", 7, at=when("2026-02-27T10:00:00Z"))  # not this month
-    part = screen.part(screen.page(), "demo-shop")
+    page = screen.page()
+    part = screen.part(page, "demo-shop")
     assert "2026-03-10, 02:30 UTC" in part
     assert "2.3.1" in part
-    assert "Waiting for you: 1" in part and "In repair: 1" in part
-    assert "1.25 USD" in part
-    assert "Writing fixes: on" in part and "Releasing: off" in part
+    assert "Waits for you" in part and "Card under way" in part
     assert "Last download failed" not in part
-    assert first.id
+    assert f'href="/cards/{first.id}"' in page and f'href="/cards/{second.id}"' in page
+    project = screen.page("/projects/demo-shop")
+    assert "1.25 USD" in project and "Writing fixes: on" in project and "Releasing: off" in project
 
 
 def test_an_application_without_data_says_so(screen):
     part = screen.part(screen.page(), "new-app")
     assert "No data yet" in part
-    assert "Waiting for you: 0" in part
+    assert "Waits for you" not in part
 
 
 def test_a_failed_download_is_shown_with_the_last_good_one(screen):
@@ -284,10 +285,9 @@ def test_its_own_part_of_the_limit_is_shown(own_screen):
     own_screen.cost("demo-shop", 3)
     home = own_screen.page()
     assert "0.5 of 2 USD" in own_screen.part(home, "kazimiesh")
-    assert "It writes no change to itself" in own_screen.part(home, "kazimiesh")
     assert "of 2 USD" not in own_screen.part(home, "demo-shop")
     page = own_screen.page("/projects/kazimiesh")
-    assert "Of this for Kazimiesh itself" in page and "2 USD" in page
+    assert "It writes no change to itself" in page and "Of this for Kazimiesh itself" in page and "2 USD" in page
     assert "0,5 z 2 USD" in own_screen.page("/projects/kazimiesh", "pl")
 
 
