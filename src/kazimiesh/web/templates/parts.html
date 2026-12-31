@@ -35,7 +35,7 @@ Dates, hours and amounts come already written; `Panel` in panel.py writes them.
 <ol class="path" aria-label="{{ t("path.label") }}">
   {% for name in steps %}
   {% set state = "done" if loop.index0 < at else ("now" ~ (" " ~ tone if tone != "run" else "")) if loop.index0 == at else "" %}
-  <li{% if state %} class="{{ state }}"{% endif %}{% if loop.index0 == at %} aria-current="step"{% endif %}><span>{{ t("path.your_decision" if name == "decision" and loop.index0 == at and tone == "turn" else "path." ~ name) }}{% if notes[name] is defined %} {{ notes[name] }}{% endif %}{% if loop.index0 < at %}<span class="unseen">, {{ t("path.over") }}</span>{% endif %}</span></li>
+  <li{% if state %} class="{{ state }}"{% endif %}{% if loop.index0 == at %} aria-current="step"{% endif %}><span>{{ t("path.your_decision" if name == "decision" and loop.index0 == at and tone == "turn" else "path." ~ name) }}{% if notes[name] is defined %} {{ notes[name] }}{% endif %}{% if loop.index0 < at %}<span class="unseen">, {{ t("path.over") }}</span>{% elif loop.index0 == at and tone != "run" and not (name == "decision" and tone == "turn") %}<span class="unseen">, {{ t("path.at_" ~ tone) }}</span>{% endif %}</span></li>
   {% endfor %}
 </ol>
 {% endmacro %}

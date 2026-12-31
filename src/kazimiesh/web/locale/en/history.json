@@ -1,5 +1,12 @@
 {
   "history.title": "History",
   "history.intro": "What Kazimiesh found, what you decided and what came of it.",
-  "history.soon": "The common history of all projects will stand here. For now each project has its downloads, runs and cards on its own page."
+  "history.filter": "Project",
+  "history.all": "All projects",
+  "history.older": "Older",
+  "history.newest": "Back to the newest",
+  "history.pages": "Pages of the history",
+  "history.empty": "Nothing has happened yet. The first events show here after the next night.",
+  "history.empty_project": "Nothing has happened in this project yet.",
+  "history.no_projects": "This panel has no connected applications, so there is no history to show."
 }

@@ -1,136 +1,46 @@
+{# The head of an application, the same above every tab. A tab extends this page and fills `tab`. #}
 {% extends "base.html" %}
-{% block title %}{{ project.name }}{% endblock %}
-{% block width %}narrow{% endblock %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ project.name }}{% if tab != "cards" %} · {{ t("project.tab_" ~ tab) }}{% endif %}{% endblock %}
 {% block content %}
-<p class="back"><a href="/">{{ t("back.projects") }}</a></p>
-<h1>{{ project.name }}</h1>
-<div class="box">{% include "summary.html" %}</div>
-
-{% if not groups %}<p>{{ t("project.no_cards") }}</p>{% endif %}
-{% include "cards.html" %}
-
-{% if project.settings %}
-<section id="queue">
-  <h2>{{ t("queue.title") }}</h2>
-  {% if not waiting %}<p>{{ t("queue.empty") }}</p>{% else %}
-  <ul class="history">
-    {% for item in waiting %}
-    <li><strong>{{ item.name }}</strong><p>{{ t("queue." ~ item.why, day=item.day) }}</p></li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-</section>
-{% endif %}
-
-<section id="downloads">
-  <h2>{{ t("downloads.title") }}</h2>
-  {% if not downloads %}<p>{{ t("downloads.none") }}</p>{% else %}
-  <ul class="history">
-    {% for entry in downloads %}
-    <li{% if entry.item.error %} class="bad"{% endif %}><strong>{{ entry.at }}</strong>
-      {% if entry.item.error %}<p>{{ t("downloads.failed", reason=entry.reason) }}</p>
-      {% else %}<p>{{ t("downloads.ok", rows=entry.item.rows, first=entry.first, last=entry.last, version=entry.item.version or "—") }}
-      {% if entry.item.rejected %}{{ t("downloads.rejected", count=entry.item.rejected) }}{% endif %}</p>{% endif %}
-    </li>
-    {% endfor %}
-  </ul>
-  {% endif %}
-</section>
-
-<section id="runs">
-  <h2>{{ t("runs.title") }}</h2>
-  {% if weeks %}
-  <h3>{{ t("runs.weeks") }}</h3>
-  <ul class="history">
-    {% for week in weeks %}<li><strong>{{ week.at }}</strong><p>{{ t("runs.failed", code=week.failure) if week.failure else t("runs.done") }}</p></li>{% endfor %}
-  </ul>
-  {% endif %}
-  {% if diagnoses %}
-  <h3>{{ t("runs.diagnoses") }}</h3>
-  <ul class="history">
-    {% for item in diagnoses %}<li><strong>{{ item.at }}</strong>
-      <p><span class="line">{{ item.name }}</span>{% if item.card_id %}<a href="/cards/{{ item.card_id }}">{{ item.outcome }}</a>{% else %}{{ item.outcome }}{% endif %}</p></li>{% endfor %}
-  </ul>
-  {% endif %}
-  {% if repairs %}
-  <h3>{{ t("work.title") }}</h3>
-  <ul class="history">
-    {% for item in repairs %}<li><strong>{{ item.at }}</strong>
-      <p><a href="/cards/{{ item.card_id }}">{{ t("card.number", id=item.card_id) }}</a> · {{ t("runs.attempts", count=item.attempts) }}<span class="line">{{ item.outcome }}</span></p></li>{% endfor %}
-  </ul>
-  {% endif %}
-  <h3>{{ t("runs.scheduled") }}</h3>
-  {% if not runs %}<p>{{ t("runs.none") }}</p>{% else %}
-  <ul class="history">
-    {% for run in runs %}<li><strong>{{ t("runs." ~ run.job) }} · {{ run.at }}</strong>
-      <p>{{ t("runs.not_ended") if not run.ended else t("runs.failed", code=run.failure) if run.failure else t("runs.done") }}</p></li>{% endfor %}
-  </ul>
-  {% endif %}
-</section>
-
-<section id="costs">
-  <h2>{{ t("costs.title") }}</h2>
-  {% if not months %}<p>{{ t("costs.none") }}</p>{% else %}
-  <table class="numbers months">
-    <thead><tr><th scope="col">{{ t("costs.month") }}</th><th scope="col">{{ t("costs.diagnosis") }}</th><th scope="col">{{ t("costs.workshop") }}</th><th scope="col">{{ t("costs.total") }}</th></tr></thead>
-    <tbody>
-      {% for month in months %}<tr><th scope="row">{{ month.month }}</th><td>{{ month.diagnosis }} USD</td><td>{{ month.workshop }} USD</td><td>{{ month.total }} USD</td></tr>{% endfor %}
-    </tbody>
-  </table>
-  {% endif %}
-</section>
-
-{% if project.settings %}
-<section id="switches" class="panel">
-  <h2>{{ t("switches.title") }}</h2>
+<header class="head">
+  <div>
+    <h1>{{ project.name }}</h1>
+    <p class="states">
+      {% if project.waiting %}{{ ui.tag(t("project.waiting", count=project.waiting), "turn") }}{% endif %}
+      {% if project.paused_at %}{{ ui.tag(t("project.paused", moment=project.paused_at)) }}{% endif %}
+      {% if project.good %}{{ ui.tag(t("project.last_data", moment=project.good_at), "" if project.failed_at else "good") }}{% endif %}
+      {% if project.settings is none %}{{ ui.tag(t("nav.state.gone")) }}{% endif %}
+    </p>
+  </div>
+  {% if project.settings and tab != "settings" %}{# there the same button stands beside its explanation #}
   <form method="post" action="/projects/{{ project.id }}/pause">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button name="paused" value="{{ "no" if project.paused_at else "yes" }}">{{ t("pause.end" if project.paused_at else "pause.start") }}</button>
-    <small>{{ t("pause.hint") }}</small>
-  </form>
-  <h3>{{ t("automation.title") }}</h3>
-  {% if not automation %}<p>{{ t("automation.not_allowed") }}</p>{% else %}
-  <p>{{ t("automation." ~ (automation.off or "on")) }}{% if automation.card_id %} <a href="/cards/{{ automation.card_id }}">{{ t("card.number", id=automation.card_id) }}</a>{% endif %}
-  <span class="line">{{ t("automation.releases", done=automation.good_releases, needed=automation.needed) }}</span></p>
-  <form method="post" action="/projects/{{ project.id }}/automation">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input type="hidden" name="seen" value="{{ automation.seen }}">
-    <button name="on" value="{{ "no" if automation.on else "yes" }}">{{ t("automation.switch_off" if automation.on else "automation.switch_on") }}</button>
-    <small>{{ t("automation.hint") }}</small>
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {{ ui.button(t("pause.end" if project.paused_at else "pause.start"), "paused", "no" if project.paused_at else "yes") }}
   </form>
   {% endif %}
-</section>
+</header>
+{% if project.failed_at %}<p class="alert">{{ t("project.failed", moment=project.failed_at, reason=project.failed_reason) }}</p>{% endif %}
+{% if project.settings is none %}<p>{{ t("project.not_configured") }}</p>
+{% elif not project.good %}<p>{{ t("project.no_data", hour=project.night) }}</p>{% endif %}
+{% if project.own_limit %}<p>{{ t("project.own") }}</p>{% endif %}
+<ul class="facts">
+  {% if not project.waiting %}<li>{{ t("project.waiting", count=0) }}</li>{% endif %}
+  <li>{{ t("project.repairing", count=project.repairing) }}</li>
+  <li>{{ t("project.cost_own", amount=project.cost, limit=project.own_limit) if project.own_limit else t("project.cost", amount=project.cost) }}</li>
+  {% if project.good and project.good.version %}<li>{{ t("project.version", version=project.good.version) }}</li>{% endif %}
+  {% if project.settings and not project.own_limit %}
+  <li>{{ t("project.writing_on" if project.settings.workshop.enabled else "project.writing_off") }}</li>
+  <li>{{ t("project.releasing_on" if project.settings.release.enabled else "project.releasing_off") }}</li>
+  {% endif %}
+</ul>
+{% if chart %}
+<div class="sheet days{{ " aside" if tab not in ("cards", "history") }}">
+  <p class="soft">{{ t("project.chart") }}</p>
+  {{ ui.chart(chart, chart_label) }}
+</div>
 {% endif %}
-
-<section id="settings">
-  <h2>{{ t("settings.title") }}</h2>
-  <p><small>{{ t("settings.hint") }}</small></p>
-  {% if project.settings %}
-  {% set app = project.settings %}
-  <table class="numbers"><tbody>
-    <tr><th scope="row">{{ t("settings.id") }}</th><td>{{ app.id }}</td></tr>
-    <tr><th scope="row">{{ t("settings.writing") }}</th><td>{{ t("settings.on" if app.workshop.enabled else "settings.off") }}</td></tr>
-    <tr><th scope="row">{{ t("settings.releasing") }}</th><td>{{ t("settings.on" if app.release.enabled else "settings.off") }}</td></tr>
-    {% if app.release.window %}<tr><th scope="row">{{ t("settings.window") }}</th><td>{{ app.release.window[0].strftime("%H:%M") }}–{{ app.release.window[1].strftime("%H:%M") }} ({{ app.release.zone }})</td></tr>{% endif %}
-    <tr><th scope="row">{{ t("settings.autonomy") }}</th><td>{{ app.autonomy }}</td></tr>
-    <tr><th scope="row">{{ t("settings.release_by") }}</th><td>{{ t("settings.by_" ~ app.release_by) }}</td></tr>
-    <tr><th scope="row">{{ t("settings.code") }}</th><td>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% else %}{{ t("settings.code_local") }}{% endif %}</td></tr>
-    {% for key, values in [("expected", app.expected_codes), ("sensitive", app.sensitive_paths), ("closed", app.closed_paths), ("visible", app.visible_paths), ("hidden", app.hidden_paths)] %}
-    <tr><th scope="row">{{ t("settings." ~ key) }}</th><td>{{ values|join(", ") if values else "—" }}</td></tr>
-    {% endfor %}
-  </tbody></table>
-  {% else %}<p>{{ t("project.not_configured") }}</p>{% endif %}
-  <h3>{{ t("settings.common") }}</h3>
-  <table class="numbers"><tbody>
-    <tr><th scope="row">{{ t("settings.limit") }}</th><td>{{ limit }} USD</td></tr>
-    {% if common.own_app %}<tr><th scope="row">{{ t("settings.own_limit") }}</th><td>{{ own_limit }} USD</td></tr>{% endif %}
-    <tr><th scope="row">{{ t("settings.max_cards") }}</th><td>{{ common.max_open_cards }}</td></tr>
-    <tr><th scope="row">{{ t("settings.per_week") }}</th><td>{{ common.problems_per_diagnosis }}</td></tr>
-    <tr><th scope="row">{{ t("settings.night") }}</th><td>{{ night }}</td></tr>
-    <tr><th scope="row">{{ t("settings.diagnosis") }}</th><td>{{ t("weekday." ~ diagnosis_day) }} {{ diagnosis_at }}</td></tr>
-    <tr><th scope="row">{{ t("settings.zone") }}</th><td>{{ zone }}</td></tr>
-    <tr><th scope="row">{{ t("settings.model") }}</th><td>{{ common.model }}</td></tr>
-    <tr><th scope="row">{{ t("settings.reviewer") }}</th><td>{{ common.reviewer_model }}</td></tr>
-  </tbody></table>
-</section>
+{{ ui.tabs(t("project.tabs"), tabs) }}
+{% block tab %}{% endblock %}
 {% endblock %}

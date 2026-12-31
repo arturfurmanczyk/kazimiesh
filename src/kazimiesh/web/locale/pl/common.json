@@ -17,7 +17,6 @@
   "card.cause": "Przyczyna",
   "card.needs_data": "Przyczyna jeszcze nieznana",
   "card.confidence": "Pewność",
-  "card.fix": "Proponowana poprawka",
   "card.record": "Co trzeba zapisywać",
   "card.risk": "Ryzyko",
   "kind.repeated_work": "powtarzana praca",
@@ -80,7 +79,6 @@
   "repair.model": "Usługa modelu nie odpowiedziała.",
   "repair.rules": "Zaproponowane pliki łamały zasady warsztatu.",
   "repair.own_fault": "Zawiódł sam warsztat.",
-  "status.change": "Gotowe zmiany czekające na Twoją decyzję",
   "stats.reason.no_data": "Brak danych do oceny",
   "stats.reason.too_small": "Za małe, by zmniejszyć o połowę",
   "stats.reason.refusal": "Model odmówił",
@@ -94,7 +92,6 @@
   "stats.reason.other": "Błąd usługi modelu",
   "stats.ready": "Gotowa zmiana",
   "back.projects": "Wróć do projektów",
-  "back.project": "Wróć do projektu",
   "error.no_project": "Nie ma takiej aplikacji.",
   "repair.slow_tests_fail": "Poprawka nie przeszła wolnych testów.",
   "repair.base_slow_tests_fail": "Część wolnych testów nie przechodzi nawet bez zmiany. To może być stara usterka, część tego problemu, której karta nie wymienia, albo za krótki limit czasu.",
@@ -160,5 +157,8 @@
   "mark.decision_no": "Odrzucona karta {card}",
   "mark.decision_later": "Odłożona karta {card}",
   "mark.release": "Wdrożenie, karta {card}",
-  "mark.rollback": "Cofnięcie, karta {card}"
+  "mark.rollback": "Cofnięcie, karta {card}",
+  "path.at_stopped": "stoi",
+  "path.at_turn": "czeka na Ciebie",
+  "event.diagnosis_no_data": "Tygodniowa diagnoza: nie ma jeszcze danych do sprawdzenia"
 }

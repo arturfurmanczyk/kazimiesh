@@ -1,2 +1,28 @@
 /* How well Kazimiesh does its work. */
-.area-score progress { height: .75rem; }
+.area-score #progress { margin: 1.5rem 0; }
+.area-score .slots { display: flex; flex-wrap: wrap; gap: .35rem; }
+.area-score .slots i { flex: 1 1 1.5rem; max-width: 3rem; height: 1.1rem; }
+.area-score i { border-radius: 3px; }
+.area-score .legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .75rem 0; padding: 0; font-size: .875rem; list-style: none; }
+.area-score .legend li { display: flex; align-items: center; gap: .45rem; }
+.area-score .legend i { width: .9rem; height: .9rem; }
+.area-score .right { background: var(--good); }
+.area-score .wrong { background: var(--bad); }
+/* Not the loud colour: "I do not know" is a rating too, and nothing waits for the owner then. */
+.area-score .unrated { background: var(--field); }
+.area-score .free { background: var(--paper); box-shadow: inset 0 0 0 2px var(--line); }
+.area-score .answers { margin: 0 0 1.5rem; padding: 0; list-style: none; }
+.area-score .answers li { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: .25rem 2rem; padding: 1.25rem 0; border-top: 1px solid var(--line); }
+.area-score .answers h2 { margin: 0; color: var(--soft); font-size: 1rem; font-weight: 500; }
+.area-score .answers p { margin: 0; max-width: 66ch; }
+.area-score .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; margin-bottom: 1.5rem; }
+.area-score .filters > div, .area-score fieldset > div { flex: 1 1 12rem; }
+.area-score fieldset { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 0 1rem; min-width: 0; padding-bottom: 1rem; }
+.area-score .filters button { margin-top: 1rem; }
+.area-score .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 1.5rem; align-items: start; }
+.area-score details h3 { margin-top: 1.75rem; font-size: 1.125rem; }
+
+@media (max-width: 56rem) {
+  .area-score .answers li { grid-template-columns: minmax(0, 1fr); }
+  .area-score .sheet { padding: 1.25rem; }
+}

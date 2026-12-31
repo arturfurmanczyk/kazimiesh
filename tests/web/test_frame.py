@@ -146,3 +146,8 @@ def test_the_font_is_served_from_the_panel_itself(anonymous):
 @pytest.mark.parametrize("name", ["OFL.txt", "nope.woff2", "..%2Fcommon.css", "%2e%2e%2f%2e%2e%2fapp.py"])
 def test_only_the_fonts_are_given_out(anonymous, name):
     assert anonymous.client.get(f"/static/fonts/{name}").status_code == 404
+
+
+def test_the_button_keeps_its_distance_from_a_field_that_a_password_manager_changed(anonymous):
+    # Such an extension puts its own element after the field, so a rule for the next neighbour is not enough.
+    assert 'input:not([type="hidden"]) ~ button' in anonymous.client.get("/static/style.css").text

@@ -36,6 +36,12 @@ def test_the_path_says_when_it_is_the_turn_of_the_owner():
     assert "Your decision" not in made('{{ ui.path("decision", tone="stopped") }}')
 
 
+def test_the_path_says_aloud_what_its_colours_show():
+    assert ", stopped</span>" in made('{{ ui.path("release", tone="stopped") }}')
+    assert ", waits for you</span>" in made('{{ ui.path("release", tone="turn") }}')
+    assert "waits for you" not in made('{{ ui.path("decision", tone="turn") }}')  # "Your decision" says it
+
+
 def test_a_path_that_is_over_has_no_present_stop():
     html = made('{{ ui.path("done") }}')
     assert html.count('class="done"') == 6 and "aria-current" not in html

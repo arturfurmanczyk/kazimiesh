@@ -1,12 +1,26 @@
-"""The home page: the applications, or without them the cards."""
+"""The home page: what waits for the owner, what is under way, the applications and the last days."""
 
 from __future__ import annotations
+
+from datetime import UTC, timedelta
 
 from fastapi import FastAPI, Request
 from starlette.responses import HTMLResponse
 
-from kazimiesh.core.types import CardStatus
+from kazimiesh.core.types import Card, CardStatus
+from kazimiesh.core.words import day as written_day
+from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
+from kazimiesh.web.place import place_of
+from kazimiesh.web.texts import text
+from kazimiesh.web.timeline import by_day
+from kazimiesh.web.titles import Title, title
+
+_DAYS = 3  # of the history
+_EVENTS = 300  # more than three days ever hold
+_UNDER_WAY = (CardStatus.IN_REPAIR, CardStatus.MEASURING)
+# A closed card has nothing left to press here, so its failed release is recalled only for some time.
+_RECALLED = timedelta(days=14)
 
 
 def add(app: FastAPI, panel: Panel) -> None:
@@ -14,17 +28,83 @@ def add(app: FastAPI, panel: Panel) -> None:
     async def home(request: Request):
         if panel.session_of(request) is None:
             return panel.redirect("/login")
+        language, every = panel.language_of(request), list(panel.cards.list())
+        waiting = [_shown(panel, language, card) for card in _by_age(every) if panel.waits(card)]
+        # A finished change is one answer away from the application, so it goes first.
+        waiting.sort(key=lambda item: item["finished"] is None)
+        running = [card for card in every if card.status in _UNDER_WAY and not panel.waits(card) or _left_broken(panel, card)]
+        placed = [_shown(panel, language, card) | place_of(panel, card)._asdict() for card in reversed(_by_age(running))]
+        placed.sort(key=lambda item: item["why"] is None)  # what needs help first
+        shared = {
+            "area": "today",
+            "notice": panel.take_notice(request),
+            "headline": _headline(language, len(waiting)),
+            "waiting": waiting,
+            "running": placed,
+            "stopped": any(item["why"] for item in placed),
+        }
         if panel.projects is not None:
-            return projects_page(request)
-        groups = panel.grouped(panel.language_of(request), panel.cards.list())
-        return panel.page(request, "list.html", area="today", groups=groups, notice=panel.take_notice(request),
-                          nothing_waits=not any(status in ("change", CardStatus.OPEN) for status, _ in groups))
+            return projects_page(request, language, every, shared)
+        seen = {item["card"].id for item in waiting} | {card.id for card in running}
+        others = [_shown(panel, language, card) for card in reversed(_by_age(every)) if card.id not in seen]
+        return panel.page(request, "list.html", others=others, **shared)
 
-    def projects_page(request: Request) -> HTMLResponse:
-        language, now = panel.language_of(request), panel.clock()
-        every = list(panel.cards.list())
-        shown = [panel.project_of(language, app_id, every, now) for app_id in panel.app_ids(every)]
-        return panel.page(request, "projects.html", area="today", projects=shown, notice=panel.take_notice(request),
-                          nothing_waits=not any(item["waiting"] for item in shown),
-                          spent=panel.money(language, panel.projects.spent_usd(now)),
-                          limit=panel.money(language, panel.projects.settings.monthly_limit_usd))
+    def projects_page(request: Request, language: str, every: list[Card], shared: dict) -> HTMLResponse:
+        now, projects = panel.clock(), panel.projects
+        days = by_day(projects.history(panel.zone, limit=_EVENTS).events)[:_DAYS]
+        return panel.page(
+            request, "projects.html", **shared,
+            projects=[_project(panel, language, app_id, every) for app_id in panel.app_ids(every)],
+            next_diagnosis=panel.moment_of(language, panel.next_run("week")) if projects.settings.apps else None,
+            days=story.days(panel, language, [event for _, events in days for event in events]),
+            spent=panel.money(language, projects.spent_usd(now)),
+            limit=panel.money(language, projects.settings.monthly_limit_usd),
+        )
+
+
+def _left_broken(panel: Panel, card: Card) -> bool:
+    """Whether the card closed, as when a fix made things worse, but taking the fix back has just failed."""
+    if card.status != CardStatus.CLOSED or place_of(panel, card).why is None:
+        return False
+    _, failed_at = panel.desk.work(card).changes[0].steps[-1]
+    return panel.clock() - failed_at < _RECALLED
+
+
+def _by_age(cards: list[Card]) -> list[Card]:
+    return sorted(cards, key=lambda card: (card.created_at, card.id))
+
+
+def _headline(language: str, count: int) -> str:
+    if count == 0:
+        return text(language, "list.nothing")
+    # Polish has a form of its own for 2-4, 22-24 and so on, but not for 12-14.
+    few = count % 10 in (2, 3, 4) and count % 100 not in (12, 13, 14)
+    return text(language, f"today.waiting_{'one' if count == 1 else 'few' if few else 'many'}", count=count)
+
+
+def _shown(panel: Panel, language: str, card: Card) -> dict[str, object]:
+    """A card with its plain title, as both forms of the page show it."""
+    problem = panel.problem_of(card.draft.problem_id) if panel.problem_of else None
+    shown = panel.view(language, card)
+    change = shown["finished"]
+    return shown | {
+        # Without its problem there is nothing to make a plain title of.
+        "title": title(card.draft.cause, problem.key, language) if problem else Title(text(language, "card.number", id=card.id), ""),
+        "app": panel.app_name(card.app_id) if panel.projects else card.app_id,
+        "since": panel.moment_of(language, change.saved_at) if change
+        else written_day(language, card.created_at.astimezone(panel.zone).date()),
+    }
+
+
+def _project(panel: Panel, language: str, app_id: str, every: list[Card]) -> dict[str, object]:
+    shown = panel.project_of(language, app_id, every, panel.clock())
+    state = panel.state_of(app_id)
+    under_way = any(card.app_id == app_id and card.status in _UNDER_WAY and not panel.waits(card) for card in every)
+    # The days of the downloads are cut in UTC, as in the chart.
+    yesterday = panel.clock().astimezone(UTC).date() - timedelta(days=1)
+    return shown | {
+        # Good news only when there is nothing else to say.
+        "state": "running" if state == "good" and under_way else None if state == "good" and shown["waiting"] else state,
+        "chart": story.small_chart(panel, language, app_id),
+        "yesterday": panel.projects.app_errors(app_id, yesterday, 1).points[-1].value,
+    }

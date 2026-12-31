@@ -119,5 +119,18 @@
   "automation.switch_off": "Switch it off",
   "automation.hint": "When it is off, every card and every change waits for you.",
   "notice.automation_moved_on": "The state has changed since this page was opened, so nothing was changed. Look at it again.",
-  "settings.zone": "Time zone of the panel"
+  "settings.zone": "Time zone of the panel",
+  "project.tabs": "Parts of the project",
+  "project.tab_cards": "Cards",
+  "project.tab_problems": "Problems without a card",
+  "project.tab_history": "History",
+  "project.tab_costs": "Costs",
+  "project.tab_settings": "Settings",
+  "project.chart": "Errors per day, the last 30 days. Pale fields are days without data.",
+  "project.change_waits": "A finished change waits for you",
+  "project.no_history": "Nothing has happened here yet.",
+  "project.older": "Older events",
+  "project.newest": "Newest events",
+  "project.work": "Numbers of the downloads and runs",
+  "project.card_closed": "Closed"
 }

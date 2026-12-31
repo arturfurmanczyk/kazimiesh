@@ -1,5 +1,36 @@
 /* The home page. */
-.area-today .project { padding: 1rem 1.25rem; }
-.area-today .project h2 { margin: 0; }
-.area-today .project h2 a { display: inline-block; padding: .35rem 0; }
-.area-today .project p { margin: .25rem 0; }
+.area-today h1 { margin-bottom: .5rem; }
+.area-today h1 + p { margin: 0; }
+.area-today section { margin-top: 2.75rem; }
+.area-today #waiting { display: grid; gap: 1rem; margin-top: 1.75rem; }
+.area-today section > h2, .area-today header h2 { margin: 0; }
+.area-today section > h2 { margin-bottom: .75rem; }
+.area-today header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin-bottom: .75rem; }
+.area-today header .soft, .area-today header a { font-size: .875rem; }
+.area-today header a { padding: .6rem 0; }
+
+/* A card that waits */
+.area-today .sheet { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1.25rem 2.5rem; }
+.area-today .sheet p { max-width: 62ch; margin: 0; }
+.area-today .sheet h2 { margin: .15rem 0; font-size: 1.375rem; line-height: 1.3; text-wrap: balance; }
+.area-today .sheet .soft, .area-today .sheet .facts { font-size: .875rem; }
+/* The whole text stands on the card; here it only reminds what the card is about. */
+.area-today .sheet .gist { display: -webkit-box; margin-top: .6rem; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.area-today .sheet .facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .75rem; }
+.area-today .acts { display: grid; gap: .5rem; align-content: center; }
+
+/* The applications: name, chart, yesterday, state */
+.area-today .apps > li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 6.5rem 9rem; }
+.area-today .apps .soft { font-size: .875rem; white-space: nowrap; }
+.area-today .apps .failed, .area-today .rows .reminder { color: var(--bad); }
+.area-today .apps .version { white-space: nowrap; }
+.area-today .tags { display: flex; flex-wrap: wrap; gap: .25rem; }
+
+@media (max-width: 56rem) {
+  .area-today section { margin-top: 2.25rem; }
+  .area-today .sheet { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
+  .area-today .apps > li { grid-template-columns: auto minmax(0, 1fr); }
+  .area-today .tags { justify-content: flex-end; }
+  .area-today .apps > li > :first-child { grid-column: 1 / -1; }
+  .area-today .apps .chart { grid-column: 1 / -1; }
+}

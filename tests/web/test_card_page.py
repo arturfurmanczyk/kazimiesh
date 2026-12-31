@@ -15,7 +15,7 @@ from kazimiesh.core.changes import Material, ReleaseStep
 from kazimiesh.core.contracts import CardRecord, CardResult
 from kazimiesh.core.types import CardStatus, Decision, RejectReason, Verdict
 from kazimiesh.web.config import WebConfig
-from kazimiesh.web.routes.cards import place_of
+from kazimiesh.web.place import place_of
 from kazimiesh.web.texts import LANGUAGES, text
 
 B = "b" * 40
@@ -192,8 +192,8 @@ def test_the_place_is_known_without_a_workshop(panel):
     from web_helpers import BASE, HASH
 
     shared = Shared(panel.cards, WebConfig(HASH, BASE), panel.clock)
-    assert place_of(shared, panel.cards.get(1)) == ("decision", "turn")
-    assert place_of(shared, panel.cards.get(3)) == ("fix", "run")
+    assert place_of(shared, panel.cards.get(1)) == ("decision", "turn", None)
+    assert place_of(shared, panel.cards.get(3)) == ("fix", "run", None)
 
 
 # The story

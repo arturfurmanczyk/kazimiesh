@@ -1,26 +1,45 @@
-"""The page of one application, and the switches the owner has for it."""
+"""The page of one application in tabs, and the switches the owner has for it."""
 
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
+from urllib.parse import quote
 
 from fastapi import FastAPI, Request
 
 from kazimiesh.changes.desk import reason_text
 from kazimiesh.core.db import read_utc
 from kazimiesh.core.own import LIMIT_USD
+from kazimiesh.core.types import Card, CardStatus, Verdict
 from kazimiesh.core.words import day as written_day
+from kazimiesh.web import story
 from kazimiesh.web.panel import KNOWN_STOPS, Panel
 from kazimiesh.web.security import Refused, local_path
 from kazimiesh.web.texts import text
+from kazimiesh.web.titles import Title, title
 
 _APP_ID = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# The loud colour only where the owner is asked.
+_TONES = {"change": "turn", CardStatus.OPEN: "turn", CardStatus.IN_REPAIR: "run", CardStatus.MEASURING: "run"}
+# The shared words of these states are those of a heading, about many cards.
+_ONE_CARD = {"change": "project.change_waits", CardStatus.LATER: "past.later", CardStatus.REJECTED: "past.no",
+             CardStatus.CLOSED: "project.card_closed"}
+_VERDICT_TONES = {Verdict.HELPED: "good", Verdict.WORSE: "bad"}
+
+
+# The tabs in their order. The first one has the address of the project itself.
+CARDS, PROBLEMS, HISTORY, COSTS, SETTINGS = _TABS = ("cards", "problems", "history", "costs", "settings")
+
+
+def _address(app_id: str, tab: str) -> str:
+    return f"/projects/{app_id}" + ("" if tab == CARDS else f"/{tab}")
 
 
 def add(app: FastAPI, panel: Panel) -> None:
-    @app.get("/projects/{app_id}")
-    async def project_page(request: Request, app_id: str):
+    def show(request: Request, app_id: str, tab: str, values_of: Callable[[str, list[Card]], dict[str, object]]):
+        """One tab under the head that all of them share. `values_of` is asked only about a known application."""
         if panel.session_of(request) is None:
             return panel.sign_in_first(request)
         every = list(panel.cards.list())
@@ -28,12 +47,107 @@ def add(app: FastAPI, panel: Panel) -> None:
         if not _APP_ID.fullmatch(app_id) or (panel.projects.app(app_id) is None and not own):
             raise Refused(404, "error.no_project")
         language, now = panel.language_of(request), panel.clock()
+        project = panel.project_of(language, app_id, every, now)
+        return panel.page(
+            request, f"project_{tab}.html", area="project", app_id=app_id, project=project, tab=tab,
+            tabs=[(text(language, f"project.tab_{name}"), _address(app_id, name), name == tab) for name in _TABS],
+            chart=story.app_chart(panel, language, app_id) if project["good"] else None,
+            chart_label=text(language, "chart.errors_of", app=project["name"]),
+            notice=panel.take_notice(request), **values_of(language, own),
+        )
+
+    @app.get("/projects/{app_id}")
+    async def project_cards(request: Request, app_id: str):
+        def values(language: str, own: list[Card]) -> dict[str, object]:
+            titles = panel.projects.titles([card.id for card in own], language)
+            rows = [card_row(language, group, item, titles.get(item["card"].id))
+                    for group, items in panel.grouped(language, own) for item in items]
+            return {"cards": rows, "counts": Counter(row["state"] for row in rows)}
+
+        return show(request, app_id, CARDS, values)
+
+    @app.get("/projects/{app_id}/problems")
+    async def project_problems(request: Request, app_id: str):
+        def values(language: str, own: list[Card]) -> dict[str, object]:
+            return {"waiting": [
+                {"title": title(None, item.problem.key, language).text, "name": panel.name_of(language, item.problem),
+                 "why": item.why, "day": item.day and written_day(language, item.day)}
+                for item in panel.projects.queue(app_id, panel.clock())
+            ]}
+
+        return show(request, app_id, PROBLEMS, values)
+
+    @app.get("/projects/{app_id}/history")
+    async def project_history(request: Request, app_id: str):
+        def values(language: str, own: list[Card]) -> dict[str, object]:
+            before = request.query_params.get("before")
+            try:
+                page = panel.projects.history(panel.zone, app_id=app_id, before=before)
+            except ValueError:
+                page = None
+            if page is None or (before and not page.events):
+                # An address somebody changed or cut: the newest page is a fair answer.
+                before = None
+                page = panel.projects.history(panel.zone, app_id=app_id)
+            here = _address(app_id, HISTORY)
+            return {
+                "days": story.days(panel, language, page.events, app_names=False),
+                "older": page.older and f"{here}?before={quote(page.older)}",
+                "newest": here if before is not None else None,
+                **work_of(language, app_id),
+            }
+
+        return show(request, app_id, HISTORY, values)
+
+    @app.get("/projects/{app_id}/costs")
+    async def project_costs(request: Request, app_id: str):
+        def values(language: str, own: list[Card]) -> dict[str, object]:
+            return {"months": [
+                {"month": item.month, "diagnosis": panel.money(language, item.diagnosis_usd),
+                 "workshop": panel.money(language, item.workshop_usd), "total": panel.money(language, item.total_usd)}
+                for item in panel.projects.months(app_id)
+            ]}
+
+        return show(request, app_id, COSTS, values)
+
+    @app.get("/projects/{app_id}/settings")
+    async def project_settings(request: Request, app_id: str):
+        def values(language: str, own: list[Card]) -> dict[str, object]:
+            week = panel.next_run("week")
+            return {
+                "common": panel.projects.settings, "automation": panel.projects.automation(app_id),
+                "limit": panel.money(language, panel.projects.settings.monthly_limit_usd),
+                "own_limit": panel.money(language, LIMIT_USD), "zone": panel.zone.key,
+                "night": panel.hour_of(panel.next_run("night")), "diagnosis_at": panel.hour_of(week),
+                "diagnosis_day": week.astimezone(panel.zone).weekday(),
+            }
+
+        return show(request, app_id, SETTINGS, values)
+
+    def card_row(language: str, group: str, item: dict, named: Title | None) -> dict[str, object]:
+        """A card as a row of the list. `group` is its state, or "change" when a finished change waits."""
+        card, result = item["card"], item["record"].result
+        state, tone = _ONE_CARD.get(group, f"status.{group}"), _TONES.get(group, "")
+        if group == CardStatus.CLOSED and result:
+            state, tone = f"verdict.{result.verdict}", _VERDICT_TONES.get(result.verdict, "")
+        release = None
+        if group == CardStatus.IN_REPAIR and card.release_version:
+            release = text(language, "release.waits_version", version=card.release_version)
+        elif group == CardStatus.IN_REPAIR and card.release_day:
+            release = text(language, "release.waits_day", day=item["dates"]["release_day"])
+        change = f"/changes/{item['finished'].change.commit}" if item["finished"] else ""
+        return {
+            "href": f"/cards/{card.id}{change}", "title": named.text if named else item["title"],
+            "technical": panel.name_of(language, panel.problem_of(item["draft"].problem_id)), "id": card.id, "draft": item["draft"],
+            "day": written_day(language, card.created_at.astimezone(panel.zone).date()),
+            "state": text(language, state), "tone": tone, "release": release,
+            "reminder": item["waited"] and text(language, item["reminder"], days=item["waited"]),
+            "verdict": result and group != CardStatus.CLOSED and text(language, f"verdict.{result.verdict}"),
+        }
+
+    def work_of(language: str, app_id: str) -> dict[str, object]:
+        """The downloads and runs with their numbers and codes, which the sentences of the history leave out."""
         day = lambda value: written_day(language, value)  # noqa: E731
-        waiting = [
-            {"name": panel.name_of(language, item.problem), "why": item.why,
-             "day": item.day and day(item.day)}
-            for item in panel.projects.queue(app_id, now)
-        ]
         downloads = [
             {"at": panel.moment_of(language, item.at), "item": item,
              "first": item.first_day and day(item.first_day), "last": item.last_day and day(item.last_day),
@@ -59,21 +173,7 @@ def add(app: FastAPI, panel: Panel) -> None:
             {"at": panel.moment_of(language, read_utc(row["slot"])), "failure": row["failure"]}
             for row in panel.projects.weeks(app_id)
         ]
-        months = [
-            {"month": item.month, "diagnosis": panel.money(language, item.diagnosis_usd),
-             "workshop": panel.money(language, item.workshop_usd), "total": panel.money(language, item.total_usd)}
-            for item in panel.projects.months(app_id)
-        ]
-        week = panel.next_run("week")
-        return panel.page(
-            request, "project.html", area="project", app_id=app_id, project=panel.project_of(language, app_id, every, now),
-            groups=panel.grouped(language, own), waiting=waiting, downloads=downloads, diagnoses=diagnoses,
-            repairs=repairs, runs=runs, weeks=weeks, months=months, common=panel.projects.settings,
-            limit=panel.money(language, panel.projects.settings.monthly_limit_usd),
-            own_limit=panel.money(language, LIMIT_USD), automation=panel.projects.automation(app_id),
-            zone=panel.zone.key, night=panel.hour_of(panel.next_run("night")), diagnosis_at=panel.hour_of(week),
-            diagnosis_day=week.astimezone(panel.zone).weekday(), notice=panel.take_notice(request),
-        )
+        return {"downloads": downloads, "diagnoses": diagnoses, "repairs": repairs, "runs": runs, "weeks": weeks}
 
     async def switch(request: Request, app_id: str, name: str, save: Callable[[bool, dict[str, str]], str]):
         """Save one yes or no about an application of the settings; `save` gives the notice."""
@@ -85,7 +185,8 @@ def add(app: FastAPI, panel: Panel) -> None:
             raise Refused(404, "error.no_project")
         value = {"yes": True, "no": False}.get(form.get(name, ""))
         session.notice = ("notice.bad_input" if value is None else save(value, form), {})
-        return panel.redirect(f"/projects/{app_id}")
+        tab = form.get("tab")
+        return panel.redirect(_address(app_id, tab if tab in _TABS else CARDS))
 
     @app.post("/projects/{app_id}/pause")
     async def pause_project(request: Request, app_id: str):
