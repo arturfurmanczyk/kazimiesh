@@ -69,16 +69,23 @@
   .area-card .acts summary { padding: .6rem .25rem; }
   /* What gets the focus must not end up under the bar. */
   .area-card .cols a, .area-card .cols summary, .area-card .cols pre, .area-card .chart-box { scroll-margin-bottom: 6rem; }
-  /* With the reasons of a refusal open, the bar takes most of a phone: what gets the focus goes to the top. */
-  .area-card .cols:has(.acts > details[open]) .story a { scroll-margin-bottom: calc(100vh - 9rem); }
-  .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); }
+}
+/* With the reasons of a refusal open the bar is high: it leaves room for the chart, and what gets the focus goes
+   to the top. On a small phone the reasons need the room more, so there a part of the chart stays covered. */
+@media (max-width: 79rem) and (min-height: 28.01rem) {
+  .area-card .sheet > .acts:has(> details[open]) {
+    max-height: min(100vh - 8rem, max(24rem, 100vh - 19rem));
+    max-height: min(100dvh - 8rem, max(24rem, 100dvh - 19rem));
+  }
+  .area-card .cols:has(.acts > details[open]) .story a { scroll-margin-bottom: calc(100vh - 8rem); scroll-margin-bottom: calc(100dvh - 8rem); }
+  .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); scroll-margin-bottom: calc(100dvh - 19rem); }
 }
 @media (max-width: 56rem) {
   .area-card .sheet > .acts { bottom: calc(3.8rem + env(safe-area-inset-bottom)); /* just above the menu */ margin: 0 -1rem; padding: .75rem 1rem; }
   .area-card .acts > :first-child { flex: 1 0 auto; }
   .area-card .acts button, .area-card .acts .button { width: 100%; min-width: 0; }
 }
-/* On a phone held sideways the bar would take the place of the text. */
+/* On a low screen, such as a phone held sideways, the bar would take the place of the text. */
 @media (max-width: 79rem) and (max-height: 28rem) {
   .area-card .sheet > .acts { position: static; max-height: none; }
 }
