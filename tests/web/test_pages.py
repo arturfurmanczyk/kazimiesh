@@ -17,10 +17,9 @@ def test_the_fake_is_a_card_store(panel):
 
 def test_the_list_puts_waiting_cards_first(panel):
     page = panel.client.get("/").text
-    assert page.index("Waiting for you") < page.index("In repair")
-    assert page.index('href="/cards/1"') < page.index('href="/cards/2"') < page.index("In repair")
-    assert page.index("In repair") < page.index('href="/cards/3"')
-    assert "demo-shop · search.query · KeyError" in page
+    assert page.index('href="/cards/1"') < page.index('href="/cards/2"') < page.index("Under way")
+    assert page.index("Under way") < page.index('href="/cards/3"')
+    assert "demo-shop, card 1" in page and "search.query · KeyError" in page
 
 
 def test_the_list_without_waiting_cards(panel):
@@ -146,10 +145,12 @@ def test_every_state_renders_in_both_languages(panel, language):
     panel.post("/language", lang=language)
     for status in CardStatus:
         panel.cards.set_status(1, status)
-        for path in ("/", "/cards/1"):
-            answer = panel.client.get(path)
-            assert answer.status_code == 200
-            assert text(language, f"status.{status}") in answer.text
+        assert text(language, f"status.{status}") in panel.client.get("/cards/1").text
+        # On the home page a card that waits or is under way shows it by its place and its path.
+        shown = {CardStatus.OPEN: "today.decide", CardStatus.IN_REPAIR: "path.fix",
+                 CardStatus.MEASURING: "path.measure"}.get(status, f"status.{status}")
+        listed = panel.client.get("/").text
+        assert text(language, shown) in listed and 'href="/cards/1"' in listed
 
 
 def test_a_recorded_release_is_shown(panel):
@@ -160,7 +161,7 @@ def test_a_recorded_release_is_shown(panel):
 def test_the_number_of_a_card_stands_in_the_list_and_on_the_card(panel):
     listed = panel.client.get("/").text
     for card_id in (1, 2, 3):
-        assert f"<strong>Card {card_id} · demo-shop" in listed
+        assert f"demo-shop, card {card_id}" in listed
         assert f"<h1>Card {card_id} · demo-shop" in panel.client.get(f"/cards/{card_id}").text
 
 

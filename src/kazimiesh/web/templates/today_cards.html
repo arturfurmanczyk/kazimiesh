@@ -1,0 +1,50 @@
+{# The cards on both forms of the home page: what waits for an answer, then what is under way. #}
+{% import "parts.html" as ui with context %}
+{# Several cards have the same words on their buttons, so each names its card to a screen reader. #}
+{% macro button(item, key, rest="", main=false) %}<a class="button{{ " primary" if main }}" href="/cards/{{ item.card.id }}{{ rest }}" aria-describedby="card-{{ item.card.id }}">{{ t(key) }}</a>{% endmacro %}
+{% if stopped %}<p>{{ t("today.stopped") }} <a href="#running">{{ t("today.see_stopped") }}</a></p>{% endif %}
+{% if waiting %}
+<section id="waiting" aria-label="{{ t("today.waiting") }}">
+  {% for item in waiting %}
+  <article class="sheet turn">
+    <div>
+      <p class="soft">{{ t("today.change_from" if item.finished else "today.card_from", app=item.app, id=item.card.id, since=item.since) }}</p>
+      <h2 id="card-{{ item.card.id }}">{{ item.title.text }}</h2>
+      {% if item.title.technical %}<small>{{ item.title.technical }}</small>{% endif %}
+      <p class="gist">{{ item.draft.fix if item.finished else item.draft.evidence }}</p>
+      <p class="facts">
+        {% if item.finished %}{{ ui.tag(t("today.finished_change")) }}
+        {% elif item.draft.kind == "needs_data" %}<span>{{ t("card.needs_data") }}</span>
+        {% elif item.draft.confidence %}<span>{{ t("card.confidence") }}: <strong>{{ t("confidence." ~ item.draft.confidence) }}</strong></span>{% endif %}
+        <span>{{ t("card.risk") }}: <strong>{{ t("level." ~ item.draft.risk)|lower }}</strong></span>
+      </p>
+    </div>
+    <div class="acts">
+      {% if item.finished %}
+      {{ button(item, "today.see_change", "/changes/" ~ item.finished.change.commit, main=true) }}
+      {{ button(item, "today.see_card") }}
+      {% else %}
+      {{ button(item, "today.decide", main=true) }}
+      {% endif %}
+    </div>
+  </article>
+  {% endfor %}
+</section>
+{% endif %}
+{% if running %}
+<section id="running">
+  <h2>{{ t("today.running") }}</h2>
+  <ul class="rows">
+    {% for item in running %}
+    {% call ui.row(item.title.text, "/cards/" ~ item.card.id, t("today.card_of", app=item.app, id=item.card.id), wide=true) %}
+    {{ ui.path(item.step, tone=item.tone) }}
+    {% if item.why %}<small>{{ t(item.why) }}</small>
+    {% elif item.step == "measure" %}{% if item.dates.release_day %}<small>{{ t("today.released", day=item.dates.release_day) }}</small>{% endif %}
+    {% elif item.card.release_version %}<small>{{ t("release.waits_version", version=item.card.release_version) }}</small>
+    {% elif item.card.release_day %}<small>{{ t("release.waits_day", day=item.dates.release_day) }}</small>{% endif %}
+    {% if item.waited %}<small class="reminder">{{ t(item.reminder, days=item.waited) }}</small>{% endif %}
+    {% endcall %}
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
