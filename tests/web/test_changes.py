@@ -226,6 +226,31 @@ def test_the_owner_is_not_asked_for_a_version_of_what_the_workshop_releases(real
     assert "You approved" not in real.client.get("/").text
 
 
+def test_the_change_has_the_layout_of_its_card(real):
+    page = real.client.get(URL).text
+    assert "<h1>Change: Card 1 · demo-shop</h1>" in page
+    places = [page.index(part) for part in ('<ol class="path"', "<h2>What it changes</h2>", "<h2>Changed files: ", 'id="decision"')]
+    assert places == sorted(places)
+    assert 'class="now turn" aria-current="step"' in page and 'class="sheet turn"' in page
+    real.decide("approve")
+    page = real.client.get(URL).text
+    assert 'class="now" aria-current="step"' in page and 'class="sheet turn"' not in page
+
+
+def test_the_yes_names_the_version_that_was_shown(real):
+    page = real.client.get(URL).text
+    asked = page[page.index('id="decision"'):]
+    assert f'action="/cards/1/changes/{B}/decision"' in asked and B[:12] in asked
+    assert B in page[:page.index('id="decision"')]
+
+
+def test_an_older_change_does_not_ask(real):
+    real.save("c")
+    page = real.client.get(URL).text
+    assert 'class="sheet turn"' not in page and 'id="decision"' not in page
+    assert 'class="sheet turn"' in real.client.get(f"/cards/1/changes/{C}").text
+
+
 def test_signs_that_show_nothing_are_written_out(tmp_path):
     diff = "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1 @@\n+a\u3164\ufe0f = 1\n"
     page = RealPanel(tmp_path).save(diff=diff, review="Good\u202e\nand \u2800fine").open().client.get(URL).text

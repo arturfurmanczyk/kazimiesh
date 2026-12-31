@@ -34,7 +34,7 @@
   "change.approved": "Ta zmiana jest zatwierdzona",
   "change.reject": "Nie, odrzuć",
   "change.stop": "Zatrzymaj, nie wdrażaj",
-  "change.reject_hint": "Potem możesz poprosić warsztat o nową poprawkę.",
+  "change.reject_hint": "potem możesz poprosić warsztat o nową poprawkę.",
   "change.releases_off": "Wdrożenia są wyłączone",
   "change.releases_off_hint": "Pobierz zmianę jako plik i wdróż ją samodzielnie, z wierszem ze zlecenia w opisie commita. Bez tego wiersza, albo gdy kod nie jest pobierany automatycznie, podaj na karcie wersję albo datę.",
   "change.rollback_question": "Cofnąć tę zmianę?",
@@ -81,5 +81,7 @@
   "code.main_moved": "Główna wersja zmieniła się w trakcie wdrażania. Sprawdź to ręcznie.",
   "change.waits": "Gotowa zmiana czeka na Twoją decyzję",
   "change.quote": "„{text}”",
-  "code.paused": "Czeka: projekt jest wstrzymany. Jeśli zmiana jest już w głównej wersji kodu, zostanie wdrożona po wznowieniu. Do tego czasu nie wdrażaj niczego ręcznie."
+  "code.paused": "Czeka: projekt jest wstrzymany. Jeśli zmiana jest już w głównej wersji kodu, zostanie wdrożona po wznowieniu. Do tego czasu nie wdrażaj niczego ręcznie.",
+  "change.what": "Co zmienia",
+  "change.version": "Zmiana {commit}"
 }

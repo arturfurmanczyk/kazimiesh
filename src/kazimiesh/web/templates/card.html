@@ -1,166 +1,200 @@
 {% extends "base.html" %}
-{% block title %}{{ title }}{% endblock %}
-{% block width %}narrow{% endblock %}
-{% block content %}
-<p class="back"><a href="{{ back_to }}">{{ t(back_text) }}</a></p>
-<h1>{{ title }}</h1>
-<p class="status">
-  {{ t("status." ~ card.status) }}
-  {% if card.status == "later" and card.hidden_until %} · {{ t("card.hidden_until", day=dates.hidden_until) }}{% endif %}
-  {% if finished %} · <a href="/cards/{{ card.id }}/changes/{{ finished.change.commit }}">{{ t("change.waits") }}</a>{% endif %}
-  {% if card.status == "open" %} · <a href="#decision">{{ t("decide.jump") }}</a>{% endif %}
-</p>
-{% if card.status == "in_repair" and (card.release_version or card.release_day) %}
-<p class="notice">{% if card.release_version %}{{ t("release.waits_version", version=card.release_version) }}{% else %}{{ t("release.waits_day", day=dates.release_day) }}{% endif %}</p>
+{% import "parts.html" as ui with context %}
+{% block title %}{{ heading }}{% endblock %}
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro refusal(form) %}{% if written.form == form %}<p class="alert" role="alert" id="{{ form }}-error">{{ refused }}</p>{% endif %}{% endmacro %}
+{% set recorded = card.release_version or card.release_day %}
+{% set records = draft.kind == "needs_data" %}
+
+{# What stands beside the story: on a phone it follows it, and the buttons of the decision stay in a bar. #}
+{% set beside %}
+{% if card.status == "open" %}
+{% call ui.sheet(turn=true) %}
+  <div class="asked" id="decision">
+    <h2>{{ t("decide.question_record" if records else "decide.question") }}</h2>
+    <small><strong>{{ t("decide.yes_record" if records else "decide.yes_fix") }}:</strong> {{ t("decide.yes_hint_workshop" if takes else "decide.yes_hint") }}</small>
+    <small><strong>{{ t("decide.later") }}:</strong> {{ t("decide.later_hint") }}</small>
+  </div>
+  <div class="acts">
+    <form method="post" action="/cards/{{ card.id }}/decision">{{ token() }}{{ ui.button(t("decide.yes_record" if records else "decide.yes_fix"), "decision", "yes", main=true) }}</form>
+    <form method="post" action="/cards/{{ card.id }}/decision">{{ token() }}{{ ui.button(t("decide.later"), "decision", "later") }}</form>
+    <details{% if written.form == "decision" %} open{% endif %}>
+      <summary>{{ t("decide.no") }}</summary>
+      <form method="post" action="/cards/{{ card.id }}/decision">
+        {{ token() }}
+        {{ refusal("decision") }}
+        <fieldset>
+          <legend>{{ t("decide.why") }}</legend>
+          {% for reason in reasons %}
+          <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required{% if written.form == "decision" and written.reason == reason %} checked{% endif %}> {{ t("reason." ~ reason) }}</label>
+          {% endfor %}
+        </fieldset>
+        <label for="no-note">{{ t("note.label") }}</label>
+        <textarea id="no-note" name="note" maxlength="{{ note_limit }}" rows="2">
+{{ written.note if written.form == "decision" }}</textarea>
+        {{ ui.button(t("decide.confirm_no"), "decision", "no") }}
+      </form>
+    </details>
+  </div>
+{% endcall %}
+{% elif finished %}
+{% call ui.sheet(turn=true) %}
+  <div class="asked" id="decision">
+    <h2>{{ t("change.waits") }}</h2>
+    <small>{{ t("decide.waits_hint") }}</small>
+  </div>
+  <div class="acts">{{ ui.link_button(t("decide.look"), "/cards/" ~ card.id ~ "/changes/" ~ finished.change.commit, main=true) }}</div>
+{% endcall %}
 {% endif %}
 
+{% if work %}
+{% call ui.sheet(t("work.title"), id="workshop") %}
+  {% if work.state != "off" %}<p>{{ t("work." ~ work.state) }}</p>{% endif %}
+  {% if work.reason and work.state in ("later", "stopped") %}<p>{{ t("repair." ~ work.reason) }}<small>{{ t("work.code", code=work.code, attempts=work.attempts) }}</small></p>{% endif %}
+  {% if work.changes %}
+  <ul class="changes">
+    {% for item in work.changes %}
+    <li><a href="/cards/{{ card.id }}/changes/{{ item.change.commit }}">{{ t("change.version", commit=item.change.commit[:8]) }}</a>
+      <small>{{ t("change.state." ~ (item.last_step or ("outdated" if item.outdated else ("replaced" if not item.newest else ("unfit" if not item.change.releasable else (item.answer or "waiting")))))) }}</small></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if work.can_ask_again %}
+  <form method="post" action="/cards/{{ card.id }}/again">{{ token() }}{{ ui.button(t("work.again")) }}<small>{{ t("work.again_hint") }}</small></form>
+  {% endif %}
+{% endcall %}
+{% endif %}
+
+{% if has_work_order %}
+{% set by_hand = not work or (work.state == "off" and not work.changes) %}
+{% call ui.sheet(t("order.title")) %}
+  <p>{{ ui.link_button(t("order.download"), "/cards/" ~ card.id ~ "/work-order", main=card.status == "in_repair" and not recorded and by_hand) }}</p>
+  {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
+  {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
+  {% if card.status == "in_repair" %}
+  {% set refused_here = written.form == "release" %}
+  {% set by = written.by if refused_here and written.by in ("version", "day") else release_by %}
+  {% if recorded %}<details{% if refused_here %} open{% endif %}><summary>{{ t("release.change") }}</summary>{% endif %}
+  <form method="post" action="/cards/{{ card.id }}/release" class="release" id="release">
+    {{ token() }}
+    {{ refusal("release") }}
+    <p><small>{{ t("release.help" if by_hand else "release.help_workshop") }}</small></p>
+    <fieldset>
+      <legend>{{ t("release.which") }}</legend>
+      {# Without :has() in the browser both fields show, and still only the chosen one counts. #}
+      <label class="choice"><input type="radio" name="by" value="version"{% if by == "version" %} checked{% endif %}> <span id="by-version">{{ t("release.version") }}</span></label>
+      <input class="of-version" name="version" value="{{ written.version if refused_here }}" maxlength="100" autocomplete="off" aria-labelledby="by-version"{% if refused_here and by == "version" %} aria-invalid="true" aria-describedby="release-error"{% endif %}>
+      <label class="choice"><input type="radio" name="by" value="day"{% if by == "day" %} checked{% endif %}> <span id="by-day">{{ t("release.day") }}</span></label>
+      <input class="of-day" type="date" name="day" value="{{ written.day if refused_here }}" max="{{ today }}" aria-labelledby="by-day"{% if refused_here and by == "day" %} aria-invalid="true" aria-describedby="release-error"{% endif %}>
+    </fieldset>
+    {{ ui.button(t("release.save")) }}
+  </form>
+  {% if recorded %}</details>{% endif %}
+  {% endif %}
+{% endcall %}
+{% endif %}
+
+{% if draft.cause %}
+{% call ui.sheet(id="cause") %}
+  <h2 id="cause-question">{{ t("cause.question") }}</h2>
+  <small>{{ t("cause.hint") }}</small>
+  {% if record.cause_rating %}<p>{{ t("cause.answered", answer=t("cause." ~ record.cause_rating)) }}</p>{% endif %}
+  {% if record.cause_note %}<p class="text">{{ t("note.yours", note=record.cause_note) }}</p>{% endif %}
+  <form method="post" action="/cards/{{ card.id }}/cause" aria-labelledby="cause-question">
+    {{ token() }}
+    {{ refusal("cause") }}
+    <details{% if written.form == "cause" %} open{% endif %}>
+      <summary>{{ t("cause.note") }}</summary>
+      <label for="cause-note">{{ t("note.label") }}</label>
+      <textarea id="cause-note" name="note" maxlength="{{ note_limit }}" rows="2">
+{{ written.note if written.form == "cause" }}</textarea>
+    </details>
+    <div class="answers">{% for rating in ratings %}{{ ui.button(t("cause." ~ rating), "rating", rating) }}{% endfor %}</div>
+  </form>
+{% endcall %}
+{% endif %}
+{% endset %}
+
+{% block content %}
+{% if card.status == "open" or finished %}<a class="skip" href="#decision">{{ t("decide.jump") }}</a>{% endif %}
+<p class="back"><a href="{{ back_to }}">{{ back_text or t("back") }}</a></p>
+<h1>{{ heading }}</h1>
+{% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
+<p class="tags">
+  {{ ui.tag(t("status." ~ card.status), "turn" if card.status == "open" else "run" if card.status in ("in_repair", "measuring") else "") }}
+  {% if record.result %}{{ ui.tag(t("verdict." ~ record.result.verdict), {"helped": "good", "worse": "bad"}.get(record.result.verdict, "")) }}{% endif %}
+  {% if card.status == "later" and card.hidden_until %}<span>{{ t("card.hidden_until", day=dates.hidden_until) }}</span>{% endif %}
+</p>
+{{ ui.path(step, tone=tone, notes={"found": found_on}) }}
+
+{% if card.status == "in_repair" and recorded %}
+<p class="notice">{% if card.release_version %}{{ t("release.waits_version", version=card.release_version) }}{% else %}{{ t("release.waits_day", day=dates.release_day) }}{% endif %}</p>
+{% endif %}
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if by_rules %}<p>{{ t("card.by_rules", moment=by_rules) }}</p>{% endif %}
 {% if paused and card.status in ("open", "in_repair") %}<p class="alert">{{ t("card.paused") }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
 {% if record.reject_note %}<p class="text">{{ t("note.yours", note=record.reject_note) }}</p>{% endif %}
 
-{% if record.result %}
-<section class="panel">
-  <h2>{{ t("result.title") }}: {{ t("verdict." ~ record.result.verdict) }}</h2>
-  <p><span class="line">{{ t("result." ~ unit, before=before, after=after) }}</span>
-  {% if record.result.before_calls is not none %}<span class="line">{{ t("result.calls", before=record.result.before_calls, after=record.result.after_calls) }}</span>{% endif %}
-  <span class="line">{{ t("result.period", first=dates.first_day, last=dates.last_day) }}</span></p>
-</section>
-{% endif %}
-
-<dl>
-  <dt>{{ t("card.evidence") }}</dt>
-  <dd class="text">{{ draft.evidence }}</dd>
-
-  <dt>{{ t("card.cause") }}</dt>
-  {% if draft.cause %}
-  <dd>
-    <span class="text">{{ draft.cause }}</span>
+<div class="cols">
+<div class="story sheet">
+  <section>
+    <h2>{{ t("card.evidence") }}</h2>
+    <p class="text">{{ draft.evidence }}</p>
+    {% if chart %}<small aria-hidden="true">{{ t(chart_label) }}</small>
+    {{ ui.chart(chart, t(chart_label)) }}{% endif %}
+  </section>
+  <section>
+    <h2>{{ t("story.why") }}</h2>
+    {% if draft.cause %}
+    <p class="text">{{ draft.cause }}</p>
     {% if draft.cause_location %}<code>{{ draft.cause_location }}</code>{% endif %}
     <small>{{ t("card.confidence") }}: {{ t("confidence." ~ draft.confidence) }}</small>
-  </dd>
-  {% else %}
-  <dd>{{ t("card.needs_data") }}</dd>
+    {% else %}
+    <p>{{ t("card.needs_data") }}</p>
+    {% endif %}
+  </section>
+  <section>
+    <h2>{{ t("card.record" if records else "story.fix") }}</h2>
+    <p class="text">{{ draft.fix }}</p>
+    <small>{{ t("card.risk") }}: <span class="risk-{{ draft.risk }}">{{ t("level." ~ draft.risk) }}</span></small>
+  </section>
+  <section>
+    <h2>{{ t("story.proof") }}</h2>
+    {% if promise %}<p>{% for line in promise %}<span class="line">{{ line }}</span>{% endfor %}</p>
+    {% elif records %}<p>{{ t("story.proof_record") }}</p>{% endif %}
+    {% if record.result %}
+    <h3>{{ t("result.title") }}: {{ t("verdict." ~ record.result.verdict) }}</h3>
+    <p><span class="line">{{ t("result." ~ unit, before=before, after=after) }}</span>
+    {% if record.result.before_calls is not none %}<span class="line">{{ t("result.calls", before=record.result.before_calls, after=record.result.after_calls) }}</span>{% endif %}
+    <span class="line">{{ t("result.period", first=dates.first_day, last=dates.last_day) }}</span></p>
+    {% endif %}
+  </section>
+  {% if events %}
+  <section id="history">
+    <h2>{{ t("story.history") }}</h2>
+    {{ ui.timeline(events) }}
+  </section>
   {% endif %}
-
-  <dt>{% if draft.kind == "needs_data" %}{{ t("card.record") }}{% else %}{{ t("card.fix") }}{% endif %}</dt>
-  <dd class="text">{{ draft.fix }}</dd>
-
-  <dt>{{ t("card.risk") }}</dt>
-  <dd class="risk-{{ draft.risk }}">{{ t("level." ~ draft.risk) }}</dd>
-
-  {% if promise %}
-  <dt>{{ t("card.promise") }}</dt>
-  <dd>{% for line in promise %}<span class="line">{{ line }}</span>{% endfor %}</dd>
+  {% if past_fixes %}
+  <section>
+    <h2>{{ t("past.title") }}</h2>
+    <ul class="past">
+      {% for past in past_fixes %}
+      <li>
+        <p class="text">{{ past.fix }}</p>
+        {% if past.cause %}<p class="text"><small>{{ t("card.cause") }}: {{ past.cause }}</small></p>{% endif %}
+        <small>
+          {% if past.decision %}{{ t("past." ~ past.decision) }}{% else %}{{ t("past.undecided") }}{% endif %}
+          {% if past.reject_reason %} · {{ t("reason." ~ past.reject_reason) }}{% endif %}
+          {% if past.verdict %} · {{ t("past.result") }}: {{ t("verdict." ~ past.verdict) }}{% endif %}
+        </small>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
   {% endif %}
-</dl>
-
-{% if card.status == "open" %}
-<section class="panel" id="decision">
-  <h2>{% if draft.kind == "needs_data" %}{{ t("decide.question_record") }}{% else %}{{ t("decide.question") }}{% endif %}</h2>
-  <form method="post" action="/cards/{{ card.id }}/decision">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button class="primary" name="decision" value="yes">{{ t("decide.yes") }}</button>
-    <small>{{ t("decide.yes_hint_workshop" if takes else "decide.yes_hint") }}</small>
-  </form>
-  <details>
-    <summary>{{ t("decide.no") }}</summary>
-    <form method="post" action="/cards/{{ card.id }}/decision">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <fieldset>
-        <legend>{{ t("decide.why") }}</legend>
-        {% for reason in reasons %}
-        <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required> {{ t("reason." ~ reason) }}</label>
-        {% endfor %}
-      </fieldset>
-      <label for="no-note">{{ t("note.label") }}</label>
-      <textarea id="no-note" name="note" maxlength="{{ note_limit }}" rows="2"></textarea>
-      <button name="decision" value="no">{{ t("decide.confirm_no") }}</button>
-    </form>
-  </details>
-  <form method="post" action="/cards/{{ card.id }}/decision">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button name="decision" value="later">{{ t("decide.later") }}</button>
-    <small>{{ t("decide.later_hint") }}</small>
-  </form>
-</section>
-{% endif %}
-
-{% if work %}
-<section class="panel" id="workshop">
-  <h2>{{ t("work.title") }}</h2>
-  {% if work.state != "off" %}<p>{{ t("work." ~ work.state) }}</p>{% endif %}
-  {% if work.reason and work.state in ("later", "stopped") %}<p class="notice">{{ t("repair." ~ work.reason) }}<small>{{ t("work.code", code=work.code, attempts=work.attempts) }}</small></p>{% endif %}
-  {% for item in work.changes %}
-  <p><a class="button{% if item.decidable and not item.answer and card.status == 'in_repair' %} primary{% endif %}" href="/cards/{{ card.id }}/changes/{{ item.change.commit }}">{{ t("change.title") }} {{ item.change.commit[:8] }} · {{ t("change.state." ~ (item.last_step or ("outdated" if item.outdated else ("replaced" if not item.newest else ("unfit" if not item.change.releasable else (item.answer or "waiting")))))) }}</a></p>
-  {% endfor %}
-  {% if work.can_ask_again %}
-  <form method="post" action="/cards/{{ card.id }}/again">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <button>{{ t("work.again") }}</button>
-    <small>{{ t("work.again_hint") }}</small>
-  </form>
-  {% endif %}
-</section>
-{% endif %}
-
-{% if has_work_order %}
-<section class="panel">
-  <h2>{{ t("order.title") }}</h2>
-  <p><a class="button{% if card.status == 'in_repair' and not card.release_version and not card.release_day and (not work or (work.state == "off" and not work.changes)) %} primary{% endif %}" href="/cards/{{ card.id }}/work-order">{{ t("order.download") }}</a></p>
-  {% set recorded = card.release_version or card.release_day %}
-  {% if card.release_version %}<p>{{ t("release.recorded_version", version=card.release_version) }}</p>{% endif %}
-  {% if card.release_day %}<p>{{ t("release.recorded_day", day=dates.release_day) }}</p>{% endif %}
-  {% if card.status == "in_repair" %}
-  {% if recorded %}<details><summary>{{ t("release.change") }}</summary>{% endif %}
-  <form method="post" action="/cards/{{ card.id }}/release">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p>{{ t("release.help_workshop" if work and (work.state != "off" or work.changes) else "release.help") }}</p>
-    <label for="version">{{ t("release.version") }}</label>
-    <input id="version" name="version" maxlength="100" autocomplete="off">
-    <label for="day">{{ t("release.day") }}</label>
-    <input id="day" type="date" name="day" max="{{ today }}">
-    <button>{{ t("release.save") }}</button>
-  </form>
-  {% if recorded %}</details>{% endif %}
-  {% endif %}
-</section>
-{% endif %}
-
-{% if draft.cause %}
-<section class="panel">
-  <h2 id="cause-question">{{ t("cause.question") }}</h2>
-  <p><small>{{ t("cause.hint") }}</small></p>
-  {% if record.cause_rating %}<p>{{ t("cause.answered", answer=t("cause." ~ record.cause_rating)) }}</p>{% endif %}
-  {% if record.cause_note %}<p class="text">{{ t("note.yours", note=record.cause_note) }}</p>{% endif %}
-  <form method="post" action="/cards/{{ card.id }}/cause" class="answers" aria-labelledby="cause-question">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-    <label for="cause-note">{{ t("note.label") }}</label>
-    <textarea id="cause-note" name="note" maxlength="{{ note_limit }}" rows="2"></textarea>
-    {% for rating in ratings %}
-    <button name="rating" value="{{ rating }}">{{ t("cause." ~ rating) }}</button>
-    {% endfor %}
-  </form>
-</section>
-{% endif %}
-
-{% if history %}
-<section>
-  <h2>{{ t("past.title") }}</h2>
-  <ul class="history">
-    {% for past in history %}
-    <li>
-      <p class="text">{{ past.fix }}</p>
-      {% if past.cause %}<p class="text"><small>{{ t("card.cause") }}: {{ past.cause }}</small></p>{% endif %}
-      <small>
-        {% if past.decision %}{{ t("past." ~ past.decision) }}{% else %}{{ t("past.undecided") }}{% endif %}
-        {% if past.reject_reason %} · {{ t("reason." ~ past.reject_reason) }}{% endif %}
-        {% if past.verdict %} · {{ t("past.result") }}: {{ t("verdict." ~ past.verdict) }}{% endif %}
-      </small>
-    </li>
-    {% endfor %}
-  </ul>
-</section>
-{% endif %}
+</div>
+{% if beside|trim %}<div class="beside">{{ beside }}</div>{% endif %}
+</div>
 {% endblock %}
