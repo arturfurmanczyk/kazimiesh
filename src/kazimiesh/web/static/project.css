@@ -1,4 +1,33 @@
 /* The page of one application. */
-.area-project .months { font-size: .9375rem; }
-.area-project .months th, .area-project .months td { padding: .5rem .4rem; }
+.area-project .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem 1.5rem; }
+.area-project .head h1 { margin-bottom: .6rem; }
+.area-project .states { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
+/* A tag with a day and an hour may need two lines on a narrow phone. */
+.area-project .states .tag { white-space: normal; }
+.area-project .facts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 1rem 0; padding: 0; color: var(--soft); font-size: .9375rem; list-style: none; }
+.area-project .days > p { margin: 0 0 .75rem; font-size: .875rem; }
+.area-project .tabs { margin-bottom: 1.5rem; }
+.area-project .rows p { margin: .15rem 0; max-width: 66ch; }
+.area-project .seen { color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.area-project .counts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 0 0 .75rem; color: var(--soft); font-size: .9375rem; }
+/* High enough for a finger. */
+.area-project .day a { display: inline-block; padding: .2rem 0; }
+.area-project .pages { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0 0 1.5rem; }
+.area-project .history small { margin-top: .25rem; }
 .area-project .history .bad { box-shadow: inset .3rem 0 0 var(--bad); }
+.area-project section, .area-project details { max-width: 46rem; }
+.area-project #queue { max-width: none; }
+.area-project .wide-table { overflow-x: auto; }
+.area-project .months { font-size: .9375rem; }
+.area-project h4 { margin: 1.25rem 0 .5rem; font-weight: 650; }
+
+@media (max-width: 56rem) {
+  /* The numbers of these tabs are what the owner came for: the chart is on the first tab. */
+  .area-project .aside { display: none; }
+  .area-project .days { padding: 1rem; }
+  /* Without a script a row that scrolls opens at its start, so the present tab could be out of sight. */
+  .area-project .tabs { overflow-x: visible; }
+  .area-project .tabs ul { flex-wrap: wrap; gap: 0 1.25rem; }
+  .area-project .rows > li > :first-child { flex-basis: 100%; }
+  .area-project .months th, .area-project .months td { padding: .5rem .4rem; }
+}

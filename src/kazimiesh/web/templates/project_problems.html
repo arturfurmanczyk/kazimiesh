@@ -1,0 +1,14 @@
+{% extends "project.html" %}
+{% block tab %}
+<section id="queue">
+  <h2 class="unseen">{{ t("queue.title") }}</h2>
+  {% if not project.settings %}<p>{{ t("project.not_configured") }}</p>
+  {% elif not waiting %}<p>{{ t("queue.empty") }}</p>{% else %}
+  <ul class="history">
+    {% for item in waiting %}
+    <li><strong>{{ item.title }}</strong><p>{{ t("queue." ~ item.why, day=item.day) }}</p><small>{{ item.name }}</small></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

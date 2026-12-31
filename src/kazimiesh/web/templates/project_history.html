@@ -1,0 +1,62 @@
+{% extends "project.html" %}
+{% import "parts.html" as ui with context %}
+{% block tab %}
+<h2 class="unseen">{{ t("project.tab_history") }}</h2>
+{% if days %}{{ ui.timeline(days) }}{% else %}<p>{{ t("project.no_history") }}</p>{% endif %}
+{% if older or newest %}
+<p class="pages">
+  {% if newest %}{{ ui.link_button(t("project.newest"), newest) }}{% endif %}
+  {% if older %}{{ ui.link_button(t("project.older"), older) }}{% endif %}
+</p>
+{% endif %}
+{% if not newest %}{# they are the newest ones, whatever page of the history is open #}
+<details>
+<summary>{{ t("project.work") }}</summary>
+<section id="downloads">
+  <h3>{{ t("downloads.title") }}</h3>
+  {% if not downloads %}<p>{{ t("downloads.none") }}</p>{% else %}
+  <ul class="history">
+    {% for entry in downloads %}
+    <li{% if entry.item.error %} class="bad"{% endif %}><strong>{{ entry.at }}</strong>
+      {% if entry.item.error %}<p>{{ t("downloads.failed", reason=entry.reason) }}</p>
+      {% else %}<p>{{ t("downloads.ok", rows=entry.item.rows, first=entry.first, last=entry.last, version=entry.item.version or "—") }}
+      {% if entry.item.rejected %}{{ t("downloads.rejected", count=entry.item.rejected) }}{% endif %}</p>{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+
+<section id="runs">
+  <h3>{{ t("runs.title") }}</h3>
+  {% if weeks %}
+  <h4>{{ t("runs.weeks") }}</h4>
+  <ul class="history">
+    {% for week in weeks %}<li><strong>{{ week.at }}</strong><p>{{ t("runs.failed", code=week.failure) if week.failure else t("runs.done") }}</p></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if diagnoses %}
+  <h4>{{ t("runs.diagnoses") }}</h4>
+  <ul class="history">
+    {% for item in diagnoses %}<li><strong>{{ item.at }}</strong>
+      <p><span class="line">{{ item.name }}</span>{% if item.card_id %}<a href="/cards/{{ item.card_id }}">{{ item.outcome }}</a>{% else %}{{ item.outcome }}{% endif %}</p></li>{% endfor %}
+  </ul>
+  {% endif %}
+  {% if repairs %}
+  <h4>{{ t("work.title") }}</h4>
+  <ul class="history">
+    {% for item in repairs %}<li><strong>{{ item.at }}</strong>
+      <p><a href="/cards/{{ item.card_id }}">{{ t("card.number", id=item.card_id) }}</a> · {{ t("runs.attempts", count=item.attempts) }}<span class="line">{{ item.outcome }}</span></p></li>{% endfor %}
+  </ul>
+  {% endif %}
+  <h4>{{ t("runs.scheduled") }}</h4>
+  {% if not runs %}<p>{{ t("runs.none") }}</p>{% else %}
+  <ul class="history">
+    {% for run in runs %}<li><strong>{{ t("runs." ~ run.job) }} · {{ run.at }}</strong>
+      <p>{{ t("runs.not_ended") if not run.ended else t("runs.failed", code=run.failure) if run.failure else t("runs.done") }}</p></li>{% endfor %}
+  </ul>
+  {% endif %}
+</section>
+</details>
+{% endif %}
+{% endblock %}
