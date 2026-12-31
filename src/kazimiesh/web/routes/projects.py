@@ -16,6 +16,7 @@ from kazimiesh.core.types import Card, CardStatus, Verdict
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import KNOWN_STOPS, Panel
+from kazimiesh.web.place import state_of
 from kazimiesh.web.security import Refused, local_path
 from kazimiesh.web.texts import text
 from kazimiesh.web.titles import Title, title
@@ -130,6 +131,8 @@ def add(app: FastAPI, panel: Panel) -> None:
         state, tone = _ONE_CARD.get(group, f"status.{group}"), _TONES.get(group, "")
         if group == CardStatus.CLOSED and result:
             state, tone = f"verdict.{result.verdict}", _VERDICT_TONES.get(result.verdict, "")
+        if card.status in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+            state, tone = state_of(panel, card)
         release = None
         if group == CardStatus.IN_REPAIR and card.release_version:
             release = text(language, "release.waits_version", version=card.release_version)

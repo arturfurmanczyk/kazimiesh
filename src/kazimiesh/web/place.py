@@ -52,3 +52,22 @@ def place_of(panel: Panel, card: Card) -> Place:
     if newest is not None and not newest.outdated:
         return Place("fix", "stopped", f"repair.{work.reason}" if work.reason else "today.change_over")
     return Place("fix", "run")
+
+
+def state_of(panel: Panel, card: Card) -> tuple[str, str]:
+    """The name of the text for the state of one card, and its tone. They agree with the path of the card."""
+    if card.status not in (CardStatus.IN_REPAIR, CardStatus.MEASURING):
+        return f"status.{card.status}", "turn" if card.status == CardStatus.OPEN else ""
+    step, tone, _ = place_of(panel, card)
+    if tone == "turn":
+        return "project.change_waits", "turn"
+    if tone == "stopped":
+        return "state.stopped", "bad"
+    return "state.release" if step == "release" else f"status.{card.status}", "run"
+
+
+def stopped_of(why: str | None) -> str | None:
+    """The name of the text about what stopped the card, on its own page: there the reason stands below."""
+    if why is not None and why.startswith("repair."):
+        return "card.stopped_workshop"
+    return {"today.release_stopped": "card.stopped_release", "today.change_over": "card.stopped_change"}.get(why, why)

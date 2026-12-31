@@ -24,9 +24,13 @@ MAX_FORM_BYTES = 16_384
 
 _COOKIE_VALUE = re.compile(r"[A-Za-z0-9_-]{20,100}")
 # The only places a redirect may lead to. Anything else becomes "/".
+_APP = r"[a-z][a-z0-9-]{0,39}"
+# A place in the history, as the links of the panel write it. Nothing else of a query is ever sent back.
+_BEFORE = r"before=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}%3A[0-9]{2}%3A[0-9]{2}Z~[0-9]{2}~[0-9]{1,18}"
 _LOCAL_PATH = re.compile(
-    r"/|/history|/analytics|/cards/[0-9]{1,18}(/changes/[0-9a-f]{40})?|/projects/[a-z][a-z0-9-]{0,39}"
-    r"(/(problems|history|costs|settings))?")
+    rf"/|/analytics|/history(\?(app={_APP}(&{_BEFORE})?|{_BEFORE}))?|/cards/[0-9]{{1,18}}(/changes/[0-9a-f]{{40}})?"
+    rf"|/projects/{_APP}(/(problems|costs|settings|history(\?{_BEFORE})?))?"
+)
 
 
 class Refused(Exception):

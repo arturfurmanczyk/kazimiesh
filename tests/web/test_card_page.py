@@ -170,13 +170,86 @@ class TestInTheWorkshop:
         assert repaired.way() == ("now stopped", "Release")
         # Nothing may calm the owner here: this release is stopped and needs a person.
         page = repaired.screen.page(f"/cards/{repaired.card.id}")
-        assert "The card moves on at night" not in page and '<p class="alert">Stopped: needs you</p>' in page
+        assert "The card moves on at night" not in page and '<p class="alert">The release stopped and needs you.' in page
+
+    def states(self, repaired):
+        """What the card and its row in the list of the project say about it."""
+        page = repaired.screen.page(f"/cards/{repaired.card.id}")
+        tags = page[page.index('class="tags"'):]
+        row = repaired.screen.page("/projects/demo-shop").split('class="rows"')[1]
+        return [re.search(r'class="(tag(?: [^"]*)?)"[^>]*>([^<]*)<', part).groups() for part in (tags, row)]
+
+    def test_the_card_and_the_list_name_the_state_that_the_path_shows(self, repaired):
+        now = repaired.screen.clock()
+        assert self.states(repaired) == [("tag run", "In repair")] * 2
+        repaired.ran("ready")
+        repaired.save()
+        assert self.states(repaired) == [("tag turn", "A finished change waits for you")] * 2
+        repaired.store.approve("demo-shop", B, now)
+        assert self.states(repaired) == [("tag run", "Being released")] * 2
+        for step in (ReleaseStep.MERGING, ReleaseStep.ROLLED_BACK):
+            repaired.store.record_step("demo-shop", B, step, now)
+        assert self.states(repaired) == [("tag bad", "Stopped")] * 2
+
+    @pytest.mark.parametrize("case, words", [
+        ("gave_up", "The workshop has no fix"), ("rejected", "rejected or taken back"),
+        ("rolled_back", "rejected or taken back"), ("failed", "The release stopped"),
+    ])
+    def test_a_card_that_stopped_says_so_above_its_story(self, repaired, case, words):
+        now, address = repaired.screen.clock(), f"/cards/{repaired.card.id}"
+        assert 'class="alert"' not in repaired.screen.page(address)
+        repaired.ran("tests_fail" if case == "gave_up" else "ready")
+        if case != "gave_up":
+            repaired.save()
+        if case == "rejected":
+            repaired.store.reject("demo-shop", B, now)
+        elif case in ("rolled_back", "failed"):
+            repaired.store.approve("demo-shop", B, now)
+            repaired.store.record_step("demo-shop", B, ReleaseStep.MERGING, now)
+            repaired.store.record_step("demo-shop", B, ReleaseStep(case), now)
+        page = repaired.screen.page(address)
+        told = re.search(r'<p class="alert">([^<]*)</p>', page)
+        assert told and words in told.group(1) and told.start() < page.index('class="cols"')
 
     def test_with_releases_off_the_card_promises_no_release(self, repaired):
         repaired.ran("ready")
         repaired.save()  # the settings of this panel release nothing
         page = repaired.screen.page(f"/cards/{repaired.card.id}")
         assert "Releases are switched off" in page and "goes out only after your yes" not in page
+
+
+AGAIN = "Write another fix"
+
+
+@pytest.mark.parametrize("app_id, asks", [("demo-shop", True), ("my-app", False)])  # the second has no workshop
+@pytest.mark.parametrize("case, words", [
+    ("rejected", "rejected or taken back"), ("unfit", "The workshop has no fix"), ("outdated", "out of date"),
+])
+def test_what_the_card_says_about_a_stop_is_there_on_the_page(screen, tmp_path, app_id, asks, case, words):
+    now, store, card = screen.clock(), SqliteChanges(screen.conn), screen.card(app_id)
+    screen.approve(card)
+    store.save(change("b", card_id=card.id, app_id=app_id, tests_passed=case != "unfit"), now,
+               Material(tmp_path, "diff --git a/x b/x\n+new\n", "Fine."))
+    screen.conn.execute(
+        "INSERT INTO repairs (card_id, order_id, started_at, finished_at, reason, attempts) VALUES"
+        " (?, 0, '2026-03-09T12:00:00Z', '2026-03-09T12:01:00Z', ?, 1)", (card.id, "tests_fail" if case == "unfit" else "ready"))
+    if case == "rejected":
+        store.reject(app_id, B, now)
+    if case == "outdated":
+        screen.conn.execute("INSERT INTO release_tries (change_id, code, last_order, tried_at)"
+                            " SELECT id, 'stale', 0, '2026-03-09T12:02:00Z' FROM changes")
+    page = screen.page(f"/cards/{card.id}")
+    told = re.search(r'<p class="alert">([^<]*)</p>', page)
+    if case == "outdated" and asks:
+        assert told is None  # the workshop writes it again by itself
+        return
+    # Without the workshop nobody writes another fix, whatever happened to the last one.
+    assert (words if asks else "has to be fixed by hand") in told.group(1)
+    assert ("ask for a new fix" in told.group(1)) == (AGAIN in page) == asks
+    if case == "unfit":
+        assert text("en", "repair.tests_fail") in page[page.index('id="workshop"'):]
+    if case == "outdated":
+        assert "has to be fixed by hand" in screen.page() and "taken back" not in screen.page()
 
 
 def test_yellow_is_only_for_what_waits_for_the_owner(panel):

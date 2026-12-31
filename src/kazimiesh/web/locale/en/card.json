@@ -82,5 +82,11 @@
   "cause.note": "Add a note",
   "release.which": "Give one of the two",
   "notice.need_version": "Write the version, or choose the release date. Nothing was changed.",
-  "notice.need_day": "Choose the day, or give the version. Nothing was changed."
+  "notice.need_day": "Choose the day, or give the version. Nothing was changed.",
+  "state.release": "Being released",
+  "state.stopped": "Stopped",
+  "card.stopped_release": "The release stopped and needs you. The history of this card shows its last step.",
+  "card.stopped_workshop": "The workshop has no fix, so the work stopped. The part “Workshop” gives the reason.",
+  "card.stopped_change": "The last change was rejected or taken back, so the work stopped.",
+  "card.stopped_ask": "You can ask for a new fix."
 }

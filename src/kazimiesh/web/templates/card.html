@@ -51,7 +51,7 @@
 {% if work %}
 {% call ui.sheet(t("work.title"), id="workshop") %}
   {% if work.state != "off" %}<p>{{ t("work." ~ work.state) }}</p>{% endif %}
-  {% if work.reason and work.state in ("later", "stopped") %}<p>{{ t("repair." ~ work.reason) }}<small>{{ t("work.code", code=work.code, attempts=work.attempts) }}</small></p>{% endif %}
+  {% if work.reason and (work.state in ("later", "stopped") or stopped in ("card.stopped_workshop", "today.by_hand")) %}<p>{{ t("repair." ~ work.reason) }}<small>{{ t("work.code", code=work.code, attempts=work.attempts) }}</small></p>{% endif %}
   {% if work.changes %}
   <ul class="changes">
     {% for item in work.changes %}
@@ -123,16 +123,15 @@
 <h1>{{ heading }}</h1>
 {% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
 <p class="tags">
-  {{ ui.tag(t("status." ~ card.status), "turn" if card.status == "open" else "run" if card.status in ("in_repair", "measuring") else "") }}
+  {{ ui.tag(t(state[0]), state[1]) }}
   {% if record.result %}{{ ui.tag(t("verdict." ~ record.result.verdict), {"helped": "good", "worse": "bad"}.get(record.result.verdict, "")) }}{% endif %}
   {% if card.status == "later" and card.hidden_until %}<span>{{ t("card.hidden_until", day=dates.hidden_until) }}</span>{% endif %}
 </p>
 {{ ui.path(step, tone=tone, notes={"found": found_on}) }}
+{% if stopped %}<p class="alert">{{ t(stopped) }}{% if work.can_ask_again and stopped != "code.closed_path" %} {{ t("card.stopped_ask") }}{% endif %}</p>{% endif %}
 
 {# A rollback that failed leaves the release recorded, but it goes nowhere without a person. #}
-{% if card.status == "in_repair" and recorded and tone == "stopped" %}
-<p class="alert">{{ t("change.state.failed") }}</p>
-{% elif card.status == "in_repair" and recorded %}
+{% if card.status == "in_repair" and recorded and not stopped %}
 <p class="notice">{% if card.release_version %}{{ t("release.waits_version", version=card.release_version) }}{% else %}{{ t("release.waits_day", day=dates.release_day) }}{% endif %}</p>
 {% endif %}
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}

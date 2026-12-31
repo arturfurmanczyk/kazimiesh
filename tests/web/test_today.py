@@ -159,6 +159,8 @@ def test_the_change_of_a_card_moves_it_along_the_path(screen, steps, answer, exp
     page = screen.page()
     assert present_step(section(page, "running")) == expected
     assert ("needs your help" in page) == (expected[0] == "stopped")
+    assert ("rejected or taken back" in page) == (steps[-1:] == ("rolled_back",) or answer == "reject")
+    assert present_step(screen.page(f"/cards/{card.id}")) == expected
 
 
 @pytest.mark.parametrize("status", ["in_repair", "measuring"])
@@ -172,6 +174,7 @@ def test_a_release_that_failed_while_it_was_taken_back_is_not_shown_as_going_wel
     part = section(screen.page(), "running")
     assert present_step(part) == ("stopped", "Release")
     assert "The release stopped" in part and "being measured" not in part and "Release saved" not in part
+    assert present_step(screen.page(f"/cards/{card.id}")) == ("stopped", "Release")
 
 
 def broken(screen, days_ago):
@@ -225,6 +228,17 @@ def test_a_release_by_hand_after_a_failed_one_counts(screen):
     screen.conn.execute("UPDATE cards SET release_version = '2.4.1' WHERE id = ?", (card.id,))
     part = section(screen.page(), "running")
     assert present_step(part) == ("", "Release") and "Release saved: version 2.4.1" in part
+    assert present_step(screen.page(f"/cards/{card.id}")) == ("", "Release")
+
+
+def test_a_change_that_main_has_overtaken_is_written_again_without_the_owner(screen):
+    card = screen.card()
+    screen.approve(card)
+    made = ready(screen, card, screen.clock() - timedelta(hours=9))
+    written(screen, card)
+    insert(screen.conn, "release_tries", change_id=made, code="stale", last_order=0, tried_at=utc_text(screen.clock()))
+    for path in ("/", f"/cards/{card.id}"):
+        assert present_step(screen.page(path)) == ("", "Fix"), path
 
 
 def test_what_stopped_stands_before_what_goes_on(screen):

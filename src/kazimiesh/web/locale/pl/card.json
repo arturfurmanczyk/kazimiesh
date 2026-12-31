@@ -82,5 +82,11 @@
   "cause.note": "Dodaj uwagę",
   "release.which": "Podaj jedno z dwóch",
   "notice.need_version": "Wpisz wersję albo wybierz datę wdrożenia. Nic się nie zmieniło.",
-  "notice.need_day": "Wybierz dzień albo podaj wersję. Nic się nie zmieniło."
+  "notice.need_day": "Wybierz dzień albo podaj wersję. Nic się nie zmieniło.",
+  "state.release": "W trakcie wdrożenia",
+  "state.stopped": "Praca stanęła",
+  "card.stopped_release": "Wdrożenie stanęło i potrzebuje Twojej pomocy. Ostatni krok widać w historii tej karty.",
+  "card.stopped_workshop": "Warsztat nie przygotował poprawki, więc praca stanęła. Powód jest w części „Warsztat”.",
+  "card.stopped_change": "Ostatnia zmiana została odrzucona albo cofnięta, więc praca stanęła.",
+  "card.stopped_ask": "Możesz poprosić o nową poprawkę."
 }
