@@ -51,7 +51,7 @@ def words(part):
 
 def present_step(part):
     """The class and the words of the step where a card stands."""
-    found = re.search(r'<li class="now ?(\w*)" aria-current="step"><span>(.*?)</span>', part)
+    found = re.search(r'<li class="now ?(\w*)" aria-current="step"><span>([^<]*)', part)
     return found.group(1), found.group(2)
 
 
@@ -172,6 +172,50 @@ def test_a_release_that_failed_while_it_was_taken_back_is_not_shown_as_going_wel
     part = section(screen.page(), "running")
     assert present_step(part) == ("stopped", "Release")
     assert "The release stopped" in part and "being measured" not in part and "Release saved" not in part
+
+
+def broken(screen, days_ago):
+    """A closed card whose fix made things worse, and taking it back failed."""
+    card = screen.card()
+    screen.approve(card)
+    made = ready(screen, card, screen.clock() - timedelta(days=30))
+    for name in ("deployed", "healthy", "rolling_back", "failed"):
+        step(screen.conn, made, name, utc_text(screen.clock() - timedelta(days=days_ago)))
+    screen.conn.execute("UPDATE cards SET status = 'closed', release_day = '2026-02-10' WHERE id = ?", (card.id,))
+
+
+def test_a_closed_card_that_left_the_application_broken_still_asks_for_help(screen):
+    broken(screen, days_ago=2)
+    page = screen.page()
+    assert "needs your help" in page and present_step(section(page, "running")) == ("stopped", "Release")
+
+
+def test_an_old_failure_of_a_closed_card_is_no_longer_recalled(screen):
+    broken(screen, days_ago=20)
+    page = screen.page()
+    assert "needs your help" not in page and 'id="running"' not in page
+
+
+def test_a_rejected_change_with_the_workshop_switched_off_is_left_to_the_owner(tmp_path):
+    screen = Screen(tmp_path, settings(apps=(app_settings("demo-shop", "Demo shop"),))).sign_in()
+    card = screen.card()
+    screen.approve(card)
+    order(screen.conn, card.id, ready(screen, card, screen.clock() - timedelta(hours=9)), "reject",
+          utc_text(screen.clock()))
+    part = section(screen.page(), "running")
+    assert present_step(part) == ("stopped", "Fix") and "has to be fixed by hand" in part
+
+
+@pytest.mark.parametrize("code, expected", [("stale", ("", "Fix")), ("closed_path", ("stopped", "Fix"))])
+def test_a_change_that_cannot_go_out_stops_only_when_a_new_one_would_not_help(screen, code, expected):
+    card = screen.card()
+    screen.approve(card)
+    made = ready(screen, card, screen.clock() - timedelta(hours=9))
+    written(screen, card)
+    insert(screen.conn, "release_tries", change_id=made, code=code, last_order=0, tried_at=utc_text(screen.clock()))
+    part = section(screen.page(), "running")
+    assert present_step(part) == expected
+    assert ("settings close for changes" in part) == (code == "closed_path")
 
 
 def test_a_release_by_hand_after_a_failed_one_counts(screen):

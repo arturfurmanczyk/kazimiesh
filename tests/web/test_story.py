@@ -76,6 +76,14 @@ def test_the_automation_has_its_sentences(screen, data):
     assert said.endswith("switched on") == data["on"]
 
 
+@pytest.mark.parametrize("failure, words", [("no_data", "no data to check yet"), ("model_unavailable", "did not finish"),
+                                            (None, "Problems checked: 0")])
+def test_a_new_application_is_not_a_diagnosis_that_failed(screen, failure, words):
+    event = SimpleNamespace(kind=Kind.DIAGNOSIS, card_id=None,
+                            data={"problems": 0, "cards": 0, "cost_usd": 0.0, "failure": failure})
+    assert words in story.sentence(panel_of(screen), "en", event)
+
+
 def test_an_entry_names_the_application_and_the_card_unless_the_page_does(screen):
     card = screen.card(cause="The search has no guard. It breaks.")
     panel = panel_of(screen)

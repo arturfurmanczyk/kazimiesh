@@ -74,6 +74,8 @@ def sentence(panel: Panel, language: str, event: Event) -> str:
             return say("quiet", nights=data["nights"], first=written_day(language, data["first"]),
                        last=written_day(language, data["last"]))
         case Kind.DIAGNOSIS:
+            if data["failure"] == "no_data":
+                return say("diagnosis_no_data")
             if data["failure"]:
                 return say("diagnosis_failed")
             return say("diagnosis", problems=data["problems"], cards=data["cards"],

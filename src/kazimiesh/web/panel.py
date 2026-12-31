@@ -152,8 +152,6 @@ class Panel:
             return Place("decision", "turn")
         if card.status in (CardStatus.LATER, CardStatus.REJECTED):
             return Place("decision", "stopped")
-        if card.status == CardStatus.CLOSED:
-            return Place("done", "run")
         if self.waits(card):
             return Place("release", "turn")
         work = self.desk.work(card) if self.desk else None
@@ -164,6 +162,8 @@ class Panel:
             # followed a failed one leaves no healthy step, and then the card is right.
             if not released or any(step == ReleaseStep.HEALTHY for step, _ in newest.steps):
                 return Place("release", "stopped", "today.release_stopped")
+        if card.status == CardStatus.CLOSED:
+            return Place("done", "run")
         if card.status == CardStatus.MEASURING:
             return Place("measure", "run")
         if released or (newest is not None and not newest.over):
@@ -171,9 +171,14 @@ class Panel:
         if work is not None and work.state == "stopped":
             return Place("fix", "stopped", f"repair.{work.reason}")
         # The workshop writes again by itself only after a change that main has overtaken.
-        if work is not None and work.state == "ready" and newest is not None and not newest.outdated:
+        if newest is not None and work.state in ("ready", "off"):
             step = "release" if newest.last_step == ReleaseStep.ROLLED_BACK else "fix"
-            return Place(step, "stopped", "today.change_over")
+            if work.state == "off":
+                return Place(step, "stopped", "today.by_hand")
+            if not newest.outdated:
+                return Place(step, "stopped", "today.change_over")
+            if newest.code == "closed_path":
+                return Place(step, "stopped", "code.closed_path")
         return Place("fix", "run")
 
     def app_ids(self, every: list[Card]) -> list[str]:

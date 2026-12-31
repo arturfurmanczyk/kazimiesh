@@ -18,6 +18,8 @@ from kazimiesh.web.titles import Title, title
 _DAYS = 3  # of the history
 _EVENTS = 300  # more than three days ever hold
 _UNDER_WAY = (CardStatus.IN_REPAIR, CardStatus.MEASURING)
+# A closed card has nothing left to press here, so its failed release is recalled only for some time.
+_RECALLED = timedelta(days=14)
 
 
 def add(app: FastAPI, panel: Panel) -> None:
@@ -29,7 +31,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         waiting = [_shown(panel, language, card) for card in _by_age(every) if panel.waits(card)]
         # A finished change is one answer away from the application, so it goes first.
         waiting.sort(key=lambda item: item["finished"] is None)
-        running = [card for card in every if card.status in _UNDER_WAY and not panel.waits(card)]
+        running = [card for card in every if card.status in _UNDER_WAY and not panel.waits(card) or _left_broken(panel, card)]
         placed = [_shown(panel, language, card) | panel.place_of(card)._asdict() for card in reversed(_by_age(running))]
         placed.sort(key=lambda item: item["why"] is None)  # what needs help first
         shared = {
@@ -57,6 +59,14 @@ def add(app: FastAPI, panel: Panel) -> None:
             spent=panel.money(language, projects.spent_usd(now)),
             limit=panel.money(language, projects.settings.monthly_limit_usd),
         )
+
+
+def _left_broken(panel: Panel, card: Card) -> bool:
+    """Whether the card closed, as when a fix made things worse, but taking the fix back has just failed."""
+    if card.status != CardStatus.CLOSED or panel.place_of(card).why is None:
+        return False
+    _, failed_at = panel.desk.work(card).changes[0].steps[-1]
+    return panel.clock() - failed_at < _RECALLED
 
 
 def _by_age(cards: list[Card]) -> list[Card]:
