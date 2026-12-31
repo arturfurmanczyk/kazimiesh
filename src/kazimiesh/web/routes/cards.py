@@ -54,23 +54,28 @@ def place_of(panel: Panel, card: Card) -> tuple[str, str]:
         return "decision", "turn"
     if card.status in (CardStatus.LATER, CardStatus.REJECTED):
         return "decision", "stopped"
-    if card.status == CardStatus.MEASURING:
-        return "measure", "run"
     if card.status == CardStatus.CLOSED:
         return "done", "run"
     if panel.waits(card):
         return "release", "turn"
     work = panel.desk.work(card) if panel.desk else None
     newest = work.changes[0] if work and work.changes else None
-    if card.release_version or card.release_day:
-        # A rollback that failed leaves the day of the release on the card.
-        failed = newest is not None and newest.last_step == ReleaseStep.FAILED
-        return "release", "stopped" if failed else "run"
+    released = bool(card.release_version or card.release_day)
+    # A rollback that failed leaves the day of the release on the card, also while it is measured. A release
+    # by hand after one that failed leaves no healthy step, and then what the card says is right.
+    if (newest is not None and newest.last_step == ReleaseStep.FAILED
+            and (not released or any(step == ReleaseStep.HEALTHY for step, _ in newest.steps))):
+        return "release", "stopped"
+    if card.status == CardStatus.MEASURING:
+        return "measure", "run"
+    if released:
+        return "release", "run"
     if work is None or work.state in ("waiting", "working", "later"):
         return "fix", "run"
     if newest is not None and newest.steps:
-        over = newest.last_step in (ReleaseStep.FAILED, ReleaseStep.ROLLED_BACK)
-        return "release", "stopped" if over else "run"
+        return "release", "stopped" if newest.last_step == ReleaseStep.ROLLED_BACK else "run"
+    if newest is not None and newest.outdated and work.state == "ready":
+        return "fix", "run"  # main has overtaken the change, and the workshop writes it again by itself
     if newest is None or newest.over:
         return "fix", "stopped" if work.state != "off" or newest is not None else "run"
     return "release", "run"
