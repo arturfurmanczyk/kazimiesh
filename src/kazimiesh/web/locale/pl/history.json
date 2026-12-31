@@ -1,5 +1,12 @@
 {
   "history.title": "Historia",
   "history.intro": "Co znalazł Kazimiesh, jakie były Twoje decyzje i co z tego wyszło.",
-  "history.soon": "Tu stanie wspólna historia wszystkich projektów. Na razie pobrania, przebiegi i karty są na stronie każdego projektu."
+  "history.filter": "Projekt",
+  "history.all": "Wszystkie projekty",
+  "history.older": "Starsze",
+  "history.newest": "Wróć do najnowszych",
+  "history.pages": "Strony historii",
+  "history.empty": "Jeszcze nic się nie wydarzyło. Pierwsze zdarzenia pojawią się tu po najbliższej nocy.",
+  "history.empty_project": "W tym projekcie jeszcze nic się nie wydarzyło.",
+  "history.no_projects": "W tym panelu nie ma podłączonych aplikacji, więc nie ma też historii."
 }

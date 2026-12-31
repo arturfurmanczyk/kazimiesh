@@ -1,27 +1,46 @@
 {% extends "base.html" %}
-{% block title %}{{ t("home.title") }}{% endblock %}
-{% block width %}narrow{% endblock %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ t("nav.today") }}{% endblock %}
 {% block content %}
-<h1>{{ t("home.title") }}</h1>
-{% if nothing_waits %}<p>{{ t("list.nothing") }}</p>{% endif %}
-<ul class="cards" id="projects">
-  {% for project in projects %}
-  <li id="app-{{ project.id }}"{% if project.waiting %} class="waiting"{% endif %}>
-    <div class="project">
-      <h2><a href="/projects/{{ project.id }}">{{ project.name }}</a></h2>
-      {% include "summary.html" %}
-    </div>
-  </li>
-  {% endfor %}
-</ul>
-<p><small>{{ t("home.month", spent=spent, limit=limit) }}</small></p>
-<details>
-  <summary>{{ t("add.title") }}</summary>
-  <ol class="steps">
-    <li>{{ t("add.entry") }}</li>
-    <li>{{ t("add.server") }}</li>
-    <li>{{ t("add.code") }}</li>
-    <li>{{ t("add.restart") }}</li>
-  </ol>
-</details>
+<h1>{{ headline }}</h1>
+{% if next_diagnosis and not waiting %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
+{% include "today_cards.html" %}
+<section>
+  <header><h2>{{ t("home.title") }}</h2>{% if projects %}<span class="soft">{{ t("today.chart") }}</span>{% endif %}</header>
+  <ul class="rows apps" id="projects">
+    {% for project in projects %}
+    <li id="app-{{ project.id }}">
+      <div>
+        <a class="title" href="/projects/{{ project.id }}">{{ project.name }}</a>
+        {% if project.settings is none %}<small>{{ t("today.gone") }}</small>{% endif %}
+        {% if project.paused_at %}<small>{{ t("today.paused_since", moment=project.paused_at) }}</small>{% endif %}
+        {% if project.failed_at %}<small class="failed">{{ t("today.failed", moment=project.failed_at, reason=project.failed_reason) }}</small>{% endif %}
+        {% if project.good %}<small>{{ t("today.last_data", moment=project.good_at) }}{% if project.good.version %}, <span class="version">{{ t("today.version", version=project.good.version) }}</span>{% endif %}</small>
+        {% elif project.settings %}<small>{{ t("today.no_data", hour=project.night) }}</small>{% endif %}
+        {% if project.own_limit %}<small>{{ t("today.cost_own", amount=project.cost, limit=project.own_limit) }}</small>{% endif %}
+      </div>
+      {{ project.chart }}
+      <span class="soft">{% if project.yesterday is not none %}{{ t("today.yesterday", count=project.yesterday) }}{% endif %}</span>
+      <div class="tags">
+        {% if project.waiting %}{{ ui.tag(t("today.state.waiting"), "turn") }}{% endif %}
+        {% if project.state %}{{ ui.tag(t("today.state." ~ project.state), {"good": "good", "failed": "bad", "running": "run"}.get(project.state, "")) }}{% endif %}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="soft">{{ t("home.month", spent=spent, limit=limit) }}</p>
+  <details{% if not projects %} open{% endif %}>
+    <summary>{{ t("add.title") }}</summary>
+    <ol class="steps">
+      <li>{{ t("add.entry") }}</li>
+      <li>{{ t("add.server") }}</li>
+      <li>{{ t("add.code") }}</li>
+      <li>{{ t("add.restart") }}</li>
+    </ol>
+  </details>
+</section>
+<section id="recent">
+  <header><h2>{{ t("today.recent") }}</h2><a href="/history">{{ t("today.whole_history") }}</a></header>
+  {% if days %}{{ ui.timeline(days) }}{% else %}<p class="soft">{{ t("today.no_history") }}</p>{% endif %}
+</section>
 {% endblock %}

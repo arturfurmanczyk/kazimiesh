@@ -213,11 +213,11 @@ def test_every_code_has_a_text_in_both_languages():
 
 def test_a_finished_change_stands_first_in_the_list_until_it_is_answered(real):
     listed = real.client.get("/").text
-    assert "Finished changes waiting for you (1)" in listed and f'href="{URL}"' in listed and "Nothing waits" not in listed
+    assert "Finished change" in listed and "One card waits" in listed and f'href="{URL}"' in listed and "Nothing waits" not in listed
     assert "A finished change waits for you" in real.client.get("/cards/1").text
     real.decide("approve")
     listed = real.client.get("/").text
-    assert "Finished changes" not in listed and "Nothing waits" in listed and 'href="/cards/1"' in listed
+    assert "Finished change" not in listed and "Nothing waits" in listed and 'href="/cards/1"' in listed
 
 
 def test_the_owner_is_not_asked_for_a_version_of_what_the_workshop_releases(real):

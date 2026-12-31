@@ -1,1 +1,12 @@
 /* The history of all applications. */
+.area-history h1 { margin-bottom: .5rem; }
+.area-history h1 + p { margin: 0; }
+.area-history .filter { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0 2.25rem; }
+.area-history .filter a { display: flex; align-items: center; min-height: 2.75rem; padding: .2rem 1rem; border: 1px solid var(--field); border-radius: 99px; background: var(--paper); text-decoration: none; }
+.area-history .filter a:hover { background: var(--hover); }
+.area-history .filter a:focus-visible { border-radius: 99px; }
+.area-history .filter [aria-current] { border-color: var(--act); background: var(--act); color: var(--on-act); font-weight: 600; }
+.area-history .pages { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; }
+.area-history .pages a:not(.button) { padding: .6rem 0; }
+/* Inside a line, so the padding makes the link easier to press and moves nothing. */
+.area-history .day a { padding: .25rem 0; }

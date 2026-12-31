@@ -1,8 +1,21 @@
+{# The home page of a panel that knows only cards, without the applications they come from. #}
 {% extends "base.html" %}
-{% block title %}{{ t("list.title") }}{% endblock %}
-{% block width %}narrow{% endblock %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ t("nav.today") }}{% endblock %}
 {% block content %}
-<h1>{{ t("list.title") }}</h1>
-{% if nothing_waits %}<p>{{ t("list.nothing") }}</p>{% endif %}
-{% include "cards.html" %}
+<h1>{{ headline }}</h1>
+{% include "today_cards.html" %}
+{% if others %}
+<section id="others">
+  <h2>{{ t("today.others") }}</h2>
+  <ul class="rows">
+    {% for item in others %}
+    {% call ui.row(item.title.text, "/cards/" ~ item.card.id, t("today.card_of", app=item.app, id=item.card.id)) %}
+    {% if item.record.result %}{{ ui.tag(t("verdict." ~ item.record.result.verdict), {"helped": "good", "worse": "bad"}.get(item.record.result.verdict, "")) }}
+    {% else %}{{ ui.tag(t("status." ~ item.card.status)) }}{% endif %}
+    {% endcall %}
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
 {% endblock %}
