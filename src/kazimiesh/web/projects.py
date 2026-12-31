@@ -9,6 +9,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from kazimiesh.cards.store import SqliteCards, load_problem
 from kazimiesh.changes.automation import Automation, State
@@ -171,7 +172,8 @@ class Projects:
 
     def _reasons(self, app_id: str, problems: list[Problem], now: datetime) -> list[Waiting]:
         slot = latest_slot("week", self.settings, now)
-        following = (slot + timedelta(days=7)).date()
+        zone = ZoneInfo(self.settings.time_zone)  # the page shows the hour of the same run in it
+        following = (slot + timedelta(days=7)).astimezone(zone).date()
         over_budget = self._budget.spent(now) >= self.settings.monthly_limit_usd * 1_000_000
         app = self._apps[app_id]
         over_own = app.own and self._budget.spent(now, app_id) >= own.LIMIT_USD * 1_000_000
@@ -193,7 +195,7 @@ class Projects:
             elif no_place:
                 found.append(Waiting(problem, "own_card" if app.own else "cards_full"))
             elif called and problem.id not in cut_off and not self._card_since(problem.id, called):
-                found.append(Waiting(problem, "resting", (called + timedelta(days=PAUSE_DAYS)).date()))
+                found.append(Waiting(problem, "resting", (called + timedelta(days=PAUSE_DAYS)).astimezone(zone).date()))
             elif len(taken) >= most and problem.id not in taken:
                 found.append(Waiting(problem, "week_full", following))
             else:

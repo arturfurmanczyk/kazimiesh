@@ -63,3 +63,11 @@ def test_summer_time_is_that_of_the_next_run(tmp_path):
     screen.sign_in()
     shown = common_settings(screen.page("/projects/demo-shop"))
     assert "04:30" in shown and "07:00" in shown
+
+
+def test_the_queue_names_the_day_of_the_next_diagnosis_in_the_zone(tmp_path):
+    screen = opened(tmp_path, time_zone="Europe/Warsaw", diagnosis_at=time(23, 30))
+    screen.fetched()
+    screen.problem(state="queued")
+    screen.queue.refresh("demo-shop", screen.clock().date())
+    assert "Waits for the diagnosis on 2026-03-17" in screen.page("/projects/demo-shop")
