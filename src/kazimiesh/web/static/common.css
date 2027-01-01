@@ -59,7 +59,8 @@ code { display: block; margin: .25rem 0; font: .875rem/1.5 ui-monospace, Consola
 .unseen { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* The frame */
-.skip { position: absolute; left: -999rem; z-index: 3; padding: .75rem 1rem; background: var(--turn); color: var(--on-turn); }
+/* Above the bar of a narrow screen, which would cover it. */
+.skip { position: absolute; left: -999rem; z-index: 6; padding: .75rem 1rem; background: var(--turn); color: var(--on-turn); }
 .skip:focus { left: .5rem; top: .5rem; }
 .demo { margin: 0; padding: .4rem 1rem; background: var(--turn-wash); color: var(--ink); font-size: .875rem; font-weight: 600; text-align: center; }
 .shell { flex: 1; display: grid; grid-template-columns: 15rem minmax(0, 1fr); }
@@ -156,7 +157,7 @@ progress::-moz-progress-bar { background: var(--ink); }
 .tag.turn { background: var(--turn); color: var(--on-turn); }
 
 /* sheet */
-.sheet, .box, .panel, .rows, .history, .numbers, dl { border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+.sheet, .panel, .rows, .numbers, dl { border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 .sheet { padding: 1.5rem; }
 .sheet > h2:first-child { margin-top: 0; }
 .sheet > :last-child { margin-bottom: 0; }
@@ -239,7 +240,7 @@ progress::-moz-progress-bar { background: var(--ink); }
 .notice { padding: .75rem 1rem; border-radius: 4px; background: var(--run-wash); font-weight: 600; }
 .warning { margin: 1rem 0; padding: .5rem 1rem; border-radius: 4px; background: var(--bad-wash); color: var(--bad); font-weight: 600; }
 .warning p, .warning ul { margin: .25rem 0; }
-.box, .panel { padding: 1.5rem; }
+.panel { padding: 1.5rem; }
 .panel { margin-top: 1.5rem; }
 .panel > h2:first-child { margin-top: 0; }
 .panel form { margin-bottom: 1rem; }
@@ -251,15 +252,11 @@ dd { margin: 0 0 .75rem; }
 .risk-high { color: var(--bad); font-weight: 650; }
 .numbers { width: 100%; border-collapse: separate; border-spacing: 0; }
 .numbers th, .numbers td { padding: .6rem 1rem; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
-.numbers tr:last-child > * { border-bottom: 0; }
+.numbers tbody tr:last-child > * { border-bottom: 0; }
 .numbers th { font-weight: 400; }
 .numbers td { font-weight: 600; }
 .numbers thead th { border-bottom-color: var(--field); color: var(--soft); font-size: .8125rem; font-weight: 550; }
 .numbers .group th { padding-top: 1.25rem; color: var(--soft); font-weight: 650; }
-.history { margin: 0; padding: 0; list-style: none; overflow: hidden; }
-.history > li + li { border-top: 1px solid var(--line); }
-.history li { padding: .75rem 1.25rem; }
-.history p { margin: .25rem 0; }
 .steps { margin: 0; padding-left: 1.5rem; }
 .steps li { margin-bottom: .5rem; }
 

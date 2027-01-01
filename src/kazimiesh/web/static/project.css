@@ -30,7 +30,7 @@
 /* The other lists are real tables. */
 .area-project .list { width: 100%; border: 1px solid var(--line); border-radius: 6px; border-collapse: separate; border-spacing: 0; background: var(--paper); text-align: left; }
 .area-project .list th, .area-project .list td { padding: .65rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; font-weight: 400; }
-.area-project .list tr:last-child > * { border-bottom: 0; }
+.area-project .list tbody tr:last-child > * { border-bottom: 0; }
 .area-project .list thead th { border-bottom: 1px solid var(--field); color: var(--soft); font-size: .8125rem; font-weight: 550; }
 .area-project .list .right { text-align: right; }
 .area-project .list tbody th { font-weight: 600; }
@@ -67,7 +67,7 @@
   /* The numbers of these tabs are what the owner came for: the chart is on the first tab. */
   .area-project .aside { display: none; }
   .area-project .sheet { padding: 1rem; }
-  /* A table becomes one block for each row, and each value carries the name of its column. */
+  /* A table becomes one block for each row, and a bare number carries the name of its column. */
   .area-project .list, .area-project .list tbody, .area-project .list tr, .area-project .list tbody th, .area-project .list td { display: block; }
   .area-project .list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .area-project .list tr { padding: .75rem 1rem; border-bottom: 1px solid var(--line); }

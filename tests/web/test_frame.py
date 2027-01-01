@@ -203,3 +203,9 @@ def test_the_language_of_the_sign_in_page_keeps_the_way_back(screen):
     screen.client.cookies.clear()
     page = screen.client.get("/history?app=demo-shop", follow_redirects=True).text
     assert re.findall(r'name="next" value="([^"]*)"', page) == ["/history?app=demo-shop"] * 2
+
+
+def test_the_way_past_the_menu_is_not_covered_by_the_bar(anonymous):
+    styles = anonymous.client.get("/static/style.css").text
+    skip, bar = (int(re.search(rule + r" \{[^}]*z-index: (\d+)", styles).group(1)) for rule in (r"\.skip", r"\.top"))
+    assert skip > bar
