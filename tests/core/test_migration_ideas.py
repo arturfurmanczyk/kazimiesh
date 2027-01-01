@@ -124,3 +124,51 @@ def test_a_conversion_that_would_lose_a_link_changes_nothing(tmp_path):
     with pytest.raises(DatabaseError, match="link"):
         connect(tmp_path / "p.db")
     assert before(tmp_path / "p.db") == state
+
+
+def many_ideas(path, ideas=300):
+    """A large database with ideas in every state an earlier version knew."""
+    filled(path, cards=400)
+    states = ("waiting", "draft", "open", "later", "talking", "rejected", "building", "measuring", "closed")
+    conn = sqlite3.connect(path)
+    for number in range(ideas):
+        state = states[number % len(states)]
+        conn.execute(
+            "INSERT INTO ideas (project, app_id, words, status, created_at, release_version)"
+            " VALUES ('demo', 'demo-shop', ?, ?, ?, ?)",
+            (f"invented {number}", state, TIME, "1.0" if state == "building" and number % 2 else None))
+    conn.commit()
+    conn.close()
+
+
+def test_drafts_open_and_ideas_given_as_a_file_wait_to_be_asked(tmp_path):
+    many_ideas(tmp_path / "p.db")
+    old = sqlite3.connect(tmp_path / "p.db")
+    statuses = dict(old.execute("SELECT id, status FROM ideas"))
+    old.close()
+    conn = connect(tmp_path / "p.db")
+    wanted = {number: "open" if status == "draft" else status for number, status in statuses.items()}
+    assert dict(conn.execute("SELECT id, status FROM ideas")) == wanted
+    marked = [row[0] for row in conn.execute(
+        "SELECT idea_id FROM automatic_decisions WHERE idea_id IS NOT NULL AND change_id IS NULL AND result = 'asked'"
+        " ORDER BY idea_id")]
+    assert marked == sorted(number for number, status in statuses.items() if status == "building") and marked
+    assert conn.execute("SELECT count(*) FROM changes").fetchone()[0] == 400
+    assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    conn.close()
+    again = connect(tmp_path / "p.db")  # a second start marks nothing twice
+    assert again.execute("SELECT count(*) FROM automatic_decisions WHERE idea_id IS NOT NULL").fetchone()[0] \
+        == len(marked)
+    again.close()
+
+
+def test_a_large_conversion_cut_off_near_its_end_leaves_the_old_database(tmp_path, monkeypatch):
+    many_ideas(tmp_path / "p.db")
+    state = before(tmp_path / "p.db")
+    script = db._read_sql("migrate_6_7.sql")
+    for end in ("PRAGMA legacy_alter_table = OFF;", "WHERE status = 'draft';", "WHERE status = 'building';"):
+        cut = script[:script.index(end) + len(end)]
+        monkeypatch.setattr(db, "_read_sql", lambda name: cut + "\nNOT SQL;\n")
+        with pytest.raises(sqlite3.OperationalError):
+            connect(tmp_path / "p.db")
+        assert before(tmp_path / "p.db") == state

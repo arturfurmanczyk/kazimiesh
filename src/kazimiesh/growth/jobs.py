@@ -22,13 +22,12 @@ from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeError, CodeReader, Hiding
 from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request
 from kazimiesh.growth.draft import Counts, DraftError, choices, draft_idea
-from kazimiesh.growth.measure import LAST_DAYS, DayValue, days_of, judge_idea, value_of
+from kazimiesh.growth.measure import BEFORE_DAYS, LAST_DAYS, DayValue, days_of, judge_idea, value_of
 from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import Idea, IdeaStatus, Judged, Measure, MeasureKind
 from kazimiesh.signals.store import SqliteSignals
 
 MOST_TRIES = 3  # at a draft; then the idea waits for the owner
-BEFORE_DAYS = 28  # as for the fix of a card
 _ASKED_AFTER = 28  # days after the release of an idea that has no measure
 _NOW_DAYS = 28  # days with data that a card shows as today
 AGAIN_AFTER = timedelta(hours=1)  # a try older than this is over, whatever became of it
@@ -107,7 +106,9 @@ def draft_next(settings: Settings, conn: sqlite3.Connection, model: Model, clock
         offered = _offered(conn, app, profile, now.astimezone(UTC).date())
         draft = draft_idea(idea, app, profile, offered, reader, paid, Budget.of(conn, settings, idea=idea), now,
                            language=settings.language)
-        _keep(idea.id, lambda: ideas.save_draft(idea.id, draft))
+        # A pause stops the build, so nothing is started that would only lie there.
+        builds = app.workshop.enabled and app.release.enabled and not app.own and not is_paused(conn, app.id)
+        _keep(idea.id, lambda: ideas.save_draft(idea.id, draft, alone=clock() if builds else None))
         _log.info("idea drafted: idea %d, app %s", idea.id, idea.app_id)
     except BudgetReached as error:
         # A try that paid for a call is already counted: a draft too dear for its limit must not be

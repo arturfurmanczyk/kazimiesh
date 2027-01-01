@@ -169,7 +169,7 @@ def test_a_new_idea_is_due_and_a_drafted_one_is_not(conn, settings, ideas):
     number = waiting(ideas)
     assert next_idea(conn, settings, NOW).id == number
     assert draft_next(settings, conn, Script(), Clock()) == number
-    assert ideas.get(number).status == IdeaStatus.DRAFT
+    assert ideas.get(number).status == IdeaStatus.OPEN
     assert next_idea(conn, settings, NOW) is None
     assert draft_next(settings, conn, Script(), Clock()) is None
 

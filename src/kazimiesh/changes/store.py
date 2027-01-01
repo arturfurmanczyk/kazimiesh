@@ -188,6 +188,11 @@ class SqliteChanges:
                 raise NotAllowed("the last change is still open")
             self._order(subject, None, Order.AGAIN, now)
 
+    def start_over(self, subject: Subject, now: datetime) -> None:
+        """Take the owner's word for a build, with a count of tries of its own. Within a transaction of the
+        caller."""
+        self._order(subject, None, Order.AGAIN, now)
+
     def last_again(self, subject: Subject | int) -> int:
         """The number of the newest order for another fix, or 0."""
         subject = Subject.of(subject)

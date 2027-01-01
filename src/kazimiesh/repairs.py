@@ -45,7 +45,7 @@ _KEEP_CLONES = timedelta(days=7)  # of changes that are over
 _PASSING = ("tester_unavailable", "tester_failed", "workshop_failed", "git_failed", "cost_not_written", "interrupted",
             "copy_unreadable")
 _LIMIT = "budget_reached"
-_SPENT = (_LIMIT, "own_budget_reached", "growth_budget_reached")  # nothing was wrong with the change
+SPENT = (_LIMIT, "own_budget_reached", "growth_budget_reached")  # nothing was wrong with the change
 _log = logging.getLogger(__name__)
 
 
@@ -58,7 +58,7 @@ class Repaired:
 
 def passes(reason: str) -> bool:
     """Say whether the workshop tries again by itself after this result."""
-    return (reason in _PASSING or reason in _SPENT
+    return (reason in _PASSING or reason in SPENT
             or (reason.startswith("model_") and reason != "model_context_window_exceeded"))
 
 
@@ -80,8 +80,9 @@ def next_build(conn: sqlite3.Connection, settings: Settings, now: datetime) -> I
     apps = {key: app for key, app in _workshop_apps(conn, settings).items() if app.release.enabled}
     if not apps:
         return None
-    for idea in SqliteIdeas(conn, settings).list(status=IdeaStatus.BUILDING):
-        if (idea.app_id in apps and idea.draft is not None and awaits_build(idea)
+    ideas = SqliteIdeas(conn, settings)
+    for idea in ideas.list(status=IdeaStatus.BUILDING):
+        if (idea.app_id in apps and idea.draft is not None and awaits_build(idea) and not ideas.held(idea.id)
                 and _waits(conn, Subject("idea", idea.id), apps[idea.app_id], now)):
             return idea
     return None
@@ -106,7 +107,7 @@ def runs_since_order(conn: sqlite3.Connection, subject: Subject | int) -> list[s
 
 
 def given_up(runs: list[sqlite3.Row]) -> bool:
-    return sum(run["reason"] not in _SPENT for run in runs) >= MOST_RUNS
+    return sum(run["reason"] not in SPENT for run in runs) >= MOST_RUNS
 
 
 def too_dear(conn: sqlite3.Connection, runs: list[sqlite3.Row], ending: tuple[int, str] | None = None) -> bool:
@@ -115,7 +116,7 @@ def too_dear(conn: sqlite3.Connection, runs: list[sqlite3.Row], ending: tuple[in
     found = 0
     for run in runs:
         reason = ending[1] if ending and run["id"] == ending[0] else run["reason"]
-        if reason in _SPENT and conn.execute(
+        if reason in SPENT and conn.execute(
                 "SELECT 1 FROM model_calls WHERE repair_id = ?", (run["id"],)).fetchone() is not None:
             found += 1
     return found >= MOST_TOO_DEAR
@@ -138,7 +139,7 @@ def _waits(conn: sqlite3.Connection, subject: Subject, app: AppSettings, now: da
     if last["finished_at"] is None:
         return True  # cut off: no other run is under way, or this one would hold the lock
     reason, ended = last["reason"], read_utc(last["finished_at"])
-    if subject.kind == "idea" and reason in _SPENT:
+    if subject.kind == "idea" and reason in SPENT:
         return ended.strftime("%Y-%m") != now.astimezone(UTC).strftime("%Y-%m")  # the limits of ideas are monthly
     if reason == _LIMIT:
         return now - ended >= _AFTER_LIMIT

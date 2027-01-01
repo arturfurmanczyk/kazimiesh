@@ -4,7 +4,7 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from fractions import Fraction
 from statistics import median
 from typing import Literal
@@ -18,6 +18,7 @@ from kazimiesh.signals.store import load_window
 MIN_WHOLE = 100  # entries into the first step, in each of the two periods
 MIN_DAYS = 7  # days with data before the change, and as many after it
 LAST_DAYS = 60  # after so long there is a verdict, whatever there is to go on
+BEFORE_DAYS = 28  # as for the fix of a card
 _WORSE = Fraction(3, 2)
 _USES = (MeasureKind.ACTION_USE, MeasureKind.OPERATION_USE)
 
@@ -71,6 +72,14 @@ def _operation(conn: sqlite3.Connection, app_id: str, operation: str, first: dat
         counts[row["day"]] += row["count"]
     # Only days whose export reports successful calls at all.
     return [DayValue(day, counts[day.isoformat()], None) for day in window.days if day in window.known]
+
+
+def too_few_entries(conn: sqlite3.Connection, app_id: str, measure: Measure, today: date) -> int | None:
+    """The entries of a share of a path before a release of today, when they are too few to judge by."""
+    if measure.kind != MeasureKind.STEP_SHARE:
+        return None
+    whole = _whole(days_of(conn, app_id, measure, today - timedelta(days=BEFORE_DAYS), today - timedelta(days=1)))
+    return None if whole >= MIN_WHOLE else whole
 
 
 def value_of(kind: MeasureKind, days: Sequence[DayValue]) -> float | None:

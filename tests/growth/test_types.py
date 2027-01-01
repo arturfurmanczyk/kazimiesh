@@ -23,12 +23,11 @@ def test_the_kind_sets_the_size_and_the_model_can_only_raise_it():
 
 
 ALLOWED = {
-    "waiting": {"draft", "open", "rejected"},
-    "draft": {"open", "rejected"},
+    "waiting": {"open", "rejected"},
     "open": {"building", "talking", "later", "rejected"},
     "later": {"open"},
     "talking": {"building", "later", "rejected"},
-    "building": {"measuring", "rejected"},
+    "building": {"talking", "measuring", "rejected"},
     "measuring": {"closed"},
     "rejected": set(),
     "closed": set(),

@@ -13,7 +13,6 @@ from kazimiesh.core.words import say
 
 class IdeaStatus(StrEnum):
     WAITING = "waiting"
-    DRAFT = "draft"
     OPEN = "open"
     LATER = "later"
     TALKING = "talking"
@@ -138,12 +137,11 @@ def size_of(change: ChangeKind, larger: bool) -> Size:
 
 
 _MOVES: dict[IdeaStatus, frozenset[IdeaStatus]] = {
-    IdeaStatus.WAITING: frozenset({IdeaStatus.DRAFT, IdeaStatus.OPEN, IdeaStatus.REJECTED}),
-    IdeaStatus.DRAFT: frozenset({IdeaStatus.OPEN, IdeaStatus.REJECTED}),
+    IdeaStatus.WAITING: frozenset({IdeaStatus.OPEN, IdeaStatus.REJECTED}),
     IdeaStatus.OPEN: frozenset({IdeaStatus.BUILDING, IdeaStatus.TALKING, IdeaStatus.LATER, IdeaStatus.REJECTED}),
     IdeaStatus.LATER: frozenset({IdeaStatus.OPEN}),
     IdeaStatus.TALKING: frozenset({IdeaStatus.BUILDING, IdeaStatus.LATER, IdeaStatus.REJECTED}),
-    IdeaStatus.BUILDING: frozenset({IdeaStatus.MEASURING, IdeaStatus.REJECTED}),
+    IdeaStatus.BUILDING: frozenset({IdeaStatus.TALKING, IdeaStatus.MEASURING, IdeaStatus.REJECTED}),
     IdeaStatus.MEASURING: frozenset({IdeaStatus.CLOSED}),
 }
 
@@ -153,6 +151,15 @@ def move_idea(current: IdeaStatus, target: IdeaStatus) -> IdeaStatus:
     if target not in _MOVES.get(current, frozenset()):
         raise NotAllowed(f"cannot move an idea from {current} to {target}")
     return target
+
+
+_SMALL_CHANGES = (ChangeKind.TEXT, ChangeKind.LINK, ChangeKind.LAYOUT)
+
+
+def starts_alone(draft: IdeaDraft) -> bool:
+    """Small enough to be built without a yes: the owner wrote the idea, and it can be taken back."""
+    return (draft.change in _SMALL_CHANGES and draft.size == Size.MEDIUM and draft.risk == Risk.LOW
+            and bool(named_files(draft)))
 
 
 def awaits_build(idea: Idea) -> bool:

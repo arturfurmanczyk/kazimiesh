@@ -115,3 +115,11 @@ CREATE TRIGGER automatic_decisions_no_delete BEFORE DELETE ON automatic_decision
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;
 
 PRAGMA legacy_alter_table = OFF;
+
+-- A card of an idea waits for its decision at once: there is no draft to check any more.
+UPDATE ideas SET status = 'open' WHERE status = 'draft';
+
+-- An idea in building was given to the owner as a file. It is not built as well until the owner asks.
+INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)
+    SELECT app_id, id, 'asked', '{"built_by_hand": true}', 'conversion', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+    FROM ideas WHERE status = 'building';

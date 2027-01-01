@@ -5,6 +5,7 @@ idea once."""
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import sqlite3
@@ -12,14 +13,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
+from kazimiesh.changes.messages import IDEA_STARTED, Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import Subject
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.settings import Settings
 from kazimiesh.core.types import NotAllowed, Risk, Verdict, owner_note
+from kazimiesh.core.version import engine_version
+from kazimiesh.growth.measure import too_few_entries
 from kazimiesh.growth.types import (
     WORDS_LIMIT, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Judged, Size, Stage, draft_from_json,
-    draft_to_json, move_idea,
+    draft_to_json, move_idea, starts_alone,
 )
 
 LATER_DAYS = 30
@@ -89,36 +93,79 @@ class SqliteIdeas:
         # One damaged row must not take every page that lists ideas with it.
         return [idea for row in rows if (idea := _readable(row)) is not None]
 
-    def save_draft(self, idea_id: int, draft: IdeaDraft) -> Idea:
-        """Keep the card the model wrote; the owner has not looked at it yet."""
-        return self._card(idea_id, draft, IdeaStatus.DRAFT, (IdeaStatus.WAITING,))
+    def save_draft(self, idea_id: int, draft: IdeaDraft, *, alone: datetime | None = None) -> Idea:
+        """Keep the card the model wrote; it waits for the owner's decision.
+
+        `alone`: the present moment, when the application lets a small idea start without that decision.
+        The card, the start, the note that the rules decided and the message are then written together."""
+        with transaction(self._conn):
+            card = self._card(idea_id, draft, (IdeaStatus.WAITING,))
+            if alone is not None and starts_alone(card):
+                self._start_alone(idea_id, alone)
+        return self._idea(idea_id)
 
     def publish(self, idea_id: int, draft: IdeaDraft, *, shown: IdeaStatus | None = None) -> Idea:
         """Keep the card as the owner has it, whether the model wrote one or not. `shown` as in `decide`."""
-        return self._card(idea_id, draft, IdeaStatus.OPEN, (IdeaStatus.WAITING, IdeaStatus.DRAFT), shown)
+        with transaction(self._conn):
+            self._card(idea_id, draft, (IdeaStatus.WAITING, IdeaStatus.OPEN), shown)
+        return self._idea(idea_id)
 
     def _card(
-        self, idea_id: int, draft: IdeaDraft, target: IdeaStatus, sources: tuple[IdeaStatus, ...],
-        shown: IdeaStatus | None = None,
-    ) -> Idea:
-        with transaction(self._conn):
-            idea = self._idea(idea_id)
-            status = idea.status
-            # The table of moves also leads from `later` to `open`, and that is not a new card.
-            if status not in sources:
-                raise NotAllowed("this idea has its card")
-            if shown is not None and shown != status:
-                raise NotAllowed("the idea has changed since the form was drawn")
-            # Another process may have drafted since the caller read the idea. What it found stays.
-            if idea.draft is not None:
-                draft = replace(draft, risk=max(draft.risk, idea.draft.risk, key=_RISKS.index),
-                                size=max(draft.size, idea.draft.size, key=_SIZES.index))
-            text = draft_to_json(draft)
-            self._conn.execute(
-                "UPDATE ideas SET status = ?, draft = ?, failure = NULL WHERE id = ?",
-                (move_idea(status, target), text, idea_id),
-            )
-        return self._idea(idea_id)
+        self, idea_id: int, draft: IdeaDraft, sources: tuple[IdeaStatus, ...], shown: IdeaStatus | None = None,
+    ) -> IdeaDraft:
+        """Within a transaction of the caller; give the card as it is kept."""
+        idea = self._idea(idea_id)
+        status = idea.status
+        # The table of moves also leads from `later` to `open`, and that is not a new card.
+        if status not in sources:
+            raise NotAllowed("this idea has its card")
+        if shown is not None and shown != status:
+            raise NotAllowed("the idea has changed since the form was drawn")
+        # Another process may have drafted since the caller read the idea. What it found stays.
+        if idea.draft is not None:
+            draft = replace(draft, risk=max(draft.risk, idea.draft.risk, key=_RISKS.index),
+                            size=max(draft.size, idea.draft.size, key=_SIZES.index))
+        self._conn.execute(
+            "UPDATE ideas SET status = ?, draft = ?, failure = NULL WHERE id = ?",
+            (status if status == IdeaStatus.OPEN else move_idea(status, IdeaStatus.OPEN), draft_to_json(draft),
+             idea_id),
+        )
+        return draft
+
+    def _start_alone(self, idea_id: int, now: datetime) -> None:
+        idea = self._idea(idea_id)
+        self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?",
+                           (move_idea(idea.status, IdeaStatus.BUILDING), Stage.BUILD, idea_id))
+        self._conn.execute(
+            "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
+            " VALUES (?, ?, 'passed', ?, ?, ?)",
+            (idea.app_id, idea_id, json.dumps({"small_idea": True}), engine_version(), utc_text(now)))
+        Messages(self._conn, lambda: now).add(f"idea {idea_id}", Subject("idea", idea_id), IDEA_STARTED)
+
+    def entries_too_few(self, idea: Idea, today: date) -> int | None:
+        """How many entries there were before today, when the card's measure cannot be judged by them."""
+        expected = idea.draft and idea.draft.expected
+        return too_few_entries(self._conn, idea.app_id, expected.measure, today) if expected else None
+
+    def started_alone(self, idea_id: int) -> bool:
+        return self._ruled(idea_id, "passed")
+
+    def held(self, idea_id: int) -> bool:
+        """The owner was given a file for it before the service built ideas itself, and has not asked for
+        that since. It must not be built by both."""
+        return self._ruled(idea_id, "asked") and not SqliteChanges(self._conn).last_again(Subject("idea", idea_id))
+
+    def _ruled(self, idea_id: int, result: str) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL AND result = ?",
+            (idea_id, result)).fetchone() is not None
+
+    def _built_anew(self, idea_id: int, now: datetime) -> None:
+        """An idea that comes back from a talk starts over: what was tried before does not count."""
+        subject = Subject("idea", idea_id)
+        changes = SqliteChanges(self._conn)
+        if changes.last_repair(subject) is not None:
+            changes.start_over(subject, now)
 
     def decide(
         self, idea_id: int, decision: IdeaDecision, now: datetime,
@@ -144,9 +191,11 @@ class SqliteIdeas:
             if shown is not None and shown != idea.status:
                 raise NotAllowed("the idea has changed since the form was drawn")
             status = move_idea(idea.status, target)
-            if decision == IdeaDecision.NO and idea.status == IdeaStatus.BUILDING:
-                # The no reaches a change that is going out, in the same transaction as the idea.
+            if decision in (IdeaDecision.NO, IdeaDecision.TALK) and idea.status == IdeaStatus.BUILDING:
+                # It reaches a change that is going out, in the same transaction as the idea.
                 SqliteChanges(self._conn).refuse(Subject("idea", idea_id), now)
+            if status == IdeaStatus.BUILDING:
+                self._built_anew(idea_id, now)
             self._conn.execute(
                 "UPDATE ideas SET status = ?, stage = ?, hidden_until = ? WHERE id = ?",
                 (status, stage, hidden, idea_id),
@@ -157,7 +206,8 @@ class SqliteIdeas:
             )
         return self._idea(idea_id)
 
-    def set_stage(self, idea_id: int, stage: Stage, *, shown: Stage | None = None) -> Idea:
+    def set_stage(self, idea_id: int, stage: Stage, *, shown: Stage | None = None,
+                  now: datetime | None = None) -> Idea:
         """Mark how far a talked over idea is; the last stage starts the building. `shown` as in `decide`."""
         with transaction(self._conn):
             idea = self._idea(idea_id)
@@ -168,6 +218,7 @@ class SqliteIdeas:
                 raise NotAllowed("the idea has changed since the form was drawn")
             if stage == Stage.BUILD:
                 status = move_idea(status, IdeaStatus.BUILDING)
+                self._built_anew(idea_id, now or datetime.now(UTC))
             self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?", (status, stage, idea_id))
         return self._idea(idea_id)
 

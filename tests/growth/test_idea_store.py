@@ -81,13 +81,14 @@ def test_ideas_are_listed_by_project_and_status(ideas):
     assert ideas.list(project="other") == []
 
 
-def test_the_model_drafts_and_the_owner_publishes(ideas):
+def test_the_card_of_the_model_waits_for_a_decision_and_the_owner_may_correct_it(ideas):
     number = waiting(ideas)
-    assert ideas.save_draft(number, DRAFT).status == IdeaStatus.DRAFT
+    assert ideas.save_draft(number, DRAFT).status == IdeaStatus.OPEN
     assert ideas.get(number).draft == DRAFT
     with pytest.raises(NotAllowed):
         ideas.save_draft(number, LARGE)
     assert ideas.publish(number, LARGE).draft == LARGE
+    ideas.decide(number, IdeaDecision.YES, NOW)
     with pytest.raises(NotAllowed):
         ideas.publish(number, DRAFT)
 
