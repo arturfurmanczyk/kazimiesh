@@ -24,35 +24,35 @@
 </section>
 {% endif %}
 
-<section id="settings">
+<section id="settings" class="sheet">
   <h2>{{ t("settings.title") }}</h2>
   <p><small>{{ t("settings.hint") }}</small></p>
   {% if project.settings %}
   {% set app = project.settings %}
-  <table class="numbers"><tbody>
-    <tr><th scope="row">{{ t("settings.id") }}</th><td>{{ app.id }}</td></tr>
-    <tr><th scope="row">{{ t("settings.writing") }}</th><td>{{ t("settings.on" if app.workshop.enabled else "settings.off") }}</td></tr>
-    <tr><th scope="row">{{ t("settings.releasing") }}</th><td>{{ t("settings.on" if app.release.enabled else "settings.off") }}</td></tr>
-    {% if app.release.window %}<tr><th scope="row">{{ t("settings.window") }}</th><td>{{ app.release.window[0].strftime("%H:%M") }}–{{ app.release.window[1].strftime("%H:%M") }} ({{ app.release.zone }})</td></tr>{% endif %}
-    <tr><th scope="row">{{ t("settings.autonomy") }}</th><td>{{ app.autonomy }}</td></tr>
-    <tr><th scope="row">{{ t("settings.release_by") }}</th><td>{{ t("settings.by_" ~ app.release_by) }}</td></tr>
-    <tr><th scope="row">{{ t("settings.code") }}</th><td>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% else %}{{ t("settings.code_local") }}{% endif %}</td></tr>
+  <dl class="defs">
+    <div><dt>{{ t("settings.id") }}</dt><dd>{{ app.id }}</dd></div>
+    <div><dt>{{ t("settings.writing") }}</dt><dd>{{ t("settings.on" if app.workshop.enabled else "settings.off") }}</dd></div>
+    <div><dt>{{ t("settings.releasing") }}</dt><dd>{{ t("settings.on" if app.release.enabled else "settings.off") }}</dd></div>
+    {% if app.release.window %}<div><dt>{{ t("settings.window") }}</dt><dd>{{ app.release.window[0].strftime("%H:%M") }}–{{ app.release.window[1].strftime("%H:%M") }} ({{ app.release.zone }})</dd></div>{% endif %}
+    <div><dt>{{ t("settings.autonomy") }}</dt><dd>{{ app.autonomy }}</dd></div>
+    <div><dt>{{ t("settings.release_by") }}</dt><dd>{{ t("settings.by_" ~ app.release_by) }}</dd></div>
+    <div><dt>{{ t("settings.code") }}</dt><dd>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% else %}{{ t("settings.code_local") }}{% endif %}</dd></div>
     {% for key, values in [("expected", app.expected_codes), ("sensitive", app.sensitive_paths), ("closed", app.closed_paths), ("visible", app.visible_paths), ("hidden", app.hidden_paths)] %}
-    <tr><th scope="row">{{ t("settings." ~ key) }}</th><td>{{ values|join(", ") if values else "—" }}</td></tr>
+    <div><dt>{{ t("settings." ~ key) }}</dt><dd>{{ values|join(", ") if values else "—" }}</dd></div>
     {% endfor %}
-  </tbody></table>
+  </dl>
   {% else %}<p>{{ t("project.not_configured") }}</p>{% endif %}
   <h3>{{ t("settings.common") }}</h3>
-  <table class="numbers"><tbody>
-    <tr><th scope="row">{{ t("settings.limit") }}</th><td>{{ limit }} USD</td></tr>
-    {% if common.own_app %}<tr><th scope="row">{{ t("settings.own_limit") }}</th><td>{{ own_limit }} USD</td></tr>{% endif %}
-    <tr><th scope="row">{{ t("settings.max_cards") }}</th><td>{{ common.max_open_cards }}</td></tr>
-    <tr><th scope="row">{{ t("settings.per_week") }}</th><td>{{ common.problems_per_diagnosis }}</td></tr>
-    <tr><th scope="row">{{ t("settings.night") }}</th><td>{{ night }}</td></tr>
-    <tr><th scope="row">{{ t("settings.diagnosis") }}</th><td>{{ t("weekday." ~ diagnosis_day) }} {{ diagnosis_at }}</td></tr>
-    <tr><th scope="row">{{ t("settings.zone") }}</th><td>{{ zone }}</td></tr>
-    <tr><th scope="row">{{ t("settings.model") }}</th><td>{{ common.model }}</td></tr>
-    <tr><th scope="row">{{ t("settings.reviewer") }}</th><td>{{ common.reviewer_model }}</td></tr>
-  </tbody></table>
+  <dl class="defs">
+    <div><dt>{{ t("settings.limit") }}</dt><dd>{{ limit }} USD</dd></div>
+    {% if common.own_app %}<div><dt>{{ t("settings.own_limit") }}</dt><dd>{{ own_limit }} USD</dd></div>{% endif %}
+    <div><dt>{{ t("settings.max_cards") }}</dt><dd>{{ common.max_open_cards }}</dd></div>
+    <div><dt>{{ t("settings.per_week") }}</dt><dd>{{ common.problems_per_diagnosis }}</dd></div>
+    <div><dt>{{ t("settings.night") }}</dt><dd>{{ night }}</dd></div>
+    <div><dt>{{ t("settings.diagnosis") }}</dt><dd>{{ t("weekday." ~ diagnosis_day) }} {{ diagnosis_at }}</dd></div>
+    <div><dt>{{ t("settings.zone") }}</dt><dd>{{ zone }}</dd></div>
+    <div><dt>{{ t("settings.model") }}</dt><dd>{{ common.model }}</dd></div>
+    <div><dt>{{ t("settings.reviewer") }}</dt><dd>{{ common.reviewer_model }}</dd></div>
+  </dl>
 </section>
 {% endblock %}

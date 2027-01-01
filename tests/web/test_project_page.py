@@ -64,9 +64,10 @@ def test_the_head_says_the_state_on_every_tab(screen, tab):
     screen.approve(screen.card(operation="cart.add"))
     screen.cost("demo-shop", 1.25)
     page = content(screen.page(HOME + tab))
-    for words in ("Last data: 2026-03-10, 02:30 UTC", "2.3.1", "Waiting for you: 1", "In repair: 1", "1.25 USD",
+    for words in ("Last data: 2026-03-10, 02:30 UTC", "2.3.1", "Waiting for you: 1", "1.25 USD",
                   "Writing fixes: on", "Releasing: off"):
         assert words in page, words
+    assert re.search(r"<dt>In repair</dt><dd>1</dd>", page)
 
 
 @pytest.mark.parametrize("tab", TABS)
@@ -207,6 +208,21 @@ def test_the_numbers_of_the_downloads_stay_under_the_history(screen):
     page = content(screen.page(f"{HOME}/history"))
     assert page.index('class="day"') < page.index("<details") < page.index('id="downloads"') < page.index('id="runs"')
     assert re.search(r"\d+ rows, days \S+ to \S+, version 2\.3\.1", page)
+
+
+# --- The look of tables ------------------------------------------------------------------------------
+
+def test_every_value_of_a_card_row_is_named_for_a_narrow_screen(screen):
+    screen.card()
+    page = content(screen.page(HOME))
+    row = page[page.index('class="rows"'):page.index("</ul>", page.index('class="rows"'))]
+    assert re.findall(r'<span class="key">([^<]*): </span>', row) == ["Risk", "Date", "State"]
+
+
+def test_the_cost_table_labels_each_amount(screen):
+    screen.cost("demo-shop", 1.25)
+    page = content(screen.page(f"{HOME}/costs"))
+    assert re.findall(r'data-label="([^"]+)"', page) == ["Diagnosis", "Workshop", "Together"]
 
 
 # --- Switches ----------------------------------------------------------------------------------------
