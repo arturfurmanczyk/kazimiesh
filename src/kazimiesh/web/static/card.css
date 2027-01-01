@@ -9,9 +9,6 @@
 /* No width of its own: a balanced title in a narrower box would push the state far to the right. */
 .area-card .head-row h1 { max-width: none; margin: 0; }
 .area-card .tags { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: 0; }
-/* Lime stays with the panel that asks; above it "your move" is drawn in black. */
-.area-card .tags .tag.turn { background: var(--paper); box-shadow: inset 0 0 0 1px var(--act); }
-.area-card > .path .now.turn::after { background: var(--act); box-shadow: 0 0 0 4px var(--line); }
 .area-card > .path { max-width: 46rem; margin: 0 0 1.5rem; }
 
 /* Why the work stands, and what to know before a decision. Red is an error or what cannot be undone. */
@@ -48,9 +45,6 @@
 .area-card .acts { display: grid; gap: .5rem; }
 .area-card .acts button, .area-card .acts .button { width: 100%; }
 .area-card .answers { display: flex; flex-wrap: wrap; gap: .5rem; }
-/* What cannot be undone is red, and never filled like the yes. */
-.area-card button.stop { border-color: var(--bad); color: var(--bad); }
-.area-card button.stop:hover { background: var(--bad); color: var(--on-act); }
 .area-card .changes { display: grid; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .area-card .changes a { display: inline-block; padding: .2rem 0; font-weight: 600; }
 .area-card .changes small { margin: 0; }
