@@ -288,6 +288,16 @@ def test_an_application_shows_its_state_and_its_chart(screen):
     assert '<span class="tag">No data yet</span>' in new
 
 
+def test_the_applications_have_named_columns_and_each_row_names_itself(screen):
+    screen.fetched()
+    page = screen.page()
+    names = re.search(r'<div class="columns" aria-hidden="true">(.*?)</div>', page, re.S).group(1)
+    assert re.findall(r"<span>(.*?)</span>", names) == [
+        "Application", "Errors per day, last 30 days", "Error count", "State"]
+    # On a phone the names of the columns are gone, so the row says what its chart shows.
+    assert '<small aria-hidden="true">Errors per day, last 30 days</small>' in screen.part(page, "demo-shop")
+
+
 @pytest.mark.parametrize("state, tag", [
     ("good", '<span class="tag good">Data downloaded</span>'),
     ("repairing", '<span class="tag run">Card under way</span>'),
