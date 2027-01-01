@@ -14,6 +14,7 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, date, datetime, time, timedelta
 from functools import partial
 from pathlib import Path
@@ -26,11 +27,12 @@ from kazimiesh.analytics.report import report
 from kazimiesh.cards.store import SqliteCards, load_problem
 from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.changes.store import SqliteChanges
-from kazimiesh.core.db import connect, transaction
+from kazimiesh.core.db import connect, transaction, utc_text
 from kazimiesh.core.export import parse_export
 from kazimiesh.core.profiles import with_profiles
 from kazimiesh.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
 from kazimiesh.core.types import CardStatus, CauseRating, Decision, Verdict
+from kazimiesh.core.version import engine_version
 from kazimiesh.demo.loop import COMMAND, Shop
 from kazimiesh.demo.model import Answer, ScriptedModel, ScriptedWriter, ask, fix
 from kazimiesh.demo.world import calls, export, logged, measured, pressed, stepped
@@ -191,12 +193,13 @@ def _ideas_of_the_owner(conn: sqlite3.Connection, settings: Settings, now: datet
 
     def card(words: str, moment: datetime) -> int:
         number = ideas.create("demo-shop", words, moment).id
-        draft_next(settings, conn, ScriptedWriter(said), lambda: moment + timedelta(minutes=1))
-        ideas.publish(number, ideas.get(number).draft)
+        draft_next(by_hand, conn, ScriptedWriter(said), lambda: moment + timedelta(minutes=1))
         return number
 
     today = now.astimezone(UTC).date()
     released = today - timedelta(days=_IDEA_RELEASED)
+    # Their cards are written as where nothing is built by itself: these ideas are of the time of files.
+    by_hand = replace(settings, apps=tuple(replace(app, workshop=WorkshopSettings()) for app in settings.apps))
     # Written before the release, so that their cards show the numbers of that time.
     for words in (helped, unmeasured):
         moment = datetime.combine(released - timedelta(days=3), time(9), UTC)
@@ -205,6 +208,12 @@ def _ideas_of_the_owner(conn: sqlite3.Connection, settings: Settings, now: datet
         ideas.set_release(number, day=released)
     number = card(building, now - timedelta(days=3))
     ideas.decide(number, IdeaDecision.YES, now - timedelta(days=2))
+    # The one still being built was given as a file, so the panel offers to build it here.
+    with transaction(conn):
+        conn.execute(
+            "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
+            " VALUES ('demo-shop', ?, 'asked', '{\"built_by_hand\": true}', ?, ?)",
+            (number, engine_version(), utc_text(now - timedelta(days=2))))
     card(open_, now - timedelta(hours=3))
     measure_ideas(conn, settings, "demo-shop", today, now=now)
     found = [(idea.status, ideas.record(idea.id).verdict) for idea in ideas.list()]

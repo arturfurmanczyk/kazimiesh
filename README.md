@@ -25,7 +25,7 @@ You need Docker. No key, no account and no file of yours:
 docker compose up --build
 ```
 
-Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Under the ideas of the shop, one helped, one asks for your judgement, one is being built and one waits for your answer; an idea you type yourself gets a card within seconds, written by a script. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `KAZIMIESH_DEMO_PORT`.
+Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Under the ideas of the shop, one helped, one asks for your judgement, one waits for you to start its building and one waits for your answer. An idea you type yourself gets a card within seconds, written by a script; as a small one it is built and released without a file, and you can take it back. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `KAZIMIESH_DEMO_PORT`.
 
 ## Install
 
@@ -149,12 +149,14 @@ Names are lower case letters, digits and hyphens. A profile can only make the ru
 ## Ideas
 
 1. In the tab "Ideas" of a project you write an idea in a few sentences. **What you write goes to the model.**
-2. The model, which may read the code but not change it, drafts a card: what is seen today, the proposal, what it serves, a cheaper way, size, risk and the measure with a target. The numbers on the card are written by code. You can correct the card, or fill it in yourself.
-3. You decide: yes, talk it over, later, or no with a reason. You can build a large idea at once or talk it over first. Either answer gives you a file for Claude Code, with a line for the commit message, `Kazimiesh-Idea: my-app/7`.
-4. With `code_remote` the service finds that line in the version that runs; otherwise you tell the panel which version or day released the change.
+2. The model, which may read the code but not change it, makes a card: what is seen today, the proposal, what it serves, a cheaper way, size, risk and the measure with a target. The numbers on the card are written by code. The card waits for your decision at once; you can correct it first, or fill it in yourself. Where too few visitors came to judge a share of a path, the card says so, and you will be asked instead.
+3. You decide: yes, talk it over, later, or no with a reason. **A small idea needs no yes**: a change of wording, a link or a layout, of medium size and low risk, with named files, starts on its own where the service can build, and you are told. You can stop it.
+4. With a [workshop](#the-full-loop) and releases switched on for the application, Kazimiesh builds the idea as it repairs a card: it writes the change with a test, runs your tests and has another model review it, then releases it. Where they are off, you get a file for Claude Code instead, with a line for the commit message, `Kazimiesh-Idea: my-app/7`. With `code_remote` the service finds that line in the version that runs; otherwise you tell the panel which version or day released the change.
 5. After 28 days, and at most 60, it compares the measure before and after; the day of the release and days without data do not count. Where the numbers cannot tell, it asks you, and your word is shown as yours, not as a measurement.
 
-The service looks for new ideas on its own. An idea gets at most 3 tries at a draft; a try that paid for a call counts, also when a limit then stops it. Ideas may cost at most 3 USD in a month, out of `monthly_limit_usd`; diagnoses and repairs can use all of it. When the money is spent, a new idea waits for the next month. Words about prices, payments, personal data, permissions, legal texts and deleting make a card high risk, as sensitive files do.
+A change of an idea goes out without a second question only when all of this holds: you said yes, or the idea was small; the tests passed and the reviewer accepted; some change of this application was released before and still stands; neither the card nor the change is high risk; only files of the card changed, beside new tests; no migration, no guarded file, and no word about money, sign-in, personal data, consent or legal texts. Otherwise the panel shows the change and asks. The hours for releases, a pause and taking back work as for repairs. A change that made things worse is proposed to be taken back, never taken back alone.
+
+The service looks for new ideas on its own. An idea gets at most 3 tries at a draft; a try that paid for a call counts, also when a limit then stops it. Ideas may cost at most 3 USD in a month, out of `monthly_limit_usd`; diagnoses and repairs can use all of it. When the money is spent, a new idea waits for the next month, and so does a build. A build that was paid for twice and could not be finished within the limits stops for good, until you ask for it again. The model that writes the changes of ideas is `idea_author_model` (default: `model`); it must not be `reviewer_model`. Words about prices, payments, personal data, permissions, legal texts and deleting make a card high risk, as sensitive files do.
 
 ## Models
 
@@ -164,6 +166,7 @@ A Claude model needs only its name. Any other model comes through [OpenRouter](h
 model: claude-sonnet-5-6           # finds the causes
 author_model: maker/model-1.0      # writes the fixes in the workshop; without this line `model` does
 reviewer_model: claude-opus-5-6    # reviews them, and must be another model than the author
+idea_author_model: claude-sonnet-5-6   # writes the changes of ideas; without this line `model` does
 openrouter_prices:
   maker/model-1.0: {input: 0.15, output: 0.70}
 ```
@@ -269,7 +272,7 @@ The engine version is a number made of the code itself, so it is also known in a
 
 ## Updating
 
-A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v6`. Keep the image you have under a second name, stop the services, make your own backup, build the new image and start again:
+A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v7`. Keep the image you have under a second name, stop the services, make your own backup, build the new image and start again:
 
 ```
 docker image tag kazimiesh:local kazimiesh:previous
@@ -294,7 +297,7 @@ The old program refuses a database that the new one has converted, so it needs t
 2. Copy that copy out of the volume, because `restore` reads it from your own shell. It is named after the new version of the database; when several stand there, take the newest:
 
    ```
-   docker compose --profile live cp service:/data/kazimiesh.db.before-v6 .
+   docker compose --profile live cp service:/data/kazimiesh.db.before-v7 .
    ```
 
    When there is none, the new program never converted the database: skip step 5.
@@ -305,12 +308,12 @@ The old program refuses a database that the new one has converted, so it needs t
    docker image tag kazimiesh:previous kazimiesh:local
    ```
 
-4. Take out of your settings file the keys that only the new version knows, for this version `project`, `connection` and every application without a `source`. The old program refuses to start with them. A `profiles` folder may stay; it is not read.
+4. Take out of your settings file the keys that only the new version knows, for the version before this one that is `idea_author_model`. Going back further, take out also `project`, `connection` and every application without a `source`. The old program refuses to start with them. A `profiles` folder may stay; it is not read.
 
 5. Put the copy in place:
 
    ```
-   docker compose --profile live run --rm --no-deps -T service restore < kazimiesh.db.before-v6
+   docker compose --profile live run --rm --no-deps -T service restore < kazimiesh.db.before-v7
    ```
 
 6. Start the old version, without building:
@@ -329,7 +332,7 @@ Whatever was written after the copy is lost from the live database: downloads, c
 - **One process, one owner.** Sessions live in memory, so a restart signs you out. There is one password.
 - A card that is approved and never released stays in repair; the panel says so after 60 days.
 - A release is recognised only from the line in the commit message. A commit that was taken back later still counts as released; then the numbers say that it did not help.
-- Only databases of the two schemas before are converted. An older one is refused: begin with a new one.
+- Databases of schema 3 and newer are converted. An older one is refused: begin with a new one.
 - What happened before an update was not written down: such cards show as "not recorded" under the engine version.
 - After a restore, the panel knows only the releases that the copy holds. Take no change back before you have checked what runs.
 - The service works on a copy of your code that you keep up to date. A stale copy gives stale diagnoses.

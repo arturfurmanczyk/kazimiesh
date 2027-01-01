@@ -7,6 +7,9 @@ import pytest
 
 from kazimiesh import source
 from kazimiesh.cards.store import SqliteCards
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.changes import ReleaseStep, Subject
+from kazimiesh.core.settings import WorkshopSettings
 from kazimiesh.core.types import Risk, Verdict
 from kazimiesh.demo.loop import _git
 from kazimiesh.demo.run import build, go_on_once, rows_of
@@ -21,11 +24,15 @@ WORDS = "Show three example searches on the empty page."
 
 
 class Demo:
-    def __init__(self, folder, language="en"):
+    def __init__(self, folder, language="en", *, builds=False):
+        """`builds`: the service builds ideas itself; otherwise the owner does, with a file and a marked commit."""
         self.conn, settings, self.shop = build(folder, NOW, language)
         # Marks are looked for in the code of a part that has a repository.
         shop, site = settings.apps
-        self.settings = replace(settings, apps=(replace(shop, code_remote=str(self.shop.shared)), site))
+        shop = replace(shop, code_remote=str(self.shop.shared))
+        if not builds:
+            shop = replace(shop, workshop=WorkshopSettings())
+        self.settings = replace(settings, apps=(shop, site))
         self.ideas = SqliteIdeas(self.conn, self.settings)
         self.cards = SqliteCards(self.conn, SqliteQueue(self.conn, self.settings), self.settings)
         self.day = NOW
@@ -39,9 +46,6 @@ class Demo:
 
     def idea(self, number):
         return self.ideas.get(number)
-
-    def publish(self, number):
-        self.ideas.publish(number, self.idea(number).draft)
 
     def decide(self, number, decision):
         self.ideas.decide(number, decision, self.day)
@@ -76,6 +80,24 @@ class Demo:
                 for card in self.cards.list()]
 
 
+def test_a_typed_idea_is_released_and_taken_back_without_a_file(tmp_path):
+    demo = Demo(tmp_path, builds=True)
+    number = demo.write_idea(WORDS)
+    demo.run()
+    assert demo.idea(number).status == IdeaStatus.BUILDING and demo.ideas.started_alone(number)
+    demo.run()
+    idea = demo.idea(number)
+    assert idea.release_day == demo.day.date()
+    (view,) = SqliteChanges(demo.conn).of_subject(Subject("idea", number))
+    assert [step for step, _ in view.steps][-1] == ReleaseStep.HEALTHY
+    assert demo.shop.server.running == view.change.commit
+    SqliteChanges(demo.conn).ask_rollback("demo-shop", view.change.commit, demo.day)
+    demo.run()
+    idea = demo.idea(number)
+    assert idea.release_day is None and demo.shop.server.running != view.change.commit
+    demo.conn.close()
+
+
 @pytest.fixture
 def demo(tmp_path):
     found = Demo(tmp_path)
@@ -86,9 +108,8 @@ def demo(tmp_path):
 def test_an_idea_goes_from_words_to_a_verdict(demo):
     number = demo.write_idea(WORDS)
     demo.run()
-    assert demo.idea(number).status == IdeaStatus.DRAFT
+    assert demo.idea(number).status == IdeaStatus.OPEN
     assert demo.idea(number).draft.seen.startswith("Measured: ")
-    demo.publish(number)
     demo.decide(number, IdeaDecision.YES)
     demo.release_with_mark(number)
     assert demo.idea(number).status == IdeaStatus.MEASURING
@@ -102,7 +123,6 @@ def test_the_repairs_of_the_demo_end_as_before(tmp_path):
     with_idea, without = Demo(tmp_path / "with"), Demo(tmp_path / "without")
     number = with_idea.write_idea(WORDS)
     with_idea.run()
-    with_idea.publish(number)
     with_idea.decide(number, IdeaDecision.YES)
     with_idea.release_with_mark(number)
     without.released = None
