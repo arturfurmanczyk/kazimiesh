@@ -177,7 +177,9 @@
   {% if idea.status == "closed" %}
   <section class="sheet">
     <h2>{{ t("idea.result") }}</h2>
-    {% if record.given_by == "owner" %}
+    {% if not record.verdict %}
+    <p>{{ t("idea.taken_back") }}</p>
+    {% elif record.given_by == "owner" %}
     <p><strong>{{ t("idea.yours", verdict=t("verdict." ~ record.verdict)) }}</strong></p>
     <p>{{ t("idea.yours_note") }}</p>
     {% else %}

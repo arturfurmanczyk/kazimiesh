@@ -1,0 +1,123 @@
+"""The fixed rules by which a change of an idea goes out without a second question.
+
+The owner has already said to build it, so no level of autonomy is asked for. In doubt a rule is not
+met, the owner is asked, and that stays so for the change. Plain code, no model.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from collections.abc import Callable, Sequence
+from datetime import datetime
+
+from kazimiesh.changes.automation import NOTED_WITHIN
+from kazimiesh.changes.messages import READY
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.changes import ReadyChange
+from kazimiesh.core.db import transaction, utc_text
+from kazimiesh.core.settings import AppSettings
+from kazimiesh.core.types import Risk
+from kazimiesh.core.version import engine_version
+from kazimiesh.growth.store import SqliteIdeas
+from kazimiesh.growth.types import Idea, IdeaDecision, awaits_build, named_files
+from kazimiesh.release.gate import ChangedFile, Code, has_migration, needs_owner
+from kazimiesh.release.rules import Rules, ask_all, plain_text
+from kazimiesh.repairs import rules_of
+
+# Consent and legal texts always wait for the owner, and the list of touchy words of the repairs does
+# not name them.
+_LEGAL = re.compile(r"consent|gdpr|(?<![a-z])rodo(?![a-z])|privacy|(?<![a-z])terms|(?<![a-z])legal|newsletter"
+                    r"|zgod[aęyąo]|regulamin|prywatno", re.IGNORECASE)
+
+
+class IdeaAutomatic:
+    """Implements `release.flow.Automatic` for the changes of one idea."""
+
+    def __init__(self, conn: sqlite3.Connection, app: AppSettings, clock: Callable[[], datetime], idea_id: int) -> None:
+        self._conn = conn
+        self._app = app
+        self._clock = clock
+        self._idea_id = idea_id
+        self._store = SqliteChanges(conn)
+
+    def judge(self, change: ReadyChange, files: Sequence[ChangedFile], patch: str) -> Code | None:
+        """None: it may go out now. NOT_APPROVED: the owner is asked, and it stays so for this change."""
+        view = self._store.view(change.app_id, change.commit)
+        if (change.app_id != self._app.id or change.idea_id != self._idea_id or view is None
+                or self._said(view.id) == "asked"):
+            return Code.NOT_APPROVED
+        run = self._store.last_repair(change.subject)
+        noted = run is not None and run["finished_at"] is not None
+        if not noted and self._clock() - view.saved_at < NOTED_WITHIN:
+            return Code.BUSY  # the workshop is just writing down how it went
+        idea = self._idea()
+        told = self._conn.execute(
+            "SELECT 1 FROM messages WHERE event = ? AND topic LIKE ?", (READY, f"change {view.id} %")).fetchone()
+        is_test = rules_of(self._app).is_test
+        fixed = {file.path for file in files if not (file.added and is_test(file.path))}
+        met = ask_all({
+            "owner_said_yes": lambda: self._said_yes(idea),
+            "owner_not_asked_yet": lambda: told is None,
+            "newest_change": lambda: view.newest,
+            "workshop_finished": lambda: noted,
+            "tested_and_reviewed": lambda: change.releasable,
+            "not_the_first_here": lambda: self._released_before(view.id),
+            "risk_not_high": lambda: idea.draft.risk != Risk.HIGH and change.risk != Risk.HIGH,
+            "only_files_of_the_card": lambda: bool(fixed) and fixed <= named_files(idea.draft),
+            "no_migration": lambda: not has_migration(change, files),
+            "no_guarded_files": lambda: not any(needs_owner(self._app, file) for file in files),
+            "no_touchy_text": lambda: plain_text(patch),
+            "no_legal_text": lambda: not _LEGAL.search("\n".join((patch, *(file.path for file in files)))),
+        })
+        if not all(met.values()):
+            with transaction(self._conn):
+                self._write(view.id, False, met)
+            return Code.NOT_APPROVED
+        self._met = change.commit, met
+        return None
+
+    def begin(self, change: ReadyChange) -> None:
+        commit, met = self._met
+        if commit != change.commit:
+            raise ValueError("this change was not judged")
+        view = self._store.view(change.app_id, change.commit)
+        if self._said(view.id) is None:
+            with transaction(self._conn):
+                self._write(view.id, True, met)
+
+    def still_on(self) -> bool:
+        return awaits_build(self._idea())
+
+    def _idea(self) -> Idea:
+        return SqliteIdeas(self._conn, None).get(self._idea_id)  # `get` needs no settings
+
+    def _said_yes(self, idea: Idea) -> bool:
+        """By the owner's decision, or by the rules that start a small idea, which write that down as a
+        passed decision without a change."""
+        if not awaits_build(idea):
+            return False
+        decided = SqliteIdeas(self._conn, None).record(idea.id).decision
+        # A talked over idea starts to be built when the owner sets its last stage.
+        return decided in (IdeaDecision.YES, IdeaDecision.TALK) or self._conn.execute(
+            "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL AND result = 'passed'",
+            (idea.id,)).fetchone() is not None
+
+    def _released_before(self, change_id: int) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM release_steps s JOIN changes c ON c.id = s.change_id"
+            " WHERE c.app_id = ? AND c.id != ? AND s.step = 'healthy'", (self._app.id, change_id)).fetchone() is not None
+
+    def _said(self, change_id: int) -> str | None:
+        row = self._conn.execute(
+            "SELECT result FROM automatic_decisions WHERE idea_id = ? AND change_id = ? ORDER BY id DESC LIMIT 1",
+            (self._idea_id, change_id)).fetchone()
+        return None if row is None else row["result"]
+
+    def _write(self, change_id: int, passed: bool, met: Rules) -> None:
+        self._conn.execute(
+            "INSERT INTO automatic_decisions (app_id, idea_id, change_id, result, rules, engine_version, decided_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (self._app.id, self._idea_id, change_id, "passed" if passed else "asked", json.dumps(dict(met)),
+             engine_version(), utc_text(self._clock())))

@@ -14,14 +14,17 @@ from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
 from kazimiesh.changes.automation import Automation
+from kazimiesh.changes.idea_rules import IdeaAutomatic
 from kazimiesh.changes.messages import READY, ROLLBACK_PROPOSED, ChangeOwner, Messages
 from kazimiesh.changes.store import ChangeView, Order, SqliteChanges
-from kazimiesh.core.changes import UNFINISHED, ReleaseStep
+from kazimiesh.core.changes import UNFINISHED, ReleaseStep, Subject
 from kazimiesh.core.db import transaction
 from kazimiesh.core.own import is_own_code
 from kazimiesh.core.pauses import is_paused
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import Card, CardKind, CardStatus, NotAllowed, ProblemState, Verdict, move
+from kazimiesh.growth.store import IdeaUnreadable, SqliteIdeas
+from kazimiesh.growth.types import Idea, IdeaStatus, awaits_build
 from kazimiesh.release.flow import Connector, Event, Releases, Repository, Result
 from kazimiesh.release.gate import Code
 from kazimiesh.release.window import Window
@@ -54,6 +57,7 @@ class ReleasePart:
         self._store = SqliteChanges(conn)
         self._queue = SqliteQueue(conn, settings)
         self._cards = SqliteCards(conn, self._queue, settings)
+        self._ideas = SqliteIdeas(conn, settings)
         self._messages = Messages(conn, clock)
 
     def run(self, stopping: Callable[[], bool] = lambda: False) -> None:
@@ -66,7 +70,8 @@ class ReleasePart:
                 continue
             # Switched off, nothing is deployed: what is on its way is stopped or taken back.
             new = (self._release_new,) if app.release.enabled else ()
-            for step in (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._automate):
+            for step in (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._tell_ideas,
+                         self._automate):
                 if stopping():
                     return
                 try:
@@ -82,7 +87,7 @@ class ReleasePart:
         try:
             for commit in self._store.unfinished(app.id):
                 view = self._store.view(app.id, commit)
-                self._messages.write(f"change {view.id}", view.change.card_id, str(Event.WAITING))
+                self._messages.write(f"change {view.id}", view.change.subject, str(Event.WAITING))
         except Exception as error:
             _log.error("owner not told: app %s, %s", app.id, type(error).__name__)
 
@@ -97,7 +102,7 @@ class ReleasePart:
                 continue
             result = self._try(app, view, lambda releases: releases.release(commit))
             if result.code == Code.NOT_APPROVED:
-                self._messages.write(f"change {view.id}", view.change.card_id, READY)
+                self._messages.write(f"change {view.id}", view.change.subject, READY)
 
     def _automate(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         """Say yes to a small new card, and tell the owner when that was switched off."""
@@ -127,6 +132,18 @@ class ReleasePart:
             result = self._try(app, view, lambda releases: releases.judged(view.change.commit, Verdict.WORSE))
             if result.code == Code.ROLLBACK_PROPOSED:
                 self._messages.write(f"change {view.id}", card.id, ROLLBACK_PROPOSED)
+        self._propose_taking_back(app)
+
+    def _propose_taking_back(self, app: AppSettings) -> None:
+        """Of an idea that made things worse. It is never taken back without the owner's word."""
+        for view in self._store.newest_of_ideas(app.id):
+            released = _released_on(view)
+            if view.last_step != ReleaseStep.HEALTHY or view.rollback_asked:
+                continue
+            idea = self._idea_of(view)
+            if (idea is not None and idea.status == IdeaStatus.CLOSED and idea.release_day == released
+                    and self._ideas.record(idea.id).verdict == Verdict.WORSE):
+                self._messages.write(f"change {view.id}", view.change.subject, ROLLBACK_PROPOSED)
 
     def _release_new(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         for view in self._store.newest_of_cards(app.id):
@@ -151,22 +168,46 @@ class ReleasePart:
                 self._store.record_try(view, Code.NOT_APPROVED, self._clock())
                 self._messages.write(f"change {view.id}", card.id, READY)
                 continue
-            try:
-                result = self._try(app, view, lambda releases: releases.release(view.change.commit))
-            except NotAllowed:
-                raise
-            except Exception as error:  # the changes of other cards do not wait for this one
-                _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
-                self._messages.write(f"change {view.id}", card.id, str(Event.WAITING))
+            self._send_out(app, view)
+        self._release_ideas(app, stopping)
+
+    def _release_ideas(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        for view in self._store.newest_of_ideas(app.id):
+            if stopping():
+                return
+            view = self._store.view(app.id, view.change.commit)  # an earlier release took its time
+            if is_own_code(view.material.path):
+                self._store.record_try(view, Code.OWN_CODE, self._clock())
                 continue
-            if result.code == Code.NOT_APPROVED:
-                self._messages.write(f"change {view.id}", card.id, READY)
-            elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER, Code.CLOSED_PATH):
-                self._messages.write(f"change {view.id}", card.id, str(Event.WAITING), str(result.code))
+            if not view.decidable or view.steps or not _awaits(self._idea_of(view)):
+                continue
+            if view.answer is None and view.code == Code.NOT_APPROVED:
+                self._messages.write(f"change {view.id}", view.change.subject, READY)
+                continue
+            if view.answer != Order.REJECT:  # no level of autonomy is asked for: the owner said to build it
+                self._send_out(app, view)
+
+    def _send_out(self, app: AppSettings, view: ChangeView) -> None:
+        """Try to release a change that nothing was done with yet, and say what stands in the way."""
+        subject = view.change.subject
+        try:
+            result = self._try(app, view, lambda releases: releases.release(view.change.commit))
+        except NotAllowed:
+            raise
+        except Exception as error:  # the other changes do not wait for this one
+            _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
+            self._messages.write(f"change {view.id}", subject, str(Event.WAITING))
+            return
+        if result.code == Code.NOT_APPROVED:
+            self._messages.write(f"change {view.id}", subject, READY)
+        elif result.step is None and result.code in (*_BLOCKED, Code.STALE, Code.FILES_DIFFER, Code.CLOSED_PATH):
+            self._messages.write(f"change {view.id}", subject, str(Event.WAITING), str(result.code))
 
     def _ask(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         """Where every change needs the owner, tell of each that waits. The workshop did so already, unless
         the settings said then that the rules may decide. The message comes only once."""
+        if not app.release.enabled:  # otherwise `_release_ideas` finds out whether the owner is needed
+            self._ask_about_ideas(app)
         if app.autonomy == 3 and app.release.enabled:
             return  # `_release_new` finds out whether the owner is needed
         for view in self._store.newest_of_cards(app.id):
@@ -174,6 +215,11 @@ class ReleasePart:
             if (view.decidable and not view.steps and view.answer is None and card.status == CardStatus.IN_REPAIR
                     and not card.release_day and not card.release_version):
                 self._messages.write(f"change {view.id}", card.id, READY)
+
+    def _ask_about_ideas(self, app: AppSettings) -> None:
+        for view in self._store.newest_of_ideas(app.id):
+            if view.decidable and not view.steps and view.answer is None and _awaits(self._idea_of(view)):
+                self._messages.write(f"change {view.id}", view.change.subject, READY)
 
     def _try(self, app: AppSettings, view: ChangeView, act: Callable[[Releases], Result], *,
              ordered: bool = False) -> Result:
@@ -184,7 +230,7 @@ class ReleasePart:
             app, store=self._store, repository=self._repository_of(app, view.material.path),
             connector=self._connector_of(app), owner=ChangeOwner(self._messages, view.id), locks=self._locks,
             clock=self._clock, window=Window(*hours, app.release.zone) if hours else None,
-            automatic=self._automation(app), paused=lambda: is_paused(self._conn, app.id))
+            automatic=self._automatic(app, view.change.subject), paused=lambda: is_paused(self._conn, app.id))
         result = act(releases)
         code = None if result.code is None else str(result.code)
         answered = ordered and not (result.step is None and result.code in _AGAIN)
@@ -192,10 +238,15 @@ class ReleasePart:
         _log.info("release: app %s, change %d, step %s, code %s", app.id, view.id, result.step, code)
         return result
 
+    def _automatic(self, app: AppSettings, subject: Subject) -> Automation | IdeaAutomatic:
+        if subject.kind == "card":
+            return self._automation(app)
+        return IdeaAutomatic(self._conn, app, self._clock, subject.id)
+
     def _changes(self, app: AppSettings) -> list[ChangeView]:
         """Every change of the application, for an older one may have to go as well."""
-        return [view for newest in self._store.newest_of_cards(app.id)
-                for view in self._store.of_card(newest.change.card_id)]
+        return [view for newest in (*self._store.newest_of_cards(app.id), *self._store.newest_of_ideas(app.id))
+                for view in self._store.of_subject(newest.change.subject)]
 
     def _tell_cards(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         """Bring the cards in line with the steps. Done from the history, so nothing is lost when a
@@ -210,6 +261,25 @@ class ReleasePart:
                     self._cards.set_release(card.id, day=released)
             elif view.last_step == ReleaseStep.ROLLED_BACK and card.release_day == released:
                 self._undo_release(card)
+
+    def _tell_ideas(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """The same for ideas."""
+        for view in self._store.newest_of_ideas(app.id):
+            released = _released_on(view)
+            if released is None:
+                continue
+            idea = self._idea_of(view)
+            if view.last_step == ReleaseStep.HEALTHY and _awaits(idea):
+                self._ideas.set_release(idea.id, day=released)
+            elif view.last_step == ReleaseStep.ROLLED_BACK and idea is not None:
+                self._ideas.take_back_release(idea.id, released)
+
+    def _idea_of(self, view: ChangeView) -> Idea | None:
+        """One damaged idea must not hold up the others."""
+        try:
+            return self._ideas.get(view.change.idea_id)
+        except IdeaUnreadable:
+            return None
 
     def _undo_release(self, card: Card) -> None:
         """There is nothing to measure any more: the numbers are again those of the old version."""
@@ -230,3 +300,7 @@ class ReleasePart:
 def _released_on(view: ChangeView) -> date | None:
     """The day of the first healthy check, in UTC like the days of the export."""
     return next((moment.astimezone(UTC).date() for step, moment in view.steps if step == ReleaseStep.HEALTHY), None)
+
+
+def _awaits(idea: Idea | None) -> bool:
+    return idea is not None and awaits_build(idea)

@@ -129,6 +129,7 @@
   "idea.yours_note": "Liczby tego nie pokazały, więc to Twoje zdanie.",
   "idea.before_after": "Przed: {before}. Po: {after}.",
   "idea.no_value": "brak danych",
+  "idea.taken_back": "Wydana zmiana została wycofana, więc nie było już czego mierzyć.",
   "idea.unused": "Nie jest używane tak, jak zakładaliśmy. Do wyboru: popraw, pokaż lepiej albo usuń.",
   "idea.unused_next": "Wpisz wybór jako nowy pomysł",
   "idea.judge": "Czy pomogło?",

@@ -12,6 +12,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
+from kazimiesh.changes.store import SqliteChanges
+from kazimiesh.core.changes import Subject
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.settings import Settings
 from kazimiesh.core.types import NotAllowed, Risk, Verdict, owner_note
@@ -142,6 +144,9 @@ class SqliteIdeas:
             if shown is not None and shown != idea.status:
                 raise NotAllowed("the idea has changed since the form was drawn")
             status = move_idea(idea.status, target)
+            if decision == IdeaDecision.NO and idea.status == IdeaStatus.BUILDING:
+                # The no reaches a change that is going out, in the same transaction as the idea.
+                SqliteChanges(self._conn).refuse(Subject("idea", idea_id), now)
             self._conn.execute(
                 "UPDATE ideas SET status = ?, stage = ?, hidden_until = ? WHERE id = ?",
                 (status, stage, hidden, idea_id),
@@ -184,10 +189,24 @@ class SqliteIdeas:
             )
         return self._idea(idea_id)
 
+    def take_back_release(self, idea_id: int, released: date) -> None:
+        """The change that the service released on that day was taken back. An idea that was being measured
+        is closed without a verdict, for there is nothing to measure any more."""
+        with transaction(self._conn):
+            idea = self._idea(idea_id)
+            if idea.release_day != released or idea.status not in (IdeaStatus.BUILDING, IdeaStatus.MEASURING):
+                return
+            status = idea.status
+            if status == IdeaStatus.MEASURING:
+                status = move_idea(status, IdeaStatus.CLOSED)
+            self._conn.execute("UPDATE ideas SET status = ?, release_day = NULL WHERE id = ?", (status, idea_id))
+
     def recognise(self, app_id: str, marks: Mapping[int, datetime], version: str | None, day: date) -> list[int]:
         """Record the release of the ideas in building that a commit in the running code is for.
 
-        A commit older than its idea belongs to one of an earlier database. What the owner recorded stays."""
+        A commit older than its idea belongs to one of an earlier database. What the owner recorded stays. So
+        does an idea whose change the service releases itself: its commit carries the same line and stays in
+        the history also after it was taken back, so such an idea is recorded from its steps alone."""
         if version is not None and not _VERSION.fullmatch(version):
             version = None
         recorded = []
@@ -196,7 +215,9 @@ class SqliteIdeas:
                 changed = self._conn.execute(
                     "UPDATE ideas SET release_version = ?, release_day = ?"
                     " WHERE id = ? AND app_id = ? AND status = 'building' AND created_at <= ?"
-                    "  AND release_version IS NULL AND release_day IS NULL",
+                    "  AND release_version IS NULL AND release_day IS NULL"
+                    "  AND NOT EXISTS (SELECT 1 FROM changes c JOIN release_steps s ON s.change_id = c.id"
+                    "   WHERE c.idea_id = ideas.id)",
                     (version, None if version is not None else day.isoformat(), idea_id, app_id, utc_text(moment)),
                 )
                 if changed.rowcount == 1:

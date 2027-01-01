@@ -83,7 +83,7 @@ Rules = Mapping[str, bool]
 def card_rules(app: AppSettings, card: Card, past: Past) -> Rules:
     draft = card.draft
     files = named_files(card)
-    return _met({
+    return ask_all({
         **_of_card(app, card, past),
         "waits_for_an_answer": lambda: card.status == CardStatus.OPEN and not past.decided_by_owner,
         "few_files": lambda: 1 <= len(files) <= MOST_FILES,
@@ -97,7 +97,7 @@ def change_rules(
     """`files` and `patch` come from git, `is_test` from the settings of the workshop."""
     tests = [file for file in files if file.added and is_test(file.path)]
     fixed = [file for file in files if file not in tests]
-    return _met({
+    return ask_all({
         **_of_card(app, card, past),
         "in_repair": lambda: (card.status == CardStatus.IN_REPAIR and not card.release_day
                               and not card.release_version),
@@ -109,7 +109,7 @@ def change_rules(
         "no_migration": lambda: not has_migration(change, files),
         "plain_files": lambda: not any(needs_owner(app, file) or _asks(app, file.path) for file in files),
         "few_lines": lambda: 1 <= _changed_lines(patch) <= MOST_LINES,
-        "plain_text": lambda: _plain(patch),
+        "plain_text": lambda: plain_text(patch),
     })
 
 
@@ -125,7 +125,7 @@ def _of_card(app: AppSettings, card: Card, past: Past) -> dict[str, Callable[[],
         # Also when the owner said yes to the card: what it is about still waits with the change.
         "plain_files_of_the_card": lambda: not any(
             needs_owner(app, ChangedFile(path)) or _asks(app, path) for path in named_files(card)),
-        "plain_text_of_the_card": lambda: _plain("\n".join((draft.cause or "", draft.fix))),
+        "plain_text_of_the_card": lambda: plain_text("\n".join((draft.cause or "", draft.fix))),
     }
 
 
@@ -135,7 +135,7 @@ def named_files(card: Card) -> set[str]:
     return (names | {without_line(card.draft.cause_location or "")}) - {""}
 
 
-def _plain(text: str) -> bool:
+def plain_text(text: str) -> bool:
     """Python reads some other letters as the Latin ones, and others only look like them."""
     if "\0" in text or any(char.isalpha() and not char.isascii() and char not in _POLISH for char in text):
         return False
@@ -162,7 +162,7 @@ def _changed_lines(patch: str) -> int:
     return count
 
 
-def _met(rules: Mapping[str, Callable[[], bool]]) -> Rules:
+def ask_all(rules: Mapping[str, Callable[[], bool]]) -> Rules:
     """Ask every rule, so that the record shows them all. One that breaks is not met."""
     met = {}
     for name, rule in rules.items():

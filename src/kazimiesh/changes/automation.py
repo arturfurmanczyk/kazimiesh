@@ -30,7 +30,7 @@ from kazimiesh.release.window import Window, in_window
 from kazimiesh.repairs import rules_of
 
 # The workshop saves a change and then notes how the run went. After this time it was cut off between.
-_NOTED_WITHIN = timedelta(minutes=10)
+NOTED_WITHIN = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -145,7 +145,7 @@ class Automation:
             return Code.NOT_APPROVED
         repair = self._store.last_repair(change.card_id)
         noted = repair is not None and repair["finished_at"] is not None
-        if not noted and self._clock() - view.saved_at < _NOTED_WITHIN:
+        if not noted and self._clock() - view.saved_at < NOTED_WITHIN:
             return Code.BUSY  # the workshop is just writing down how it went
         card = self._card(change.card_id)
         state = self.state()

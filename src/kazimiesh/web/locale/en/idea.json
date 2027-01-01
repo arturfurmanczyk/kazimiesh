@@ -129,6 +129,7 @@
   "idea.yours_note": "The numbers could not tell, so this is what you said.",
   "idea.before_after": "Before: {before}. After: {after}.",
   "idea.no_value": "no data",
+  "idea.taken_back": "The released change was taken back, so there was nothing left to measure.",
   "idea.unused": "It is not used as much as expected. Your choice: improve it, show it better, or remove it.",
   "idea.unused_next": "Write what you choose as a new idea",
   "idea.judge": "Did it help?",
