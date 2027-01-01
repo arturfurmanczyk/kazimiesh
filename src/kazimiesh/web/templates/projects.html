@@ -5,8 +5,12 @@
 <h1>{{ headline }}</h1>
 {% if next_diagnosis and not waiting %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
 {% include "today_cards.html" %}
-<section>
-  <header><h2>{{ t("home.title") }}</h2>{% if projects %}<span class="soft">{{ t("today.chart") }}</span>{% endif %}</header>
+<section class="panel">
+  <h2>{{ t("home.title") }}</h2>
+  {% if projects %}
+  {# Only for the eye: every cell below names itself, so a screen reader needs no column names. #}
+  <div class="columns" aria-hidden="true"><span>{{ t("today.col_app") }}</span><span>{{ t("today.chart") }}</span><span>{{ t("today.col_errors") }}</span><span>{{ t("today.col_state") }}</span></div>
+  {% endif %}
   <ul class="rows apps" id="projects">
     {% for project in projects %}
     <li id="app-{{ project.id }}">
@@ -19,8 +23,8 @@
         {% elif project.settings %}<small>{{ t("today.no_data", hour=project.night) }}</small>{% endif %}
         {% if project.own_limit %}<small>{{ t("today.cost_own", amount=project.cost, limit=project.own_limit) }}</small>{% endif %}
       </div>
-      {{ project.chart }}
-      <span class="soft">{% if project.yesterday is not none %}{{ t("today.yesterday", count=project.yesterday) }}{% endif %}</span>
+      <div class="trend"><small aria-hidden="true">{{ t("today.chart") }}</small>{{ project.chart }}</div>
+      <span class="soft count">{% if project.yesterday is not none %}{{ t("today.yesterday", count=project.yesterday) }}{% endif %}</span>
       <div class="tags">
         {% if project.waiting %}{{ ui.tag(t("today.state.waiting"), "turn") }}{% endif %}
         {% if project.state %}{{ ui.tag(t("today.state." ~ project.state), {"good": "good", "failed": "bad", "running": "run"}.get(project.state, "")) }}{% endif %}
@@ -28,7 +32,7 @@
     </li>
     {% endfor %}
   </ul>
-  <p class="soft">{{ t("home.month", spent=spent, limit=limit) }}</p>
+  <p class="soft spent">{{ t("home.month", spent=spent, limit=limit) }}</p>
   <details{% if not projects %} open{% endif %}>
     <summary>{{ t("add.title") }}</summary>
     <ol class="steps">
@@ -39,7 +43,7 @@
     </ol>
   </details>
 </section>
-<section id="recent">
+<section id="recent" class="panel">
   <header><h2>{{ t("today.recent") }}</h2><a href="/history">{{ t("today.whole_history") }}</a></header>
   {% if days %}{{ ui.timeline(days) }}{% else %}<p class="soft">{{ t("today.no_history") }}</p>{% endif %}
 </section>

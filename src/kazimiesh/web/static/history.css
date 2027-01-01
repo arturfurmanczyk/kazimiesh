@@ -1,10 +1,15 @@
-/* The history of all applications. */
+/* The history of all applications: the filter as tabs, then the line through time on one white panel. */
 .area-history h1 { margin-bottom: .5rem; }
 .area-history h1 + p { margin: 0; }
-.area-history .filter { display: flex; flex-wrap: wrap; gap: .5rem; margin: 1.25rem 0 2.25rem; }
-.area-history .filter a { display: flex; align-items: center; min-height: 2.75rem; padding: .2rem 1rem; border: 1px solid var(--field); border-radius: 4px; background: var(--paper); text-decoration: none; }
-.area-history .filter a:hover { background: var(--hover); }
-.area-history .filter a:focus-visible { border-radius: 4px; }
-.area-history .filter [aria-current] { border-color: var(--act); background: var(--act); color: var(--on-act); font-weight: 600; }
-.area-history .pages { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; }
-.area-history .pages a:not(.button) { padding: .6rem 0; }
+.area-history .tabs { margin-top: 1.25rem; }
+.area-history .events { margin-top: 1.25rem; padding-block: 0; }
+.area-history .events > p { margin: 1.5rem 0; }
+.area-history .day { margin-inline: -1.5rem; padding: 1.25rem 1.5rem; border-top: 1px solid var(--line); }
+.area-history .day:first-child { border-top: 0; }
+.area-history .day ol { gap: .75rem; }
+.area-history .pages { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; margin-top: 1rem; }
+
+@media (max-width: 56rem) {
+  .area-history .events { padding-inline: 1.25rem; }
+  .area-history .day { margin-inline: -1.25rem; padding: 1rem 1.25rem; }
+}

@@ -56,6 +56,12 @@ def test_the_filter_leaves_one_application_and_says_which(screen):
     assert re.findall(r'<a href="([^"]+)" aria-current="page"', content(page)) == ["/history?app=my-app"]
 
 
+def test_the_filter_is_a_row_of_tabs_above_a_panel_of_events(screen):
+    screen.failed("my-app", "timeout")
+    page = content(screen.page("/history"))
+    assert page.index('<nav class="tabs" aria-label="Project">') < page.index('<div class="panel events">')
+
+
 def test_an_application_that_left_the_settings_can_be_chosen(screen):
     screen.card("old-app")
     assert "New card" in screen.page("/history?app=old-app")

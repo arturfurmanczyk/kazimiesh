@@ -1,36 +1,60 @@
-/* The home page. */
+/* The home page. White panels as on a dashboard: one for each part, its lists running to the edges. */
 .area-today h1 { margin-bottom: .5rem; }
 .area-today h1 + p { margin: 0; }
-.area-today section { margin-top: 2.75rem; }
-.area-today #waiting { display: grid; gap: 1rem; margin-top: 1.75rem; }
-.area-today section > h2, .area-today header h2 { margin: 0; }
-.area-today section > h2 { margin-bottom: .75rem; }
-.area-today header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin-bottom: .75rem; }
-.area-today header .soft, .area-today header a { font-size: .875rem; }
-.area-today header a { padding: .6rem 0; }
+.area-today section { margin-top: 1.5rem; }
+.area-today .panel > h2 { margin: 0; }
+.area-today .panel > header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin-block: -.5rem 0; }
+.area-today .panel > header h2 { margin: 0; }
+.area-today .panel > header a { padding: .6rem 0; font-size: .875rem; }
+.area-today .panel > h2 + * { margin-top: .75rem; }
+.area-today .panel .rows { margin-inline: -1.5rem; border-width: 1px 0 0; border-radius: 0; }
+.area-today .panel .rows:last-child { margin-bottom: -1.5rem; border-radius: 0 0 6px 6px; }
+.area-today .rows > li { padding: .75rem 1.5rem; }
+.area-today .rows .title:focus-visible::after { border-radius: 0; }
 
 /* A card that waits */
-.area-today .sheet { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1.25rem 2.5rem; }
-.area-today .sheet p { max-width: 62ch; margin: 0; }
-.area-today .sheet h2 { margin: .15rem 0; font-size: 1.375rem; line-height: 1.3; text-wrap: balance; }
-.area-today .sheet .soft, .area-today .sheet .facts { font-size: .875rem; }
+.area-today #waiting { display: grid; gap: 1rem; margin-top: 1.25rem; }
+.area-today .sheet { display: grid; grid-template-columns: minmax(0, 1fr) 15rem; gap: 1rem 2rem; padding: 1.5rem 1.5rem 1.25rem; }
+.area-today .sheet p { max-width: 80ch; margin: 0; }
+.area-today .sheet h2 { margin: .15rem 0; text-wrap: balance; }
+.area-today .sheet .soft, .area-today .sheet .facts { font-size: .8125rem; }
 /* The whole text stands on the card; here it only reminds what the card is about. */
-.area-today .sheet .gist { display: -webkit-box; margin-top: .6rem; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
-.area-today .sheet .facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .75rem; }
+.area-today .sheet .gist { display: -webkit-box; margin-top: .5rem; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.area-today .sheet .facts { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1.5rem; margin-top: .5rem; }
 .area-today .acts { display: grid; gap: .5rem; align-content: center; }
 
-/* The applications: name, chart, yesterday, state */
-.area-today .apps > li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 6.5rem 9rem; }
-.area-today .apps .soft { font-size: .875rem; white-space: nowrap; }
+/* The applications, as a table: name, chart, yesterday, state. The names of the columns share its widths. */
+.area-today .columns, .area-today .apps > li { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.2fr) 7rem 9rem; column-gap: 1.5rem; }
+.area-today .columns { align-items: end; margin-inline: -1.5rem; padding: 0 1.5rem .5rem; border-bottom: 1px solid var(--field); color: var(--soft); font-size: .8125rem; font-weight: 550; }
+.area-today .panel > .columns + .rows { margin-top: 0; border-top: 0; }
+/* A panel without applications keeps the place that the menu leads to, but draws no empty table. */
+.area-today .apps:not(:has(li)) { border: 0; }
+.area-today .trend > small { display: none; }
+.area-today .apps .count { font-size: .875rem; white-space: nowrap; }
 .area-today .apps .failed, .area-today .rows .reminder { color: var(--bad); }
 .area-today .apps .version { white-space: nowrap; }
 .area-today .tags { display: flex; flex-wrap: wrap; gap: .25rem; }
+.area-today .spent { margin: 0 -1.5rem; padding: .75rem 1.5rem 0; border-top: 1px solid var(--line); font-size: .8125rem; }
+.area-today .panel > details { margin-bottom: -.5rem; }
+
+/* The last days */
+.area-today #recent .day { padding-bottom: 1rem; }
+.area-today #recent .day:last-child { padding-bottom: 0; }
+.area-today #recent .day ol { gap: .75rem; }
+.area-today #recent > header + * { margin-top: .75rem; }
+.area-today #recent > p { margin-bottom: 0; }
 
 @media (max-width: 56rem) {
-  .area-today section { margin-top: 2.25rem; }
-  .area-today .sheet { grid-template-columns: minmax(0, 1fr); padding: 1.25rem; }
-  .area-today .apps > li { grid-template-columns: auto minmax(0, 1fr); }
-  .area-today .tags { justify-content: flex-end; }
-  .area-today .apps > li > :first-child { grid-column: 1 / -1; }
-  .area-today .apps .chart { grid-column: 1 / -1; }
+  .area-today .sheet { grid-template-columns: minmax(0, 1fr); padding: 1.5rem 1.25rem 1.25rem; }
+  .area-today .panel { padding: 1.25rem; }
+  .area-today .panel .rows { margin-inline: -1.25rem; }
+  .area-today .panel .rows:last-child { margin-bottom: -1.25rem; }
+  .area-today .rows > li { padding: .875rem 1.25rem; }
+  .area-today .columns { display: none; }
+  .area-today .panel > .columns + .rows { border-top: 1px solid var(--line); margin-top: .75rem; }
+  .area-today .apps > li { grid-template-columns: auto minmax(0, 1fr); gap: .5rem .75rem; }
+  .area-today .apps > li > :first-child, .area-today .trend { grid-column: 1 / -1; }
+  .area-today .trend > small { display: block; }
+  .area-today .tags { grid-column: 2; justify-content: flex-end; }
+  .area-today .spent { margin-inline: -1.25rem; padding-inline: 1.25rem; }
 }

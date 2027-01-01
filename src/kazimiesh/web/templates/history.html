@@ -5,19 +5,19 @@
 <h1>{{ t("history.title") }}</h1>
 <p class="soft">{{ t("history.intro") }}</p>
 {% if filters %}
-<nav class="filter" aria-label="{{ t("history.filter") }}">
-  <a href="/history"{% if chosen is none %} aria-current="page"{% endif %}>{{ t("history.all") }}</a>
-  {% for app_id, name, address in filters %}
-  <a href="{{ address }}"{% if app_id == chosen %} aria-current="page"{% endif %}>{{ name }}</a>
-  {% endfor %}
-</nav>
+{% set items = [(t("history.all"), "/history", chosen is none)] %}
+{% for app_id, name, address in filters %}{% set _ = items.append((name, address, app_id == chosen)) %}{% endfor %}
+{{ ui.tabs(t("history.filter"), items) }}
 {% endif %}
+<div class="panel events">
 {% if days %}{{ ui.timeline(days, heading="h2") }}
-{% else %}<p>{{ t("history.no_projects" if not filters else "history.empty_project" if chosen else "history.empty") }}</p>{% endif %}
+{% else %}<p class="soft">{{ t("history.no_projects" if not filters else "history.empty_project" if chosen else "history.empty") }}</p>{% endif %}
+</div>
 {% if older or newest %}
 <nav class="pages" aria-label="{{ t("history.pages") }}">
+  {# The empty span keeps "older" on the right where there is no way back yet. #}
+  {% if newest %}{{ ui.link_button(t("history.newest"), newest) }}{% else %}<span></span>{% endif %}
   {% if older %}{{ ui.link_button(t("history.older"), older) }}{% endif %}
-  {% if newest %}<a href="{{ newest }}">{{ t("history.newest") }}</a>{% endif %}
 </nav>
 {% endif %}
 {% endblock %}
