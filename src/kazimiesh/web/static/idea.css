@@ -3,3 +3,5 @@
 .area-idea .story h2 + h3 { margin-top: 0; }
 .area-idea .story textarea { min-height: 5rem; resize: vertical; }
 .area-idea .story select, .area-idea .beside select { max-width: 100%; }
+.area-idea .pair { display: flex; flex-wrap: wrap; gap: 0 3rem; }
+.area-idea .beside form { margin-bottom: .75rem; }

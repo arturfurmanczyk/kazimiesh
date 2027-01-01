@@ -223,6 +223,8 @@ def test_a_failed_draft_offers_to_fill_it_in_or_try_again(panel):
     page = panel.text(f"/ideas/{idea_id}")
     assert "limit for ideas is used up" in page
     assert f'action="/ideas/{idea_id}/again"' in page and f'action="/ideas/{idea_id}/publish"' in page
+    # Folded, or on a phone the long form pushes the reason and the retry button off the screen.
+    assert "<details open>" not in page
     assert panel.post(f"/ideas/{idea_id}/again").status_code == 303
     assert panel.ideas.get(idea_id).failure is None
 
@@ -465,3 +467,8 @@ def test_without_ideas_the_panel_is_as_before(tmp_path):
     for path in ("/projects/demo-shop/ideas", "/ideas/1"):
         assert panel.client.get(path).status_code == 404, path
     assert "/ideas" not in panel.page("/projects/demo-shop") and "/ideas" not in panel.page("/")
+
+
+def test_the_page_of_an_idea_takes_the_styles_of_a_card(panel):
+    for idea_id in (panel.drafted(), panel.opened()):
+        assert '<main id="main" class="area-card area-idea">' in panel.page(f"/ideas/{idea_id}")
