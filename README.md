@@ -15,6 +15,8 @@ A self-hosted service that watches your applications, finds out why things fail,
 5. An approved card becomes a work order for the coding tool of your choice. It holds a line for the commit message, `Kazimiesh-Card: my-app/7`; with `code_remote`, the service finds it in the version that runs and records the release itself. Or, where you switched the workshop on, the service writes the fix itself, tests it and has a second model review it, and you decide about the finished change.
 6. The service compares the numbers before and after the release. Without that line, you tell the panel which version or day released the change. A card that only asked to record more is closed instead, and its problem is diagnosed again once it comes back.
 
+Besides fixing what fails, it follows your own ideas for making an application better, from a few sentences to a measured result; see [Ideas](#ideas).
+
 ## Try the demo
 
 You need Docker. No key, no account and no file of yours:
@@ -23,7 +25,7 @@ You need Docker. No key, no account and no file of yours:
 docker compose up --build
 ```
 
-Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `KAZIMIESH_DEMO_PORT`.
+Open the address it prints (`http://localhost:8000`, not `127.0.0.1`) and sign in with the printed password. The demo plays three months of an invented shop through the real engine, with a scripted model and an invented server in place of real ones. One fix is released and helps, one is taken back because the application stopped answering, and one waits for you: approve it and watch the release. Under the ideas of the shop, one helped, one asks for your judgement, one is being built and one waits for your answer; an idea you type yourself gets a card within seconds, written by a script. Stop it with Ctrl+C. Nothing is kept. When port 8000 is taken, set `KAZIMIESH_DEMO_PORT`.
 
 ## Install
 
@@ -102,9 +104,57 @@ A new service collects at once and then diagnoses. A run missed while it was off
 ```
 docker compose --profile live exec service python -m kazimiesh night
 docker compose --profile live exec service python -m kazimiesh week
+docker compose --profile live exec service python -m kazimiesh idea   # the card of one new idea
 ```
 
 The Polish spelling works too: `python -m kazimierz night` is the same command.
+
+## Parts and profiles
+
+A project may have several parts, such as an application and the site in front of it. Each part is an entry of `apps`; those with the same `project` stand together in the panel, and an entry without it is a project of its own.
+
+```yaml
+apps:
+  - id: my-app
+    name: My application
+    project: my-project
+    source: {host: my-app.example.invalid, user: kazimiesh}
+    code_path: code/my-app
+  - id: my-site
+    name: My site
+    project: my-project
+    connection: connector      # module (the default), plugin or connector: how much can be done with it
+```
+
+A part may have no `source`: nothing is downloaded or diagnosed for it. It may then have no code either. The panel says what it does not see of a part.
+
+A profile says what a project is for. It is the file `profiles/<project>.yaml` beside the settings file:
+
+```yaml
+name: My project
+goal: "More visitors finish an order: at least 5 of 100."
+target: {app: my-app, path: buy, from: product, to: order, value: 0.05}
+paths:                       # the steps of an important way
+  buy: {app: my-app, steps: [product, cart, order]}
+actions: {my-app: [add-to-cart]}
+metrics:
+  load-time: {app: my-app, better: lower, areas: [home, product]}
+feedback: [idea, problem]
+sensitive_paths: {my-app: ["shop/coupons.py"]}
+monthly_limit_usd: 2         # for the ideas of this project, at most 3
+```
+
+Names are lower case letters, digits and hyphens. A profile can only make the rules stricter: it adds sensitive paths and lowers a limit. A file with an unknown key stops the service.
+
+## Ideas
+
+1. In the tab "Ideas" of a project you write an idea in a few sentences. **What you write goes to the model.**
+2. The model, which may read the code but not change it, drafts a card: what is seen today, the proposal, what it serves, a cheaper way, size, risk and the measure with a target. The numbers on the card are written by code. You can correct the card, or fill it in yourself.
+3. You decide: yes, talk it over, later, or no with a reason. A large idea is talked over before it is built. Either answer gives you a file for Claude Code, with a line for the commit message, `Kazimiesh-Idea: my-app/7`.
+4. With `code_remote` the service finds that line in the version that runs; otherwise you tell the panel which version or day released the change.
+5. After 28 days, and at most 60, it compares the measure before and after; the day of the release and days without data do not count. Where the numbers cannot tell, it asks you, and your word is shown as yours, not as a measurement.
+
+The service looks for new ideas on its own. An idea gets at most 3 tries at a draft. Ideas may cost at most 3 USD in a month, out of `monthly_limit_usd`; diagnoses and repairs can use all of it. When the money is spent, a new idea waits for the next month. Words about prices, payments, personal data, permissions, legal texts and deleting make a card high risk, as sensitive files do.
 
 ## Models
 
@@ -148,6 +198,26 @@ Your application prints JSON Lines on standard output: one header line, then one
 - **No personal data**: no names, addresses, order or account numbers, message texts or tokens. A row with seven digits in a row in a name is refused, which catches only some of them.
 
 The full rules are in `src/kazimiesh/core/export.py`. The service takes at most 20,000 rows from one export; a larger one is refused as `too_many_signals`.
+
+### What visitors do: version 2
+
+A header with `"schema":"kazimiesh.signals/2"` allows all of version 1 and rows of these kinds. Version 1 is taken as before, so nothing has to change until you want to measure more.
+
+| `kind` | Fields |
+|---|---|
+| `step_count` | `day`, `path`, `step`, `device`, `count` |
+| `action_count` | `day`, `action`, `device`, `count`, `succeeded` |
+| `metric` | `day`, `metric`, `device`, `value`, optionally `area` |
+| `feedback_count` | `day`, `feedback`, `count` |
+| `check_result` | `day`, `hour`, `check`, `step`, `outcome`, optionally `duration_ms`; not kept yet |
+
+```
+{"kind":"step_count","day":"2026-03-09","path":"buy","step":"cart","device":"phone","count":60}
+{"kind":"action_count","day":"2026-03-09","action":"add-to-cart","device":"computer","count":70,"succeeded":68}
+{"kind":"metric","day":"2026-03-09","metric":"load-time","area":"product","device":"phone","value":2.8}
+```
+
+`device` is `phone`, `computer` or `other`. Counts are events, never people: send no identifier and no way of one visitor. Names of paths, steps, actions, metrics and areas must be in the profile; others are refused and the panel says so. At most 5,000 such rows are kept from one export, apart from the 20,000 of errors, so too many of them never cost the errors. Send no days from before the application started counting: a day without rows reads as a day without use.
 
 An error that has not occurred for 14 days is not diagnosed: it is probably over. Its problem stays in the queue and has its turn again when the error comes back.
 
