@@ -2,8 +2,9 @@
 
 The last three months of an invented shop are played through: the exports are stored, the
 diagnosis runs with a scripted model, the owner's answers are filled in, the workshop writes fixes,
-one is released and measured and one is taken back. While the panel is open the workshop and the
-release part go on working, on an invented server. Everything lives in a temporary folder that is removed at the end, so demo data
+one is released and measured and one is taken back. The owner has ideas too: a scripted model writes
+their cards, and they stand at different points of their way. While the panel is open the workshop
+and the release part go on working, on an invented server, and a new idea gets its card. Everything lives in a temporary folder that is removed at the end, so demo data
 cannot reach a real database. Nothing is sent anywhere.
 """
 
@@ -27,11 +28,15 @@ from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.db import connect, transaction
 from kazimiesh.core.export import parse_export
+from kazimiesh.core.profiles import with_profiles
 from kazimiesh.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
-from kazimiesh.core.types import CardStatus, CauseRating, Decision
+from kazimiesh.core.types import CardStatus, CauseRating, Decision, Verdict
 from kazimiesh.demo.loop import COMMAND, Shop
-from kazimiesh.demo.model import Answer, ScriptedModel, ask, fix
-from kazimiesh.demo.world import calls, export, logged
+from kazimiesh.demo.model import Answer, ScriptedModel, ScriptedWriter, ask, fix
+from kazimiesh.demo.world import calls, export, logged, measured, pressed, stepped
+from kazimiesh.growth.jobs import draft_next, measure_ideas
+from kazimiesh.growth.store import SqliteIdeas
+from kazimiesh.growth.types import IdeaDecision, IdeaStatus
 from kazimiesh.nightly import night, week
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.signals.store import SqliteSignals
@@ -42,6 +47,7 @@ _CODE = Path(__file__).parent / "app"
 # Days before today: the first diagnosis, and the release that followed it.
 _DIAGNOSED = 62
 _RELEASED = 60
+_IDEA_RELEASED = 35  # long enough ago for the result of the two ideas that were released
 _HISTORY = 30  # days of signals before the diagnosis
 _TICK_S = 2  # of the workshop and the release part while the panel is open
 _EARLIER = "demo-earlier"  # a version of the engine that never was
@@ -67,6 +73,7 @@ def demo(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
             web = WebConfig(PasswordHasher().hash(password), address, secure_cookies=False, demo=True)
             app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
                              desk=ChangeDesk(conn, settings), projects=Projects(conn, settings),
+                             ideas=SqliteIdeas(conn, settings),
                              analytics=lambda filters: report(conn, filters, clock(), count_demo=True))
             loop.start()
             # The server raises the signal once more when it has stopped; the folder must go first.
@@ -90,10 +97,22 @@ def _go_on(folder: Path, settings: Settings, shop: Shop, clock: Callable[[], dat
     conn = connect(folder / "demo.db")
     try:
         while not stopping.wait(_TICK_S):
-            shop.repair(settings, conn, clock)
-            shop.release(settings, conn, clock)
+            go_on_once(settings, conn, shop, clock)
     finally:
         conn.close()
+
+
+def go_on_once(settings: Settings, conn: sqlite3.Connection, shop: Shop, clock: Callable[[], datetime]) -> None:
+    """One step of all that the service does beside the panel."""
+    shop.repair(settings, conn, clock)
+    shop.release(settings, conn, clock)
+    draft_next(settings, conn, ScriptedWriter(_IDEAS_SAID[settings.language]), clock)
+
+
+def rows_of(today: date) -> Callable[[date], list[dict]]:
+    """What the shop exports about one day, as seen on `today`."""
+    return partial(_rows, released=today - timedelta(days=_RELEASED),
+                   idea_released=today - timedelta(days=_IDEA_RELEASED))
 
 
 def build(
@@ -104,9 +123,12 @@ def build(
     app = AppSettings("demo-shop", "Demo shop", Source("demo-shop.invalid", "kazimiesh"), str(shop.code),
                       release_by="date", expected_codes=("forbidden",),
                       workshop=WorkshopSettings(enabled=True, command=COMMAND),
-                      release=ReleaseSettings(enabled=True, remote=str(shop.shared)))
-    settings = Settings(apps=(app,), max_open_cards=6, problems_per_diagnosis=6,
-                        language=language)
+                      release=ReleaseSettings(enabled=True, remote=str(shop.shared)), project="demo")
+    # A second part of the same project, about which the service knows next to nothing: no export, no code.
+    site = AppSettings("demo-site", "Demo site", None, "", project="demo", connection="connector")
+    settings = with_profiles(Settings(apps=(app, site), max_open_cards=6, problems_per_diagnosis=6,
+                                      language=language), {"demo": _PROFILE[language]})
+    app = settings.apps[0]  # with the sensitive paths of the profile
     conn = connect(folder / "demo.db")
     queue = SqliteQueue(conn, settings)
     cards = SqliteCards(conn, queue, settings)
@@ -114,10 +136,10 @@ def build(
     today = now.astimezone(UTC).date()
     diagnosed = today - timedelta(days=_DIAGNOSED)
     released = today - timedelta(days=_RELEASED)
-    rows = partial(_rows, released=released)
+    rows = rows_of(today)
     morning = datetime.combine(diagnosed, time(5), UTC)
 
-    SqliteSignals(conn).save(app.id, parse_export(export(diagnosed, _HISTORY, rows)), morning)
+    SqliteSignals(conn).save(app.id, parse_export(export(diagnosed, _HISTORY, rows, observes=True)), morning)
     week(settings, conn, ScriptedModel(_answers(language)), morning)
 
     by_problem = {}
@@ -150,13 +172,45 @@ def build(
     shop.server.next_is_sick = True
     released_change("thumbnail.make", morning_of_release + timedelta(hours=2))
 
-    since = export(today, _DIAGNOSED, rows)
+    since = export(today, _DIAGNOSED, rows, observes=True)
     night(settings, conn, lambda _: lambda: since, now)
     ready("stock.check", now - timedelta(hours=1))  # the finished change waits for the owner
+    _ideas_of_the_owner(conn, settings, now)
     _history_of_an_earlier_engine(conn)
     if len(cards.list(CardStatus.CLOSED)) != 2 or len(cards.list(CardStatus.OPEN)) != 2:
         raise RuntimeError("demo_incomplete")
     return conn, settings, shop
+
+
+def _ideas_of_the_owner(conn: sqlite3.Connection, settings: Settings, now: datetime) -> None:
+    """Four ideas: one waits for a yes or no, one is being built, one helped, and one was released without a
+    measure, so the owner is asked what came of it."""
+    ideas = SqliteIdeas(conn, settings)
+    said = _IDEAS_SAID[settings.language]
+    helped, unmeasured, building, open_ = (words for words in said if words)
+
+    def card(words: str, moment: datetime) -> int:
+        number = ideas.create("demo-shop", words, moment).id
+        draft_next(settings, conn, ScriptedWriter(said), lambda: moment + timedelta(minutes=1))
+        ideas.publish(number, ideas.get(number).draft)
+        return number
+
+    today = now.astimezone(UTC).date()
+    released = today - timedelta(days=_IDEA_RELEASED)
+    # Written before the release, so that their cards show the numbers of that time.
+    for words in (helped, unmeasured):
+        moment = datetime.combine(released - timedelta(days=3), time(9), UTC)
+        number = card(words, moment)
+        ideas.decide(number, IdeaDecision.YES, moment + timedelta(hours=1))
+        ideas.set_release(number, day=released)
+    number = card(building, now - timedelta(days=3))
+    ideas.decide(number, IdeaDecision.YES, now - timedelta(days=2))
+    card(open_, now - timedelta(hours=3))
+    measure_ideas(conn, settings, "demo-shop", today, now=now)
+    found = [(idea.status, ideas.record(idea.id).verdict) for idea in ideas.list()]
+    if found != [(IdeaStatus.CLOSED, Verdict.HELPED), (IdeaStatus.CLOSED, Verdict.NOT_ENOUGH_DATA),
+                 (IdeaStatus.BUILDING, None), (IdeaStatus.OPEN, None)]:
+        raise RuntimeError("demo_incomplete")
 
 
 def _history_of_an_earlier_engine(conn: sqlite3.Connection) -> None:
@@ -173,9 +227,9 @@ def _history_of_an_earlier_engine(conn: sqlite3.Connection) -> None:
                 (number, _EARLIER, reason))
 
 
-def _rows(day: date, *, released: date) -> list[dict]:
+def _rows(day: date, *, released: date, idea_released: date) -> list[dict]:
     fixed = day >= released
-    return [
+    return [*_visitors(day, bought=21 if day > idea_released else 12),
         # Still failing: a card waits for the owner.
         *calls(day, "search.query", 230),
         *calls(day, "search.query", 20, "internal_error"),
@@ -199,10 +253,138 @@ def _rows(day: date, *, released: date) -> list[dict]:
     ]
 
 
+def _visitors(day: date, *, bought: int) -> list[dict]:
+    """What visitors did: the steps to an order, two buttons and how long a page took."""
+    return [
+        *stepped(day, "buy", "product", 200),
+        *stepped(day, "buy", "cart", 60),
+        *stepped(day, "buy", "order", bought),
+        *pressed(day, "add-to-cart", 70, 68),
+        *pressed(day, "search", 150, 148),
+        *measured(day, "load-time", 2.8, "product"),
+        *measured(day, "load-time", 1.4, "product", "computer"),
+    ]
+
+
 def _line(name: str, text: str) -> int:
     """The number of the line of the demo shop that holds `text`, so it is never out of date."""
     source = (_CODE / "shop" / name).read_text(encoding="utf-8").splitlines()
     return next(number for number, line in enumerate(source, 1) if text in line)
+
+
+_PROFILE_OF = """\
+name: {name}
+goal: "{goal}"
+target: {{app: demo-shop, path: buy, from: product, to: order, value: 0.12}}
+paths:
+  buy: {{app: demo-shop, steps: [product, cart, order]}}
+actions: {{demo-shop: [add-to-cart, search]}}
+metrics:
+  load-time: {{app: demo-shop, better: lower, areas: [home, product]}}
+feedback: [idea, problem]
+sensitive_paths: {{demo-shop: ["shop/payment*"]}}
+monthly_limit_usd: 2
+"""
+_PROFILE = {
+    "en": _PROFILE_OF.format(name="Demo shop", goal="More visitors finish an order, at least 12 of 100."),
+    "pl": _PROFILE_OF.format(name="Sklep demo",
+                             goal="Więcej odwiedzających kończy zamówienie: co najmniej 12 na 100."),
+}
+
+
+def _said(measure: str, seen: str, proposal: str, serves: str, alternative: str, why_unsure: str) -> dict[str, str]:
+    return {"measure": measure, "seen": seen, "proposal": proposal, "serves": serves, "alternative": alternative,
+            "why_unsure": why_unsure}
+
+
+# The ideas of the demo and their cards, in this order: helped, unmeasured, being built, waiting. The last
+# entry, under the empty key, is the card of any idea typed into the panel.
+_IDEAS_SAID = {
+    "en": {
+        "Show how much delivery costs already in the cart.": _said(
+            "step_share:buy:cart:order",
+            "Many visitors leave the cart without an order.",
+            "Show the cost of delivery under the sum of the cart, before the next step.",
+            "More visitors finish an order.",
+            "Write one line about delivery on the page of a product first.",
+            "Nobody asked the visitors why they leave.",
+        ),
+        "Write warmer texts on the confirmation of an order.": _said(
+            "none",
+            "The confirmation is short and says nothing about what happens next.",
+            "Thank the visitor and say in plain words when the parcel goes out.",
+            "Visitors trust the shop more.",
+            "Leave it as it is.",
+            "No number shows how a visitor felt.",
+        ),
+        "Keep the cart of a visitor who comes back.": _said(
+            "step_share:buy:product:cart",
+            "Few visitors put a product in the cart.",
+            "Keep the cart for a week, so that a visitor can go on where they stopped.",
+            "More visitors finish an order.",
+            "Remind visitors that the cart is kept only while the page is open.",
+            "It is not known how many visitors come back.",
+        ),
+        "Show three example searches when a search finds nothing.": _said(
+            "step_share:buy:product:order",
+            "A search without a result is a dead end.",
+            "Show three searches that find something, under the note that nothing was found.",
+            "More visitors reach a product and order it.",
+            "Fix the search first, so that it finds more.",
+            "It is not known how often a search finds nothing.",
+        ),
+        "": _said(
+            "step_share:buy:product:order",
+            "Nothing measured speaks for or against this idea yet.",
+            "Build the idea as you wrote it, in one place first.",
+            "The goal of the shop: more finished orders.",
+            "Ask a few visitors before anything is built.",
+            "This is a demo: a script wrote this card, not a model.",
+        ),
+    },
+    "pl": {
+        "Pokaż koszt dostawy już w koszyku.": _said(
+            "step_share:buy:cart:order",
+            "Wielu odwiedzających porzuca koszyk bez zamówienia.",
+            "Pokaż koszt dostawy pod sumą koszyka, przed następnym krokiem.",
+            "Więcej odwiedzających kończy zamówienie.",
+            "Najpierw dopisz jedno zdanie o dostawie na stronie produktu.",
+            "Nikt nie zapytał odwiedzających, dlaczego rezygnują.",
+        ),
+        "Napisz cieplejsze teksty na potwierdzeniu zamówienia.": _said(
+            "none",
+            "Potwierdzenie jest krótkie i nie mówi, co będzie dalej.",
+            "Podziękuj i napisz prostymi słowami, kiedy paczka wyjdzie.",
+            "Odwiedzający bardziej ufają sklepowi.",
+            "Zostawić tak, jak jest.",
+            "Żadna liczba nie pokazuje, jak czuł się odwiedzający.",
+        ),
+        "Zapamiętaj koszyk osoby, która wraca.": _said(
+            "step_share:buy:product:cart",
+            "Niewielu odwiedzających dodaje produkt do koszyka.",
+            "Trzymaj koszyk przez tydzień, żeby można było dokończyć później.",
+            "Więcej odwiedzających kończy zamówienie.",
+            "Napisać, że koszyk działa tylko przy otwartej stronie.",
+            "Nie wiadomo, ilu odwiedzających wraca.",
+        ),
+        "Pokaż trzy przykładowe wyszukiwania, gdy nic nie znaleziono.": _said(
+            "step_share:buy:product:order",
+            "Wyszukiwanie bez wyniku to ślepa uliczka.",
+            "Pod informacją o braku wyników pokaż trzy wyszukiwania, które coś znajdują.",
+            "Więcej odwiedzających dociera do produktu i go zamawia.",
+            "Najpierw poprawić wyszukiwarkę, żeby znajdowała więcej.",
+            "Nie wiadomo, jak często wyszukiwanie nic nie znajduje.",
+        ),
+        "": _said(
+            "step_share:buy:product:order",
+            "Żaden pomiar nie przemawia jeszcze za tym pomysłem ani przeciw niemu.",
+            "Zbuduj pomysł tak, jak go opisano, najpierw w jednym miejscu.",
+            "Cel sklepu: więcej ukończonych zamówień.",
+            "Zapytać kilku odwiedzających, zanim cokolwiek powstanie.",
+            "To wersja demo: tę kartę napisał skrypt, a nie model.",
+        ),
+    },
+}
 
 
 # The texts of the scripted model: evidence, cause and change of every problem.
