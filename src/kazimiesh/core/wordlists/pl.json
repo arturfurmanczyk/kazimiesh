@@ -91,5 +91,11 @@
   "size.large": "duża",
   "risk.low": "niskie",
   "risk.medium": "średnie",
-  "risk.high": "wysokie"
+  "risk.high": "wysokie",
+  "idea.measured.counts": "Zmierzone: {part} z {whole} przeszło od kroku {first} do kroku {last} na ścieżce {name} ({value}%).",
+  "idea.measured.step_share": "Zmierzone: {value}% przeszło od kroku {first} do kroku {last} na ścieżce {name}.",
+  "idea.measured.action_use": "Zmierzone: udane naciśnięcia przycisku {name} dziennie: {value}.",
+  "idea.measured.operation_use": "Zmierzone: udane wywołania operacji {name} dziennie: {value}.",
+  "idea.measured.metric": "Zmierzone: miara {name} wynosi zwykle {value}.",
+  "idea.nodata": "Brak danych: za tym pomysłem nie stoi żadna zmierzona liczba."
 }

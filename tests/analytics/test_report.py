@@ -181,7 +181,7 @@ def test_costs_of_a_diagnosis_a_card_and_a_fix_that_helped(store):
     store.call(300_000, diagnosis=idle)
     store.call(400_000, repair=store.repair(card))
     found = of(store)["costs"]
-    assert found == {"total_usd": 1.0, "diagnosis_usd": 0.2, "card_usd": 0.3, "helped_usd": 1.0}
+    assert found == {"total_usd": 1.0, "ideas_usd": None, "diagnosis_usd": 0.2, "card_usd": 0.3, "helped_usd": 1.0}
 
 
 def test_no_helpful_fix_gives_no_cost_of_one(store):
@@ -267,3 +267,19 @@ def test_days_to_release_end_with_the_deployment_that_was_not_put_off(store):
     for step, days in (("merging", 18), ("merged", 18), ("deployed", 18), ("merged", 18), ("deployed", 15), ("healthy", 15)):
         store.add("release_steps", change_id=change, step=step, recorded_at=utc_text(NOW - timedelta(days=days)))
     assert "'days_to_release': 5" in str(of(store, days=30))
+
+
+def test_the_report_counts_ideas_apart_from_diagnoses(store):
+    store.card(cost=200_000, verdict="helped")
+    store.add("model_calls", app_id="shop", model="m", input_tokens=1, output_tokens=1, cost_microusd=300_000,
+              called_at=utc_text(NOW), idea_id=1)
+    store.add("reservations", app_id="shop", cost_microusd=100_000, called_at=utc_text(NOW), idea_id=1)
+    assert of(store)["costs"] == {"total_usd": 0.6, "ideas_usd": 0.4, "diagnosis_usd": 0.2, "card_usd": 0.2,
+                                  "helped_usd": 0.2}
+
+
+def test_ideas_alone_are_costs_and_no_cost_of_a_fix(store):
+    store.add("model_calls", app_id="shop", model="m", input_tokens=1, output_tokens=1, cost_microusd=300_000,
+              called_at=utc_text(NOW), idea_id=1)
+    assert of(store)["costs"] == {"total_usd": 0.3, "ideas_usd": 0.3, "diagnosis_usd": None, "card_usd": None,
+                                  "helped_usd": None}

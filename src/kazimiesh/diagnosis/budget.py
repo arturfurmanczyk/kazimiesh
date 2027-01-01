@@ -13,9 +13,11 @@ from decimal import Decimal
 
 from kazimiesh.core import own
 from kazimiesh.core.db import read_utc, transaction, utc_text
+from kazimiesh.core.profiles import GROWTH_LIMIT_USD
 from kazimiesh.core.settings import Settings
 from kazimiesh.core.version import engine_version
 from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request, Usage, cost, highest_cost
+from kazimiesh.growth.types import Idea
 
 
 MOST_PAID_TRIES = 3  # at one problem in one week; then it rests like a failed one
@@ -29,15 +31,19 @@ class BudgetReached(RuntimeError):
 class Budget:
     def __init__(
         self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic,
-        repair_id: int | None = None, own_app: str | None = None,
+        repair_id: int | None = None, own_app: str | None = None, idea: Idea | None = None,
+        project_limit_usd: Decimal = GROWTH_LIMIT_USD,
     ):
         """`clock` gives running seconds, not the time of day. `own_app` is Kazimiesh itself, which has
-        a lower limit of its own within the monthly one."""
+        a lower limit of its own within the monthly one. `idea`: the calls are for it, and stay within
+        what all ideas, and those of its project, may cost."""
         if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
             raise ValueError("the monthly limit must be a number of at least 0")
         self._conn = conn
         self._limit = monthly_limit_usd * 1_000_000
         self._own_app = own_app
+        self._idea = idea
+        self._project_limit = min(project_limit_usd, GROWTH_LIMIT_USD) * 1_000_000
         self._clock = clock
         self._start: tuple[datetime, float] | None = None
         self.booked = 0  # calls written by this object
@@ -45,9 +51,13 @@ class Budget:
         self._repair = repair_id  # of the workshop, whose calls belong to no diagnosis
 
     @classmethod
-    def of(cls, conn: sqlite3.Connection, settings: Settings, *, repair_id: int | None = None) -> "Budget":
+    def of(
+        cls, conn: sqlite3.Connection, settings: Settings, *, repair_id: int | None = None, idea: Idea | None = None
+    ) -> "Budget":
         own_app = settings.own_app
-        return cls(conn, settings.monthly_limit_usd, repair_id=repair_id, own_app=own_app and own_app.id)
+        profile = None if idea is None else settings.profiles.get(idea.project)
+        return cls(conn, settings.monthly_limit_usd, repair_id=repair_id, own_app=own_app and own_app.id, idea=idea,
+                   project_limit_usd=GROWTH_LIMIT_USD if profile is None else profile.monthly_limit_usd)
 
     def moment(self, now: datetime) -> datetime:
         """Return the present time: `now` plus the time since `now` was first given here.
@@ -66,6 +76,17 @@ class Budget:
             " UNION ALL SELECT app_id, cost_microusd, called_at FROM reservations)"
             " WHERE substr(called_at, 1, 7) = ?1 AND (?2 IS NULL OR app_id = ?2)",
             (month, app_id),
+        ).fetchone()
+        return row[0]
+
+    def _spent_on_ideas(self, now: datetime, project: str | None = None) -> int:
+        """The part of the month's cost that went to ideas; `project`: to those of this one."""
+        row = self._conn.execute(
+            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT idea_id, cost_microusd, called_at FROM model_calls"
+            " UNION ALL SELECT idea_id, cost_microusd, called_at FROM reservations)"
+            " WHERE substr(called_at, 1, 7) = ?1 AND idea_id IS NOT NULL"
+            " AND (?2 IS NULL OR idea_id IN (SELECT id FROM ideas WHERE project = ?2))",
+            (now.astimezone(UTC).strftime("%Y-%m"), project),
         ).fetchone()
         return row[0]
 
@@ -125,7 +146,8 @@ class Budget:
         return {row[0] for row in rows}
 
     def call(
-        self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int, now: datetime
+        self, model: Model, request: Request, *, prompt_tokens: int, app_id: str, problem_id: int | None,
+        now: datetime,
     ) -> Reply:
         """Make one call, or raise BudgetReached. `prompt_tokens` is an upper bound for the request."""
         price = getattr(model, "price", None)
@@ -135,6 +157,11 @@ class Budget:
             raise BudgetReached("budget_reached")
         if app_id == self._own_app and self.spent(moment, app_id) + highest > own.LIMIT_USD * 1_000_000:
             raise BudgetReached("own_budget_reached")
+        if self._idea is not None and (
+            self._spent_on_ideas(moment) + highest > GROWTH_LIMIT_USD * 1_000_000
+            or self._spent_on_ideas(moment, self._idea.project) + highest > self._project_limit
+        ):
+            raise BudgetReached("growth_budget_reached")
         lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
         reservation = self._reserve(*lost)
         booking: tuple | None = lost  # until a cheaper result is certain
@@ -170,8 +197,8 @@ class Budget:
                 self._count(1)
                 return self._conn.execute(
                     "INSERT INTO reservations (app_id, problem_id, cost_microusd, called_at, diagnosis_id,"
-                    " repair_id) VALUES (?, ?, ?, ?, ?, ?)",
-                    (app_id, problem_id, highest, utc_text(moment), self._diagnosis, self._repair),
+                    " repair_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (app_id, problem_id, highest, utc_text(moment), self._diagnosis, self._repair, self._idea_id()),
                 ).lastrowid
         except sqlite3.Error:
             raise BudgetReached("cost_not_written") from None
@@ -207,7 +234,10 @@ class Budget:
     ) -> None:
         self._conn.execute(
             "INSERT INTO model_calls (app_id, problem_id, model, input_tokens, output_tokens,"
-            " cost_microusd, called_at, diagnosis_id, repair_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " cost_microusd, called_at, diagnosis_id, repair_id, idea_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (app_id, problem_id, model, usage.prompt_tokens, usage.output_tokens, cost_microusd,
-             utc_text(moment), self._diagnosis, self._repair),
+             utc_text(moment), self._diagnosis, self._repair, self._idea_id()),
         )
+
+    def _idea_id(self) -> int | None:
+        return None if self._idea is None else self._idea.id

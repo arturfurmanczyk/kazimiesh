@@ -120,12 +120,12 @@ def _checked(given: Any, fields: dict) -> dict:
     return given
 
 
-def _text(fields: dict, name: str) -> str:
+def _text(fields: dict, name: str, most: int = MAX_TEXT) -> str:
     text = "\n".join(visible(line) for line in fields[name].replace("\r\n", "\n").split("\n")).strip()
     if not text:
         raise WrongAnswer(f"{name} is empty.")
-    if len(text) > MAX_TEXT:
-        raise WrongAnswer(f"{name} is longer than {MAX_TEXT} characters.")
+    if len(text) > most:
+        raise WrongAnswer(f"{name} is longer than {most} characters.")
     return text
 
 
