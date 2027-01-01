@@ -35,6 +35,34 @@ class ScriptedModel:
         return use(answer.tool, dict(answer.given))
 
 
+class ScriptedWriter:
+    """Writes the card of an idea. `said` gives, by the words of the owner, the texts and the measure of the
+    ideas the demo plays through; every other idea gets the texts under the empty key."""
+
+    name = WRITER
+
+    def __init__(self, said: Mapping[str, Mapping[str, str]]) -> None:
+        self._said = said
+
+    def turn(self, request: Request) -> Reply:
+        data = json.loads(request.messages[0]["content"].split("\n", 1)[1])
+        said = dict(self._said.get(data["owner_idea"], self._said[""]))
+        picked, target = self._pick(data["measures"], said.pop("measure"))
+        files = ["shop/search.py"] if data["part"]["has_code"] else []
+        return use("write_idea", {
+            **said, "change": "layout", "larger": False, "files": files, "risk": "low", "confidence": "low",
+            "measure": picked, "operation": "", "target": target,
+        })
+
+    def _pick(self, offered: list[dict], wanted: str) -> tuple[str, float]:
+        """The measure with a target half as high again, or a fifth for the goal of the shop."""
+        for choice in offered:
+            if choice["id"] == wanted and choice["value_now"] is not None:
+                better = 1.2 if wanted == "step_share:buy:product:order" else 1.5
+                return wanted, min(1.0, round(choice["value_now"] * better, 3))
+        return "none", 0
+
+
 def use(tool: str, given: Mapping[str, object]) -> Reply:
     """The answer of a model that calls one tool."""
     call = ToolCall(f"call-{tool}", tool, given)

@@ -23,6 +23,8 @@ from kazimiesh.growth.observations import MAX_OBSERVATIONS, SqliteObservations, 
 MAX_SIGNALS = 20_000  # rows of one export that are stored and ranked
 # Refusals of an observation that take nothing away from the days of the export.
 _NOTHING_LOST = ("duplicate", "outside_period")
+# A line whose kind is not known may have been an observation.
+_UNKNOWN_LINE = ("not_json", "line_too_long", "unknown_kind")
 
 
 class FetchError(Exception):
@@ -181,7 +183,9 @@ def collect(
 
 def _observe(conn: sqlite3.Connection, app_id: str, export: Export, profile: Profile | None) -> None:
     """Keep the observations, and write what was refused to the fetch that was just saved."""
-    refused = Counter(rejected.reason for rejected in export.rejected if rejected.observation)
+    lost = [rejected.reason for rejected in export.rejected
+            if rejected.observation or rejected.reason in _UNKNOWN_LINE]
+    refused = Counter(lost)
     if len(export.observations) > MAX_OBSERVATIONS:
         kept = []
         refused["too_many_observations"] += len(export.observations)
@@ -190,8 +194,9 @@ def _observe(conn: sqlite3.Connection, app_id: str, export: Export, profile: Pro
         refused += unknown
     # What a broken row was about is unknown, and days saved without it would read as days
     # without use. The same when no name was known. The stored days stay as they were.
-    broken = any(r.observation and r.reason not in _NOTHING_LOST for r in export.rejected)
-    if profile is not None and not broken and (kept or not refused):
+    broken = any(reason not in _NOTHING_LOST for reason in lost)
+    # Checks are not kept by anyone yet, so they say nothing against the counts of the same days.
+    if profile is not None and not broken and (kept or not refused.keys() - {"not_kept_yet"}):
         header = export.header
         SqliteObservations(conn).save(app_id, "app", header.first_day, header.last_day, kept)
     if refused:

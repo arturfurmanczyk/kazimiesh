@@ -156,7 +156,7 @@ class Projects:
 
     def sees_paths(self, app_id: str, today: date) -> bool:
         """Whether the application has counted its steps and buttons lately."""
-        return bool(SqliteObservations(self._conn).covered(app_id, today - _PATHS_SEEN, today, source="app"))
+        return SqliteObservations(self._conn).counted_paths(app_id, today - _PATHS_SEEN, today)
 
     def new_versions(self, app_id: str, first: date, last: date) -> list[tuple[str, date]]:
         """The versions of the application that were downloaded for the first time on these days."""

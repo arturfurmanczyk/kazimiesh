@@ -124,6 +124,9 @@ def parse_export(text: str) -> Export:
             # beyond the bound is not read: so many are not kept anyway.
             observation_lines += 1
             if observation_lines > MAX_ROWS:
+                if observation_lines == MAX_ROWS + 1:
+                    # Noted once: days saved without the rest would read as days without use.
+                    rejected.append(Rejected(number, "not_read", True))
                 continue
         else:
             row_lines += 1

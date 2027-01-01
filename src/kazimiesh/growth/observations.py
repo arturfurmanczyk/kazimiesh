@@ -33,11 +33,15 @@ def accept(app_id: str, profile: Profile | None, rows: Sequence[Observation]) ->
             return row.name in areas and (row.area is None or row.area in areas[row.name])
         if row.kind == ObservationKind.FEEDBACK_COUNT:
             return row.name in profile.feedback
-        return False  # no profile names the checks of a robot yet
+        return False  # the checks of a robot, which no profile names yet
 
     kept = [row for row in rows if known(row)]
-    if len(kept) < len(rows):
-        refused["unknown_name"] = len(rows) - len(kept)
+    # Under a reason of their own: an unknown name means a renamed button or step, and a check does not.
+    checks = sum(row.kind == ObservationKind.CHECK_RESULT for row in rows)
+    if checks:
+        refused["not_kept_yet"] = checks
+    if len(rows) - len(kept) > checks:
+        refused["unknown_name"] = len(rows) - len(kept) - checks
     return kept, refused
 
 
@@ -73,6 +77,14 @@ class SqliteObservations:
             (app_id, first.isoformat(), last.isoformat(), source),
         )
         return [date.fromisoformat(row[0]) for row in found]
+
+    def counted_paths(self, app_id: str, first: date, last: date) -> bool:
+        """Whether the application counted a step or a button; metrics alone show no paths."""
+        return self._conn.execute(
+            "SELECT 1 FROM observations WHERE app_id = ? AND source = 'app' AND day BETWEEN ? AND ?"
+            " AND kind IN (?, ?) LIMIT 1",
+            (app_id, first.isoformat(), last.isoformat(), ObservationKind.STEP_COUNT, ObservationKind.ACTION_COUNT),
+        ).fetchone() is not None
 
     def rows(self, app_id: str, kind: ObservationKind, name: str, first: date, last: date,
              *, source: str | None = None) -> list[Observation]:

@@ -24,6 +24,7 @@ from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.own import LIMIT_USD
 from kazimiesh.core.types import REMIND_DAYS, Card, CardStatus, Problem, ProblemKind, Verdict
 from kazimiesh.core.words import day as written_day
+from kazimiesh.growth.jobs import MOST_TRIES
 from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import Idea, IdeaStatus
 from kazimiesh.nightly import latest_slot
@@ -33,9 +34,7 @@ from kazimiesh.web.security import MAX_FORM_BYTES, SESSION_LIFE, Refused, Sessio
 from kazimiesh.web.texts import LANGUAGES, choose_language, number, text
 
 LANGUAGE_COOKIE = "kazimiesh_lang"
-# After so many failed drafts of a card only the owner can move the idea on.
 _SKIPPED = ("duplicate", "outside_period")
-IDEA_TRIES = 3
 # Codes of a failed download with words of their own; every code is shown as well.
 _FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_application", "future_period",
                  "too_many_signals", "all_rows_rejected")
@@ -151,7 +150,7 @@ class Panel:
         if idea.status in (IdeaStatus.DRAFT, IdeaStatus.OPEN):
             return True
         if idea.status == IdeaStatus.WAITING:
-            return idea.tries >= IDEA_TRIES
+            return idea.tries >= MOST_TRIES
         return (idea.status == IdeaStatus.CLOSED
                 and self.ideas.record(idea.id).verdict == Verdict.NOT_ENOUGH_DATA)
 
@@ -358,7 +357,7 @@ class Panel:
 
     def refused_lines(self, language: str, refused: dict[str, int]) -> list[str]:
         """Why some counts of steps and buttons of a download were not kept."""
-        known = ("unknown_name", "no_profile", "too_many_observations")
+        known = ("unknown_name", "no_profile", "too_many_observations", "not_kept_yet")
         lines = [text(language, f"project.refused_{code}", count=refused[code]) for code in known if code in refused]
         # The same two as in signals/collect.py: they take nothing away from the days of the export.
         if skipped := sum(refused.get(code, 0) for code in _SKIPPED):

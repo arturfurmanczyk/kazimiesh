@@ -104,6 +104,10 @@ class Ideas(Screen):
         return re.search(r'name="csrf" value="([^"]+)"', self.client.get("/").text).group(1)
 
     def post(self, path, **fields):
+        if path.endswith("/publish") and "shown" not in fields:
+            # As the form of a page drawn just now would send it.
+            idea = self.ideas.get(int(path.split("/")[2]))
+            fields["shown"] = str(idea.status)
         return self.client.post(path, data={"csrf": self.csrf(), **fields}, headers={"accept-language": "en"})
 
     def text(self, path, language="en"):

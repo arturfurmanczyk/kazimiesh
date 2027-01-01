@@ -11,6 +11,7 @@ from kazimiesh.analytics.report import report
 from kazimiesh.core.db import utc_text
 from kazimiesh.core.profiles import with_profiles
 from kazimiesh.core.settings import AppSettings
+from kazimiesh.core.observations import Observation, ObservationKind
 from kazimiesh.growth.observations import SqliteObservations
 from kazimiesh.web.app import WebConfig, create_app
 
@@ -93,16 +94,29 @@ def test_it_says_what_is_not_seen(tmp_path):
 def test_what_is_seen_is_not_called_unseen(tmp_path):
     screen = shop(tmp_path)
     day = screen.clock().date() - timedelta(days=28)
-    SqliteObservations(screen.conn).save("demo-shop", "app", day, day, [])
+    SqliteObservations(screen.conn).save("demo-shop", "app", day, day, [step(day)])
     page = text_of(screen, "/projects/demo-shop/settings")
     for line in ("Errors are not seen", "Code is not seen", "Paths are not seen"):
         assert line not in page, line
 
 
+@pytest.mark.parametrize("rows", [[], ["load time"]])
+def test_a_download_without_steps_or_buttons_shows_no_paths(tmp_path, rows):
+    screen = shop(tmp_path)
+    day = screen.clock().date() - timedelta(days=2)
+    found = [Observation(ObservationKind.METRIC, day, "load-time", device="phone", value=2.0)] if rows else []
+    SqliteObservations(screen.conn).save("demo-shop", "app", day, day, found)
+    assert "Paths are not seen" in text_of(screen, "/projects/demo-shop/settings")
+
+
+def step(day):
+    return Observation(ObservationKind.STEP_COUNT, day, "buy", step="cart", device="phone", count=1)
+
+
 def test_observations_older_than_four_weeks_are_not_seen(tmp_path):
     screen = shop(tmp_path)
     day = screen.clock().date() - timedelta(days=29)
-    SqliteObservations(screen.conn).save("demo-shop", "app", day, day, [])
+    SqliteObservations(screen.conn).save("demo-shop", "app", day, day, [step(day)])
     assert "Paths are not seen" in text_of(screen, "/projects/demo-shop/settings")
 
 
@@ -112,6 +126,7 @@ def test_observations_older_than_four_weeks_are_not_seen(tmp_path):
     ('{"too_many_observations": 6000}', ["6000", "Too many"]),
     ('{"bad_value": 1, "duplicate": 2}', ["broken (1, bad_value)", "skipped (2)"]),
     ('{"a_code_of_tomorrow": 4}', ["4", "a_code_of_tomorrow"]),
+    ('{"not_kept_yet": 3}', ["3", "does not keep them yet"]),
 ])
 def test_refused_observations_are_told_with_their_reason(tmp_path, value, words):
     screen = shop(tmp_path)

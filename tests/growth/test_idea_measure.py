@@ -96,13 +96,26 @@ def test_a_target_that_was_reached_without_getting_better_did_not_help():
     assert judged.verdict == Verdict.NO_CHANGE
 
 
-def test_a_new_function_needs_no_days_before():
-    assert judge_idea(USE_3, "higher", [], uses(4, days=28), elapsed=28).verdict == Verdict.HELPED
+def test_a_new_function_of_an_application_that_was_observed_starts_from_zero():
+    assert judge_idea(USE_3, "higher", uses(0, days=28), uses(4, days=28), elapsed=28).verdict == Verdict.HELPED
+
+
+@pytest.mark.parametrize("expected, before, after", [
+    (USE_3, uses(0, days=6), uses(4, days=28)),
+    (USE_3, [], uses(4, days=28)),
+    (LOAD_2S, metric(3.0, days=6), metric(1.0)),
+    (SHARE_45, share(240, 90, days=6), share(260, 200)),
+])
+@pytest.mark.parametrize("elapsed, verdict", [(28, None), (60, Verdict.NOT_ENOUGH_DATA)])
+def test_6_days_before_say_nothing(expected, before, after, elapsed, verdict):
+    better = "lower" if expected is LOAD_2S else "higher"
+    judged = judge_idea(expected, better, before, after, elapsed=elapsed)
+    assert (None if judged is None else judged.verdict) == verdict
 
 
 def test_an_unused_function_is_told_after_60_days():
-    assert judge_idea(USE_3, "higher", [], uses(0, days=28), elapsed=28) is None
-    assert judge_idea(USE_3, "higher", [], uses(0, days=60), elapsed=60).verdict == Verdict.NO_CHANGE
+    assert judge_idea(USE_3, "higher", uses(0, days=28), uses(0, days=28), elapsed=28) is None
+    assert judge_idea(USE_3, "higher", uses(0, days=28), uses(0, days=60), elapsed=60).verdict == Verdict.NO_CHANGE
 
 
 def test_a_use_that_fell_is_worse_at_once():

@@ -16,7 +16,7 @@ from kazimiesh.growth.types import Expected, Judged, Measure, MeasureKind
 from kazimiesh.signals.store import load_window
 
 MIN_WHOLE = 100  # entries into the first step, in each of the two periods
-MIN_DAYS = 7  # days with data after the change
+MIN_DAYS = 7  # days with data before the change, and as many after it
 LAST_DAYS = 60  # after so long there is a verdict, whatever there is to go on
 _WORSE = Fraction(3, 2)
 _USES = (MeasureKind.ACTION_USE, MeasureKind.OPERATION_USE)
@@ -107,8 +107,9 @@ def judge_idea(expected: Expected, better: Literal["lower", "higher"], before: S
     def judged(verdict: Verdict) -> Judged:
         return Judged(verdict, _float(was), _float(now))
 
+    # A new function of an application that was observed has its days before, with zeros.
     too_little = (
-        len(after) < MIN_DAYS or now is None
+        min(len(before), len(after)) < MIN_DAYS or now is None
         or (kind == MeasureKind.STEP_SHARE and min(_whole(before), _whole(after)) < MIN_WHOLE)
         or (kind == MeasureKind.METRIC and was is None)
     )
@@ -117,7 +118,6 @@ def judge_idea(expected: Expected, better: Literal["lower", "higher"], before: S
     # Turned so that more is always better.
     sign = 1 if better == "higher" else -1
     reached = sign * (now - Fraction(str(expected.target))) >= 0
-    # A new function has nothing from before to be better than.
     if reached and (was is None or sign * (now - was) > 0):
         return judged(Verdict.HELPED)
     if was is not None and sign * (now - was) < 0 and max(was, now) >= _WORSE * min(was, now):

@@ -296,6 +296,46 @@ def test_without_a_profile_no_day_counts_as_observed(conn):
     assert covered_by_observations(conn) == [] and refused_of_newest_fetch(conn) == {"no_profile": 1}
 
 
+@pytest.mark.parametrize("line, reason", [
+    ('{"kind": "step_count", "day":', "not_json"),
+    ("x" * 9000, "line_too_long"),
+    ('{"kind": "step_cuont", "day": "2026-01-30"}', "unknown_kind"),
+])
+def test_a_line_of_unknown_meaning_keeps_no_day_without_use(conn, line, reason):
+    collect_with(conn, version_2(step()))
+    result = collect_with(conn, version_2(CALLS, step(1)) + "\n" + line)
+    assert result.error is None and count(conn, "signals") == 1
+    assert [row[0] for row in conn.execute("SELECT count FROM observations")] == [1]  # as before this download
+    assert refused_of_newest_fetch(conn) == {reason: 1}
+
+
+def test_a_broken_line_of_version_1_is_refused_as_before(conn):
+    text = version_2(CALLS, schema="kazimiesh.signals/1") + "\n{"
+    assert collect_with(conn, text).error is None
+    assert count(conn, "signals") == 1 and refused_of_newest_fetch(conn) is None
+
+
+def test_observation_lines_that_are_not_read_break_the_download(conn, monkeypatch):
+    monkeypatch.setattr("kazimiesh.core.export.MAX_ROWS", 3)
+    collect_with(conn, version_2(step()))
+    # Doubled rows lose nothing by themselves, but they push the last one over the bound.
+    result = collect_with(conn, version_2(step(1), step(1), step(1), step(step="order")))
+    assert result.error is None
+    assert [row[0] for row in conn.execute("SELECT count FROM observations")] == [1]
+    assert refused_of_newest_fetch(conn) == {"duplicate": 2, "not_read": 1}
+
+
+def check(**changes):
+    return {"kind": "check_result", "day": "2026-01-30", "check": "order", "hour": 3, "step": "cart",
+            "outcome": "ok", **changes}
+
+
+def test_checks_are_not_kept_yet_and_cost_no_day(conn):
+    assert collect_with(conn, version_2(CALLS, check())).error is None
+    assert refused_of_newest_fetch(conn) == {"not_kept_yet": 1}
+    assert covered_by_observations(conn) == [D1] and count(conn, "observations") == 0
+
+
 def test_observations_that_were_all_refused_are_not_days_without_use(conn):
     assert collect_with(conn, version_2(CALLS, step(device="watch"))).error is None
     assert covered_by_observations(conn) == []

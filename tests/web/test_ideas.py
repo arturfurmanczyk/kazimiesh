@@ -1,5 +1,7 @@
+import html
 import re
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +10,7 @@ from projects_helpers import Screen
 from web_helpers import BASE
 
 from kazimiesh.core.types import Risk, Verdict
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import ChangeKind, IdeaDecision, MeasureKind, Size
 
 
@@ -233,6 +236,36 @@ def test_an_unknown_failure_code_does_not_break_the_page(panel):
     idea_id = panel.waiting()
     panel.ideas.failed(idea_id, "some_new_code", panel.clock(), counts=True)
     assert "some_new_code" in panel.page(f"/ideas/{idea_id}")
+
+
+def test_an_idea_whose_drafts_were_all_interrupted_offers_to_try_again(panel):
+    idea_id = panel.waiting()
+    for _ in range(3):
+        panel.ideas.start_try(idea_id, panel.clock())
+    # The third may still be writing: nothing is called interrupted before it had its time.
+    assert "not written the card yet" in panel.page(f"/ideas/{idea_id}")
+    panel.clock.pass_time(hours=1)
+    page = panel.text(f"/ideas/{idea_id}")
+    assert "was interrupted" in page and "not written the card yet" not in page
+    assert f'action="/ideas/{idea_id}/again"' in page
+    assert "przerwane" in panel.text(f"/ideas/{idea_id}", "pl")
+    assert panel.post(f"/ideas/{idea_id}/again").status_code == 303
+    assert panel.ideas.get(idea_id).tries == 0
+
+
+@pytest.mark.parametrize("code", [
+    "budget_reached", "own_budget_reached", "growth_budget_reached", "cost_not_written", "wrong_application",
+    "no_answer", "refusal", "model_context_window_exceeded", "connection", "status_401", "status_529", "bad_answer",
+    "failed", "code_missing", "not_started",
+])
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_every_failure_of_a_draft_reads_as_a_sentence(panel, code, language):
+    idea_id = panel.waiting()
+    panel.ideas.failed(idea_id, code, panel.clock(), counts=False)
+    page = panel.text(f"/ideas/{idea_id}", language)
+    said = re.search(r'<p class="alert">(.*?)</p>', page, re.S).group(1)
+    assert "_" not in said and "idea.failure" not in said, said
+    assert not said.rstrip().endswith("."  + code)
 
 
 def test_an_owner_can_fill_in_a_card_without_a_model(panel):
@@ -495,3 +528,116 @@ def test_without_ideas_the_panel_is_as_before(tmp_path):
 def test_the_page_of_an_idea_takes_the_styles_of_a_card(panel):
     for idea_id in (panel.drafted(), panel.opened()):
         assert '<main id="main" class="area-card area-idea">' in panel.page(f"/ideas/{idea_id}")
+
+
+def test_sensitive_words_typed_by_the_owner_make_the_card_high_risk(panel):
+    idea_id = panel.waiting()
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="Show the price earlier."))
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_sensitive_words_of_the_idea_make_a_hand_filled_card_high_risk(panel):
+    idea_id = panel.waiting("Usuń stare konto.")
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields())
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_an_edit_that_adds_sensitive_words_raises_the_risk_of_the_draft(panel):
+    idea_id = panel.drafted()
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(serves="Fewer refunds."))
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_texts_saved_as_the_model_wrote_them_are_not_judged_again(panel):
+    # The measured sentence names steps of a path, and was judged when the card was drafted.
+    idea_id = panel.drafted(seen="Measured: 5 of 10 went from cart to payment.")
+    draft_ = panel.ideas.get(idea_id).draft
+    fields = panel.card_fields(**{name: getattr(draft_, name)
+                                  for name in ("seen", "proposal", "serves", "alternative", "why_unsure")})
+    panel.post(f"/ideas/{idea_id}/publish", **fields)
+    assert panel.ideas.get(idea_id).draft.risk == Risk.LOW
+
+
+def test_a_card_filled_in_by_hand_has_no_kind_chosen_for_the_owner(panel):
+    idea_id = panel.waiting()
+    page = panel.page(f"/ideas/{idea_id}")
+    select = page[page.index('name="change"'):]
+    select = select[:select.index("</select>")]
+    assert '<option value="" selected' in select and select.count("selected") == 1
+    answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(change=""))
+    assert answer.status_code == 400 and "Choose the kind of change." in answer.text
+    assert panel.status(idea_id) == IdeaStatus.WAITING
+
+
+def test_an_unreadable_idea_says_so_and_breaks_no_other_page(panel, caplog):
+    broken, sound = panel.waiting("A secret wish."), panel.waiting("Another one.")
+    panel.conn.execute("UPDATE ideas SET draft = '{' WHERE id = ?", (broken,))
+    listing = panel.text("/projects/demo-shop/ideas")
+    assert "Another one." in listing and "A secret wish." not in listing
+    assert panel.client.get("/").status_code == 200
+    answer = panel.client.get(f"/ideas/{broken}", headers={"accept-language": "en"})
+    assert "cannot be read" in answer.text and "secret" not in answer.text
+    assert panel.client.get(f"/ideas/{broken}/brief.md").status_code == answer.status_code >= 400
+    assert "secret" not in caplog.text and str(broken) in caplog.text
+
+
+def test_a_release_given_by_day_does_not_name_its_own_version_as_another(panel):
+    idea_id = panel.closed()
+    released = panel.ideas.get(idea_id).release_day
+    # The version that went out on that day is first downloaded on the night after it.
+    for day, version in ((-5, "1.0.0"), (1, "2.0.0"), (9, "2.1.0")):
+        moment = datetime.combine(released + timedelta(days=day), time(3), UTC)
+        panel.fetched(version=version, at=moment)
+    part = panel.text(f"/ideas/{idea_id}")
+    part = part[part.index("Other releases of that time"):]
+    assert "2.1.0" in part and "2.0.0" not in part
+
+
+def test_a_card_that_arrived_while_the_owner_typed_is_shown_before_theirs_is_saved(panel):
+    idea_id = panel.waiting()
+    assert 'name="shown" value="waiting"' in panel.page(f"/ideas/{idea_id}")
+    panel.ideas.save_draft(idea_id, draft(proposal="The proposal of the model."))
+    typed = panel.card_fields(proposal="What I typed.", seen="", shown="waiting")
+    answer = panel.post(f"/ideas/{idea_id}/publish", **typed)
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert panel.ideas.get(idea_id).draft.proposal == "The proposal of the model."
+    page = html.unescape(answer.text)
+    assert "The proposal of the model." in page and "What I typed." in page
+    assert 'name="shown" value="draft"' in answer.text
+    # Only what was typed is kept: a field left empty must not wipe what the model has just written.
+    assert re.search(r'<textarea id="f-seen"[^>]*>\n(.*?)</textarea>', answer.text, re.S).group(1) == draft().seen
+    assert re.search(r'<option value="step_share:buy:product:order" selected', answer.text)
+    assert panel.post(f"/ideas/{idea_id}/publish", **{**typed, "shown": "draft"}).status_code == 303
+    assert panel.ideas.get(idea_id).draft.proposal == "What I typed."
+
+
+def test_a_draft_that_lands_while_the_card_is_being_saved_is_not_overwritten(panel, monkeypatch):
+    idea_id = panel.waiting()
+    real = SqliteIdeas.publish
+
+    def publish(self, number, card, **kwargs):
+        self.save_draft(number, draft(proposal="The proposal of the model."))
+        return real(self, number, card, **kwargs)
+
+    monkeypatch.setattr(SqliteIdeas, "publish", publish)
+    answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="What I typed.", shown="waiting"))
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert "What I typed." in answer.text
+
+
+def test_a_card_form_without_the_state_it_was_drawn_from_is_refused(panel):
+    idea_id = panel.waiting()
+    for shown in ("", "nonsense"):
+        answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(shown=shown))
+        assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.WAITING
+
+
+def test_the_file_of_the_panel_names_the_paths_of_the_settings(tmp_path):
+    base = configured()
+    shop = replace(base.apps[0], sensitive_paths=("shop/admin*",), closed_paths=("shop/billing/*",))
+    panel = Screen(tmp_path, replace(base, apps=(shop, *base.apps[1:])), ideas=True).sign_in()
+    idea_id = panel.ideas.create("demo-shop", "Show example searches.", panel.clock()).id
+    panel.ideas.publish(idea_id, draft())
+    panel.ideas.decide(idea_id, IdeaDecision.TALK, panel.clock())
+    brief = panel.page(f"/ideas/{idea_id}/brief.md")
+    assert "shop/admin*" in brief and "shop/billing/*" in brief

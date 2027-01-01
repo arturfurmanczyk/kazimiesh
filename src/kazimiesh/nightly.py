@@ -21,6 +21,8 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.code import CodeReader, Hiding
 from kazimiesh.diagnosis.diagnose import run as diagnose_application
 from kazimiesh.diagnosis.model import Model
+from kazimiesh.growth.jobs import measure_ideas
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.outcomes.run import measure_releases
 from kazimiesh.signals.collect import collect
 from kazimiesh.signals.queue import SqliteQueue
@@ -79,8 +81,8 @@ def _tell(notifier: Notifier | None, cards: SqliteCards, panel_url: str) -> None
 
 
 def _recognise(app: AppSettings, version: str | None, marks_of: Callable[[AppSettings, str | None], Mapping[int, datetime]],
-               cards: SqliteCards, today: date) -> None:
-    """Record the release of the cards whose mark is in the code that runs."""
+               record: Callable, what: str, today: date) -> None:
+    """Record the release of the cards or ideas whose mark is in the code that runs."""
     try:
         marks = marks_of(app, version)
     except CopyError as error:  # the owner can still record a release by hand
@@ -88,8 +90,8 @@ def _recognise(app: AppSettings, version: str | None, marks_of: Callable[[AppSet
         return
     # On a branch only a commit names a release: another version may be the same for years.
     named = app.release_by == "version" and (not app.code_branch or is_commit(version))
-    for card_id in cards.recognise_releases(app.id, marks, version if named else None, today):
-        _log.info("release recognised: app %s, card %d", app.id, card_id)
+    for number in record(app.id, marks, version if named else None, today):
+        _log.info("release recognised: app %s, %s %d", app.id, what, number)
 
 
 def night(
@@ -103,16 +105,23 @@ def night(
     clock: Callable[[], datetime] | None = None,
     update_code: Callable[[AppSettings, str | None], None] | None = None,
     marks_of: Callable[[AppSettings, str | None], Mapping[int, datetime]] | None = None,
+    idea_marks_of: Callable[[AppSettings, str | None], Mapping[int, datetime]] | None = None,
 ) -> NightReport:
-    """Collect the export of every application, rank its problems and measure its releases.
+    """Collect the export of every application, rank its problems and measure its releases and ideas.
 
     `update_code` brings the copy of the code to the version that the export reports.
-    `marks_of` then gives the cards that this code says it is for; see `source.marked_cards`."""
+    `marks_of` then gives the cards that this code says it is for, and `idea_marks_of` the ideas; see
+    `source.marked_cards` and `source.marked_ideas`."""
     today = now.astimezone(UTC).date()
     signals = SqliteSignals(conn)
     queue = SqliteQueue(conn, settings)
     cards = SqliteCards(conn, queue, settings)
+    ideas = SqliteIdeas(conn, settings)
     failed, measured = [], 0
+    try:
+        ideas.wake(today)
+    except Exception as error:
+        _log.error("ideas not woken: %s", type(error).__name__)
     for app in settings.apps:
         try:
             error_code = None
@@ -132,12 +141,19 @@ def night(
                     version = signals.latest_version(app.id)
                     update_code(app, version)
                     if marks_of is not None:
-                        _recognise(app, version, marks_of, cards, today)
+                        _recognise(app, version, marks_of, cards.recognise_releases, "card", today)
+                    if idea_marks_of is not None:
+                        _recognise(app, version, idea_marks_of, ideas.recognise, "idea", today)
                 except CopyError as error:  # the old copy stays
                     _log.error("code not updated: app %s, %s", app.id, error, extra={"error_code": str(error)})
                     failed.append(app.id)
             queue.refresh(app.id, today)
             measured += len(measure_releases(conn, _CardsOf(cards, app.id), signals, queue, today))
+            # After the repairs, and on their own: an idea that fails costs no repair its verdict.
+            try:
+                measure_ideas(conn, settings, app.id, today, now=now)
+            except Exception as error:
+                _log.error("ideas not measured: app %s, %s", app.id, type(error).__name__)
         except Exception as error:
             # Only the type: the message of an unknown error may contain anything.
             _log.error("night failed: app %s, %s", app.id, type(error).__name__)

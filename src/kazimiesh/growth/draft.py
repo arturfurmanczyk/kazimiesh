@@ -23,7 +23,7 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.code import CodeReader
 from kazimiesh.diagnosis.model import Model, Reply
 from kazimiesh.diagnosis.prompt import TOOLS
-from kazimiesh.diagnosis.risk import decide_risk, names_guarded
+from kazimiesh.diagnosis.risk import decide_risk, names_guarded, names_sensitive_words
 from kazimiesh.diagnosis.talk import Talk
 from kazimiesh.diagnosis.tools import ReadingTools, ToolError
 from kazimiesh.growth.types import (
@@ -186,6 +186,10 @@ def _card(
             risk = max(Risk.MEDIUM, risk, key=_RISKS.index)
         if places:
             proposal = _with_files(proposal, places, language)
+
+    # Of the model's own texts, not of the sentence and the file names that code adds to them.
+    if names_sensitive_words([*texts.values(), idea.words]):
+        risk = Risk.HIGH
 
     return IdeaDraft(
         seen=f"{_measured(choice, language)}\n\n{texts['seen']}", proposal=proposal, serves=texts["serves"],

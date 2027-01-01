@@ -3,11 +3,14 @@
 from datetime import timedelta
 
 import pytest
-from loop_helpers import START, URL, Calendar, Shop, search_fix
+from loop_helpers import START, URL, Calendar, Shop, copy_code, search_fix
 
 from kazimiesh import service
-from kazimiesh.core.types import CardKind, CardStatus, Decision, Verdict
+from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.types import CardKind, CardStatus, Confidence, Decision, Risk, Verdict
 from kazimiesh.demo.model import ScriptedModel
+from kazimiesh.growth.store import SqliteIdeas
+from kazimiesh.growth.types import ChangeKind, IdeaDecision, IdeaDraft, IdeaStatus, Size
 from kazimiesh.nightly import night, week
 
 
@@ -233,3 +236,65 @@ def test_a_message_that_was_not_sent_goes_with_the_next_night(tmp_path):
     a_night()
     a_night()
     assert [m for m in messages.sent if m[0] == "releases"] == [("releases", 1, URL)] * 2
+
+
+# Ideas.
+
+def idea_calendar(tmp_path):
+    code = copy_code(tmp_path / "app")
+    app = AppSettings("demo-shop", "Demo shop", Source("h", "u"), str(code), code_remote="git@h:demo/shop.git",
+                      release_by="date")
+    calendar = Calendar(tmp_path, apps=(app,))
+    calendar.ideas = SqliteIdeas(calendar.conn, calendar.settings)
+    return calendar
+
+
+def idea_in_building(calendar):
+    number = calendar.ideas.create("demo-shop", "Show three examples.", calendar.at(1)).id
+    calendar.ideas.publish(number, IdeaDraft(
+        seen="", proposal="Show examples.", serves="", alternative="", change=ChangeKind.LAYOUT, size=Size.MEDIUM,
+        risk=Risk.LOW, confidence=Confidence.LOW, why_unsure="", expected=None, language="en"))
+    calendar.ideas.decide(number, IdeaDecision.YES, calendar.at(1))
+    return number
+
+
+def idea_night(calendar, marks):
+    return night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30),
+                 update_code=lambda app, version: None, idea_marks_of=lambda app, version: marks)
+
+
+def test_the_night_recognises_a_release_and_starts_measuring(tmp_path):
+    calendar = idea_calendar(tmp_path)
+    number = idea_in_building(calendar)
+    moment = calendar.at(3)
+    calendar.today += timedelta(days=1)
+    idea_night(calendar, {number: moment})
+    idea = calendar.ideas.get(number)
+    assert (idea.status, idea.release_day) == (IdeaStatus.MEASURING, calendar.today)
+    for _ in range(29):
+        calendar.today += timedelta(days=1)
+        idea_night(calendar, {})
+    assert calendar.ideas.record(number).verdict == Verdict.NOT_ENOUGH_DATA
+
+
+def test_the_night_opens_a_postponed_idea_again(tmp_path):
+    calendar = idea_calendar(tmp_path)
+    number = idea_in_building(calendar)
+    calendar.conn.execute("UPDATE ideas SET status = 'later', stage = NULL, hidden_until = ? WHERE id = ?",
+                          (calendar.today.isoformat(), number))
+    idea_night(calendar, {})
+    assert calendar.ideas.get(number).status == IdeaStatus.OPEN
+
+
+def test_a_failing_idea_does_not_stop_the_measuring_of_repairs(tmp_path, monkeypatch):
+    calendar = Calendar(tmp_path)
+    card = approve_first_card(calendar)
+    release(calendar, card, (300, 0, "1.5.0"))
+    calendar.ideas = SqliteIdeas(calendar.conn, calendar.settings)
+    idea_in_building(calendar)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("marker")
+
+    monkeypatch.setattr("kazimiesh.nightly.measure_ideas", broken)
+    assert until_closed(calendar, card) == Verdict.HELPED

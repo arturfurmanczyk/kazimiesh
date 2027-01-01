@@ -19,6 +19,7 @@ from kazimiesh.core.db import connect
 from kazimiesh.core.export import parse_export
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import Request
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.signals.store import SqliteSignals
 
 
@@ -155,3 +156,48 @@ def test_a_job_that_fails_is_not_started_again_at_once(tmp_path):
     scheduler.run_due()
     scheduler.run_due()
     assert started == ["night", "week"]
+
+
+# Ideas.
+
+def an_idea(tmp_path):
+    conn = seed(tmp_path)
+    config = service.load_config(environment(tmp_path))
+    return conn, SqliteIdeas(conn, config.settings).create("demo-shop", "Show examples.", clock()).id
+
+
+def test_the_job_of_ideas_needs_no_model_key_when_no_idea_waits(tmp_path):
+    env = environment(tmp_path)
+    del env["KAZIMIESH_MODEL_KEY_FILE"]
+    assert service.run_job("idea", env, clock) == service.OK
+
+
+def test_the_job_of_ideas_needs_the_key_when_one_waits(tmp_path):
+    an_idea(tmp_path)
+    env = environment(tmp_path)
+    del env["KAZIMIESH_MODEL_KEY_FILE"]
+    with pytest.raises(service.ConfigError, match="MODEL_KEY"):
+        service.run_job("idea", env, clock)
+
+
+def test_the_job_of_ideas_drafts_the_one_that_waits(tmp_path, monkeypatch):
+    conn, number = an_idea(tmp_path)
+    asked = []
+    monkeypatch.setattr(service, "draft_next", lambda settings, conn, model, clock: asked.append(model.name))
+    assert service.run_job("idea", environment(tmp_path), clock) == service.OK
+    assert asked == [service.load_config(environment(tmp_path)).settings.model]
+
+
+def test_two_jobs_never_draft_at_once(tmp_path, monkeypatch):
+    conn, _ = an_idea(tmp_path)
+    monkeypatch.setattr(service, "draft_next", lambda *_: pytest.fail("drafted beside another run"))
+    with service.run_lock(tmp_path / "kazimiesh.db"):
+        assert service.run_job("idea", environment(tmp_path), clock) == service.BUSY
+
+
+def test_the_job_of_ideas_is_due_while_one_waits(tmp_path):
+    conn = seed(tmp_path)
+    settings = service.load_config(environment(tmp_path)).settings
+    assert not service.is_due(conn, "idea", settings, clock())
+    SqliteIdeas(conn, settings).create("demo-shop", "Show examples.", clock())
+    assert service.is_due(conn, "idea", settings, clock())

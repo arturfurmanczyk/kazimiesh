@@ -349,3 +349,30 @@ def test_a_profile_that_cannot_be_read_says_so(tmp_path):
     (tmp_path / "profiles" / "demo.yaml").write_bytes(b"\xff\xfe")
     with pytest.raises(service.ConfigError, match="profile"):
         service.load_config(env)
+
+
+@pytest.mark.parametrize("name", ["demo.yml", "demo.YML"])
+def test_a_profile_named_yml_is_refused_not_ignored(tmp_path, name):
+    env = with_site(tmp_path)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / name).write_text("name: Demo\ngoal: More orders.\n", encoding="utf-8")
+    with pytest.raises(service.ConfigError, match=rf"profiles/{name}.*\.yaml"):
+        service.load_config(env)
+
+
+def test_a_profiles_folder_that_cannot_be_listed_stops_the_start(tmp_path, monkeypatch):
+    env = with_site(tmp_path)
+
+    def refuse(path):
+        raise PermissionError(13, "no")
+
+    monkeypatch.setattr(service.os, "listdir", refuse)
+    with pytest.raises(service.ConfigError, match="profile"):
+        service.load_config(env)
+
+
+def test_profiles_that_are_a_file_stop_the_start(tmp_path):
+    env = with_site(tmp_path)
+    (tmp_path / "profiles").write_text("name: Demo\n", encoding="utf-8")
+    with pytest.raises(service.ConfigError, match="profile"):
+        service.load_config(env)

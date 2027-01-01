@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Iterable
 from datetime import date, timedelta
 
-from kazimiesh.core.export import SCHEMA
+from kazimiesh.core.export import SCHEMA, SCHEMA_2
 
 
 def export(
@@ -14,12 +14,15 @@ def export(
     *,
     version: str = "1.4.0",
     service: str = "demo-shop",
+    observes: bool = False,
 ) -> str:
-    """Return the export of the `days` full days before today. `rows_of` gives the rows of a day."""
+    """Return the export of the `days` full days before today. `rows_of` gives the rows of a day.
+
+    `observes`: version 2 of the format, which also counts what visitors did."""
     first = today - timedelta(days=days)
     lines = [
         {
-            "schema": SCHEMA,
+            "schema": SCHEMA_2 if observes else SCHEMA,
             "service.name": service,
             "service.version": version,
             "deployment.environment.name": "production",
@@ -64,3 +67,23 @@ def logged(day: date, error_type: str, location: str, count: int) -> list[dict]:
         "code.location": location,
         "count": count,
     }]
+
+
+def stepped(day: date, path: str, step: str, count: int, device: str = "phone") -> list[dict]:
+    """How often a step of a path was reached, or nothing when it never was."""
+    if not count:
+        return []
+    return [{"kind": "step_count", "day": day.isoformat(), "path": path, "step": step, "device": device,
+             "count": count}]
+
+
+def pressed(day: date, action: str, count: int, succeeded: int, device: str = "phone") -> list[dict]:
+    """How often a button was pressed and how often that worked."""
+    return [{"kind": "action_count", "day": day.isoformat(), "action": action, "device": device, "count": count,
+             "succeeded": succeeded}]
+
+
+def measured(day: date, metric: str, value: float, area: str, device: str = "phone") -> list[dict]:
+    """One value of a measure, such as the seconds a page took to load."""
+    return [{"kind": "metric", "day": day.isoformat(), "metric": metric, "area": area, "device": device,
+             "value": value}]

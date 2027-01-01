@@ -78,6 +78,7 @@
   "idea.target.metric.higher": "Miara podana niżej, środkowa wartość z dni: {value} lub więcej. Ocena po co najmniej {days} dniach od wdrożenia.",
   "idea.counter": "Nowa funkcja musi liczyć swoje użycia: każde użycie i to, czy się udało, pod nazwą podaną wyżej, w eksporcie aplikacji.",
   "idea.sensitive": "Wrażliwe ścieżki: zapytaj właściciela, zanim je zmienisz",
+  "idea.closed": "Ścieżki zamknięte: nie zmieniaj ich",
   "idea.questions": "Pytania na rozmowę",
   "idea.question.why": "Co sprawia, że ludzie rezygnują albo o to proszą, i skąd to wiemy?",
   "idea.question.cheaper": "Czy da się taniej sprawdzić, czy to pomoże, zanim powstanie?",

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from kazimiesh.cards.order import PROHIBITIONS
 from kazimiesh.core.profiles import Profile
+from kazimiesh.core.settings import AppSettings
 from kazimiesh.core.types import NotAllowed
 from kazimiesh.core.words import number, quoted, say
 from kazimiesh.growth.types import ChangeKind, Expected, Idea, IdeaStatus, MeasureKind, Size
@@ -17,7 +18,7 @@ _PATH = ("herold", "zavisha", "orshak")
 _QUESTIONS = ("why", "cheaper", "proof")
 
 
-def render(idea: Idea, profile: Profile | None, language: str) -> str:
+def render(idea: Idea, profile: Profile | None, language: str, *, app: AppSettings | None = None) -> str:
     """A talk while the idea is talked over, an order once it is built. No file before the owner's word."""
     draft = idea.draft
     if draft is None or idea.status not in (IdeaStatus.TALKING, IdeaStatus.BUILDING):
@@ -51,8 +52,10 @@ def render(idea: Idea, profile: Profile | None, language: str) -> str:
         draft.expected and draft.expected.measure.kind in (MeasureKind.ACTION_USE, MeasureKind.OPERATION_USE)
     ):
         parts.append(words("idea.counter"))
-    if profile:
-        parts += section("sensitive", "\n".join(profile.sensitive_paths.get(idea.app_id, ())))
+    # The settings of the part may hold more than the profile of the project, and the builder needs all.
+    sensitive = (app.sensitive_paths if app else ()) + (profile.sensitive_paths.get(idea.app_id, ()) if profile else ())
+    parts += section("sensitive", "\n".join(dict.fromkeys(sensitive)))
+    parts += section("closed", "\n".join(app.closed_paths if app else ()))
     if talk:
         parts += [f"## {words('idea.questions')}", "\n".join(f"- {words(f'idea.question.{q}')}" for q in _QUESTIONS)]
         if draft.size == Size.LARGE:

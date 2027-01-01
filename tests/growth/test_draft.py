@@ -322,3 +322,15 @@ def test_the_owners_words_can_name_a_guarded_path_of_a_part_without_code(draft):
 def test_a_new_operation_is_a_new_function_and_so_large(draft):
     card = draft(written(change="layout", measure="new_operation", operation="export_list", target=2))
     assert card.size == Size.LARGE
+
+
+@pytest.mark.parametrize("given", [
+    {"proposal": "Show the price on the button."}, {"alternative": "Delete the page."},
+    {"why_unsure": "The terms of use may forbid it."},
+])
+def test_sensitive_words_of_a_card_make_the_risk_high(draft, given):
+    assert draft(written(**given)).risk == Risk.HIGH
+
+
+def test_sensitive_words_of_the_owner_make_the_risk_high(draft):
+    assert draft(written(), words="Pokaż cenę od razu.").risk == Risk.HIGH

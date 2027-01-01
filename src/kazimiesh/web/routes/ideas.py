@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import date, timedelta
 
 from fastapi import FastAPI, Request
@@ -17,9 +18,12 @@ from kazimiesh.core.profiles import Profile
 from kazimiesh.core.types import NOTE_LIMIT, Confidence, NotAllowed, Risk, Verdict, owner_note
 from kazimiesh.core.words import day as written_day
 from kazimiesh.core.words import say
+from kazimiesh.diagnosis.risk import names_sensitive_words
 from kazimiesh.growth.brief import render
 from kazimiesh.growth.draft import choices
+from kazimiesh.growth.jobs import AGAIN_AFTER, MOST_TRIES
 from kazimiesh.growth.measure import LAST_DAYS
+from kazimiesh.growth.store import IdeaUnreadable
 from kazimiesh.growth.types import (
     WORDS_LIMIT, ChangeKind, Expected, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Measure,
     MeasureKind, Size, Stage, size_of,
@@ -74,7 +78,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
 
     def find(idea_id: str) -> Idea:
         # At most 18 digits, so that the number fits in the database.
-        idea = panel.ideas.get(int(idea_id)) if re.fullmatch(r"[0-9]{1,18}", idea_id) else None
+        try:
+            idea = panel.ideas.get(int(idea_id)) if re.fullmatch(r"[0-9]{1,18}", idea_id) else None
+        except IdeaUnreadable:
+            raise Refused(500, "idea.error_unreadable") from None
         if idea is None:
             raise Refused(404, "idea.error_unknown")
         return idea
@@ -168,7 +175,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
     def form_values(language: str, idea: Idea) -> dict[str, str]:
         draft = idea.draft
         if draft is None:
-            return {**dict.fromkeys(_TEXT_FIELDS, ""), "change": str(ChangeKind.TEXT),
+            # No kind is chosen for the owner: it sets the size of the change.
+            return {**dict.fromkeys(_TEXT_FIELDS, ""), "change": "",
                     "confidence": str(Confidence.MEDIUM), "measure": "none", "target": ""}
         target = measure = ""
         if draft.expected:
@@ -184,6 +192,11 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         expected = idea.draft.expected if idea.draft else None
         first = idea.release_day - timedelta(days=expected.days if expected else 28)
         last = min(idea.release_day + timedelta(days=LAST_DAYS), panel.clock().date())
+        # Nobody named the version of a release given by day: it is the one first downloaded on that
+        # day or, by the night's download, on the next.
+        own = idea.release_version or next(
+            (version for version, _ in panel.projects.new_versions(
+                idea.app_id, idea.release_day, idea.release_day + timedelta(days=1))), None)
         found = [
             (other.release_day, text(language, "idea.other_idea", id=other.id,
                                      day=written_day(language, other.release_day)), f"/ideas/{other.id}")
@@ -200,9 +213,25 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         found += [
             (seen, text(language, "idea.other_version", version=version, day=written_day(language, seen)), "")
             for version, seen in panel.projects.new_versions(idea.app_id, first, last)
-            if version != idea.release_version
+            if version != own
         ]
         return [{"text": line, "href": href} for _, line, href in sorted(found)]
+
+    def failure_of(language: str, idea: Idea) -> str | None:
+        """Why there is no card yet, when the owner has something to do about it."""
+        code = idea.failure
+        if code is None:
+            if idea.status != IdeaStatus.WAITING or idea.tries < MOST_TRIES:
+                return None
+            # A draft that is being written looks the same, until it has had its time.
+            tried = panel.ideas.tried_at(idea.id)
+            if tried is not None and panel.clock() - tried < AGAIN_AFTER:
+                return None
+            return text(language, "idea.failure.interrupted")
+        if code.startswith("status_"):
+            return text(language, "idea.failure.status", code=code.removeprefix("status_"))
+        known = f"idea.failure.{code}"
+        return text(language, known) if known in keys(language) else text(language, "idea.failure.other", code=code)
 
     def page(request: Request, idea: Idea, status: int = 200, *, wrong: str | None = None,
              written: Mapping[str, str] | None = None, notice: str | None = None) -> Response:
@@ -213,11 +242,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         draft = idea.draft
         judging = (idea.status == IdeaStatus.CLOSED and record.verdict == Verdict.NOT_ENOUGH_DATA)
         uses = draft is not None and draft.expected is not None and draft.expected.measure.kind in _USES
-        failure = None
-        if idea.failure:
-            known = f"idea.failure.{idea.failure}"
-            failure = text(language, known) if known in keys(language) else text(
-                language, "idea.failure.other", code=idea.failure)
+        failure = failure_of(language, idea)
         values = None
         if idea.status in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
             values = {**form_values(language, idea), **(written or {})}
@@ -268,7 +293,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         idea = find(idea_id)
         if idea.draft is None or idea.status not in _WITH_FILE:
             raise Refused(404, "idea.no_file")
-        order = render(idea, profile_of(idea), idea.draft.language)
+        order = render(idea, profile_of(idea), idea.draft.language, app=panel.projects.app(idea.app_id))
         if panel.config.demo:
             order = f"> {DEMO_MARK}\n\n{order}"
         return Response(order, media_type="text/markdown",
@@ -281,8 +306,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             raise _Wrong("idea.too_long")
         if not texts["proposal"]:
             raise _Wrong("idea.need_proposal")
+        if not form.get("change"):
+            raise _Wrong("idea.need_change")
         try:
-            change = ChangeKind(form.get("change", ""))
+            change = ChangeKind(form["change"])
             confidence = Confidence(form.get("confidence", ""))
         except ValueError:
             raise _Wrong("error.bad_form") from None
@@ -298,10 +325,15 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             expected = Expected(measure, _target(measure, form.get("target", ""), idea, profile_of(idea)), days)
         # What the model's card had can only grow: the owner may not make a change look smaller or safer.
         size = size_of(change, draft is not None and draft.size == Size.LARGE)
+        risk = draft.risk if draft else Risk.MEDIUM
+        # A text left as the model wrote it was judged then, without what code had added to it.
+        typed = [value for name, value in texts.items() if draft is None or value != _normalised(getattr(draft, name))]
+        if names_sensitive_words([*typed, idea.words]):
+            risk = Risk.HIGH
         return IdeaDraft(
             seen=texts["seen"] or say(written_in, "idea.nodata"), proposal=texts["proposal"],
             serves=texts["serves"], alternative=texts["alternative"] or text(written_in, "idea.do_nothing"),
-            change=change, size=size, risk=draft.risk if draft else Risk.MEDIUM, confidence=confidence,
+            change=change, size=size, risk=risk, confidence=confidence,
             why_unsure=texts["why_unsure"], expected=expected, language=written_in,
         )
 
@@ -312,16 +344,29 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             return answer
         if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
             return stale(request, idea.id)
+        kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
+        if form.get("shown") != idea.status:
+            return overtaken(request, idea.id, form.get("shown"), kept)
         try:
             card = card_of(idea, form, panel.language_of(request))
         except _Wrong as error:
-            kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
             return page(request, idea, 400, wrong=str(error), written=kept)
         try:
-            panel.ideas.publish(idea.id, card)
+            panel.ideas.publish(idea.id, card, shown=idea.status)
         except NotAllowed:
-            return stale(request, idea.id)
+            return overtaken(request, idea.id, form.get("shown"), kept)
         return done(session, idea, "idea.card_saved")
+
+    def overtaken(request: Request, idea_id: int, shown: str | None, kept: Mapping[str, str]) -> Response:
+        """Refuse a card form drawn from a state that has passed, and keep what was typed into it."""
+        idea = panel.ideas.get(idea_id)
+        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
+            return stale(request, idea_id)
+        # Only what was typed: a field left as the empty form had it must not wipe the card of the model.
+        blank = form_values(panel.language_of(request), replace(idea, draft=None))
+        typed = {name: value for name, value in kept.items() if value and value != blank[name]}
+        arrived = shown == IdeaStatus.WAITING and idea.status == IdeaStatus.DRAFT
+        return page(request, idea, 409, wrong="idea.card_arrived" if arrived else "idea.stale", written=typed)
 
     @app.post("/ideas/{idea_id}/decide")
     async def decide(request: Request, idea_id: str):
