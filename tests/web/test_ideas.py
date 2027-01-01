@@ -428,9 +428,13 @@ def test_what_needs_the_owner_is_counted(panel):
 
 
 def test_without_something_waiting_the_ideas_stay_quiet(panel):
-    panel.building(), panel.waiting()
+    building, waiting = panel.building(), panel.waiting()
     page = panel.text("/")
-    assert "Nothing waits for you" in page and "/ideas/" not in page
+    assert "Nothing waits for you" in page and 'id="waiting"' not in page
+    # The one in building is under way; the one without a card is only in the history.
+    under_way = page[page.index('id="running"'):]
+    under_way = under_way[:under_way.index("</section>")]
+    assert f'/ideas/{building}"' in under_way and f'/ideas/{waiting}"' not in under_way
 
 
 def test_the_list_of_ideas_is_grouped_by_what_happens(panel):

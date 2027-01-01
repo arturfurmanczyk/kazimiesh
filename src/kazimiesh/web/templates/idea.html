@@ -103,7 +103,7 @@
   {% set address = "/ideas/" ~ idea.id ~ "/changes/" ~ build.change.change.commit %}
   <p>{{ ui.link_button(t("idea.build.look"), address, main=build.state == "asks") }}</p>
   {% if build.state == "asks" %}
-  <div class="acts">
+  <div class="answers">
     <form method="post" action="{{ address }}/decision">{{ token() }}{{ ui.button(t("change.approve"), "decision", "approve", main=true) }}</form>
     <form method="post" action="{{ address }}/decision">{{ token() }}{{ ui.button(t("change.reject"), "decision", "reject") }}</form>
   </div>

@@ -16,6 +16,7 @@ from itertools import groupby
 from kazimiesh.changes.store import BACK_TO_WORKSHOP
 from kazimiesh.core.db import read_utc, utc_text
 from kazimiesh.core.types import CardStatus, Decision, Verdict
+from kazimiesh.growth.types import IdeaStatus
 
 
 class Kind(StrEnum):
@@ -52,6 +53,7 @@ class Event:
     card_id: int | None
     data: Mapping[str, object]
     cursor: str  # where the next page starts after this event
+    idea_id: int | None = None  # never together with `card_id`
 
 
 @dataclass(frozen=True)
@@ -65,6 +67,8 @@ _CURSOR = re.compile(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ)~(\d\d)~(\d{1,18})")
 _RANK = {kind: rank for rank, kind in enumerate(Kind)}
 # Events made of other rows number them on their own, so they sort apart.
 _WEEK_ONLY, _WENT_WRONG = 99, 98
+# Ideas and their decisions and verdicts have numbers of their own, which those of cards would collide with.
+_OF_IDEAS = 10**17
 
 _STEP_TONES = {"healthy": Tone.GOOD, "rolling_back": Tone.BAD, "rolled_back": Tone.BAD, "failed": Tone.BAD}
 _VERDICT_TONES = {Verdict.HELPED: Tone.GOOD, Verdict.WORSE: Tone.BAD}
@@ -80,6 +84,7 @@ class _Raw:
     app_id: str | None
     card_id: int | None
     data: dict
+    idea_id: int | None = None
 
     @property
     def key(self) -> tuple[datetime, int, int]:
@@ -110,6 +115,7 @@ def read(
         *_verdicts(conn, only),
         *_switches(conn, only),
         *_went_wrong(conn, only),
+        *_ideas(conn, only),
     ]
     found.sort(key=lambda raw: raw.key, reverse=True)
     found = _collapse_quiet(found, tz)
@@ -145,9 +151,11 @@ class _Filter:
 
 
 def _raw(kind: Kind, at: str | datetime, number: int, tone: Tone, app_id: str | None,
-         card_id: int | None = None, data: dict | None = None, rank: int | None = None) -> _Raw:
+         card_id: int | None = None, data: dict | None = None, rank: int | None = None,
+         idea_id: int | None = None) -> _Raw:
     moment = read_utc(at) if isinstance(at, str) else at
-    return _Raw(moment, _RANK[kind] if rank is None else rank, number, kind, tone, app_id, card_id, data or {})
+    return _Raw(moment, _RANK[kind] if rank is None else rank, number, kind, tone, app_id, card_id, data or {},
+                idea_id)
 
 
 def _downloads(conn: sqlite3.Connection, only: _Filter, tz: tzinfo) -> Iterable[_Raw]:
@@ -256,15 +264,15 @@ def _orders(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
 
 
 def _steps(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
-    where, values = only.where("c.app_id", "c.card_id", "c.card_id IS NOT NULL")
+    where, values = only.where("c.app_id", "c.card_id")
     rows = conn.execute(
-        "SELECT s.id, s.change_id, s.step, s.recorded_at, c.app_id, c.card_id, c.commit_id"
+        "SELECT s.id, s.change_id, s.step, s.recorded_at, c.app_id, c.card_id, c.idea_id, c.commit_id"
         f" FROM release_steps s JOIN changes c ON c.id = s.change_id{where} ORDER BY s.change_id, s.id", values)
     for _, steps in groupby(rows, key=lambda row: row["change_id"]):
         for row in _without_put_off_deploys(steps):
             yield _raw(Kind.RELEASE_STEP, row["recorded_at"], row["id"],
                        _STEP_TONES.get(row["step"], Tone.RUN), row["app_id"], row["card_id"],
-                       {"step": row["step"], "commit": row["commit_id"]})
+                       {"step": row["step"], "commit": row["commit_id"]}, idea_id=row["idea_id"])
 
 
 def _without_put_off_deploys(steps: Iterable[sqlite3.Row]) -> Sequence[sqlite3.Row]:
@@ -291,15 +299,19 @@ def _releases(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
         "  AND f.service_version = k.release_version AND f.error IS NULL) AS first_seen"
         f" FROM cards k{where}", values)
     for row in rows:
-        if row["first_seen"] is not None:
-            at, date_only = read_utc(row["first_seen"]), False
-        elif row["release_day"] is not None:
-            # Noon, so that the day stays the same in the time zone of the reader.
-            at, date_only = datetime.combine(date.fromisoformat(row["release_day"]), time(12), UTC), True
-        else:
-            continue  # a version that no download has reported yet
-        yield _raw(Kind.RELEASE, at, row["id"], Tone.RUN, row["app_id"], row["id"],
-                   {"version": row["release_version"], "date_only": date_only})
+        if found := _release_moment(row):
+            yield _raw(Kind.RELEASE, found[0], row["id"], Tone.RUN, row["app_id"], row["id"],
+                       {"version": row["release_version"], "date_only": found[1]})
+
+
+def _release_moment(row: sqlite3.Row) -> tuple[datetime, bool] | None:
+    """When a recorded release is told of, and whether only its day is known."""
+    if row["first_seen"] is not None:
+        return read_utc(row["first_seen"]), False
+    if row["release_day"] is not None:
+        # Noon, so that the day stays the same in the time zone of the reader.
+        return datetime.combine(date.fromisoformat(row["release_day"]), time(12), UTC), True
+    return None  # a version that no download has reported yet
 
 
 def _verdicts(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
@@ -354,6 +366,87 @@ def _went_wrong(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
                        {"on": False, "by": "failure"}, rank=_WENT_WRONG)
 
 
+def _ideas(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
+    """What happened to ideas, beside their release steps. Nothing of a draft is read, so that one that
+    cannot be read takes no history with it."""
+    if only.card_id is not None:
+        return
+    where, values = only.where("app_id", None)
+    for row in conn.execute(f"SELECT id, app_id, status, created_at FROM ideas{where}", values):
+        tone = Tone.TURN if row["status"] == IdeaStatus.OPEN else Tone.PLAIN
+        yield _raw(Kind.CARD, row["created_at"], _OF_IDEAS + row["id"], tone, row["app_id"], idea_id=row["id"])
+
+    where, values = only.where("i.app_id", None)
+    for row in conn.execute(
+            "SELECT d.id, d.idea_id, d.decision, d.decided_at, i.app_id FROM idea_decisions d"
+            f" JOIN ideas i ON i.id = d.idea_id{where}", values):
+        yield _raw(Kind.DECISION, row["decided_at"], _OF_IDEAS + row["id"], Tone.PLAIN, row["app_id"],
+                   data={"decision": row["decision"], "automatic": False}, idea_id=row["idea_id"])
+
+    where, values = only.where("i.app_id", None, "a.change_id IS NULL", "json_extract(a.rules, '$.small_idea')")
+    for row in conn.execute(
+            "SELECT a.id, a.idea_id, a.decided_at, i.app_id FROM automatic_decisions a"
+            f" JOIN ideas i ON i.id = a.idea_id{where}", values):
+        yield _raw(Kind.DECISION, row["decided_at"], _OF_IDEAS * 2 + row["id"], Tone.RUN, row["app_id"],
+                   data={"decision": "yes", "automatic": True}, idea_id=row["idea_id"])
+
+    # A change of an idea waits only once the owner was asked; else it goes out by itself.
+    where, values = only.where("c.app_id", None, "c.idea_id IS NOT NULL")
+    rows = conn.execute(
+        "SELECT c.id, c.idea_id, c.app_id, c.commit_id, c.tests_passed, c.review_passed, c.risk, c.saved_at,"
+        " i.status = 'building' AND c.id = (SELECT max(id) FROM changes WHERE idea_id = c.idea_id)"
+        " AND EXISTS (SELECT 1 FROM messages m WHERE m.idea_id = c.idea_id AND m.topic LIKE 'change ' || c.id || ' %')"
+        " AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.change_id = c.id AND o.kind IN ('approve', 'reject'))"
+        " AND NOT EXISTS (SELECT 1 FROM release_steps s WHERE s.change_id = c.id) AS waits"
+        f" FROM changes c JOIN ideas i ON i.id = c.idea_id{where}", values)
+    for row in rows:
+        releasable = row["tests_passed"] and row["review_passed"]
+        tone = Tone.BAD if not releasable else Tone.TURN if row["waits"] else Tone.RUN
+        yield _raw(Kind.CHANGE, row["saved_at"], row["id"], tone, row["app_id"],
+                   data={"commit": row["commit_id"], "tests_passed": bool(row["tests_passed"]),
+                         "review_passed": bool(row["review_passed"]), "risk": row["risk"]}, idea_id=row["idea_id"])
+
+    # The service orders a new change, and says no to the old one, together with what the owner did;
+    # only the latter is told then.
+    where, values = only.where(
+        "i.app_id", None,
+        "NOT EXISTS (SELECT 1 FROM idea_decisions d WHERE d.idea_id = o.idea_id AND d.decided_at = o.ordered_at)",
+        "NOT EXISTS (SELECT 1 FROM automatic_decisions a WHERE a.idea_id = o.idea_id AND a.change_id IS NULL"
+        " AND a.decided_at = o.ordered_at)")
+    for row in conn.execute(
+            "SELECT o.id, o.idea_id, o.kind, o.ordered_at, i.app_id, c.commit_id FROM orders o"
+            f" JOIN ideas i ON i.id = o.idea_id LEFT JOIN changes c ON c.id = o.change_id{where}", values):
+        yield _raw(Kind.ORDER, row["ordered_at"], row["id"], Tone.PLAIN, row["app_id"],
+                   data={"order": row["kind"], "commit": row["commit_id"]}, idea_id=row["idea_id"])
+
+    yield from _idea_releases(conn, only)
+
+    where, values = only.where("i.app_id", None)
+    for row in conn.execute(
+            "SELECT v.id, v.idea_id, v.verdict, v.decided_at, i.app_id FROM idea_verdicts v"
+            f" JOIN ideas i ON i.id = v.idea_id{where}", values):
+        yield _raw(Kind.VERDICT, row["decided_at"], _OF_IDEAS + row["id"],
+                   _VERDICT_TONES.get(row["verdict"], Tone.PLAIN), row["app_id"],
+                   data={"verdict": Verdict(row["verdict"])}, idea_id=row["idea_id"])
+
+
+def _idea_releases(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
+    """As `_releases`, for ideas."""
+    where, values = only.where(
+        "k.app_id", None, "(k.release_version IS NOT NULL OR k.release_day IS NOT NULL)",
+        "NOT (k.release_version IS NULL AND EXISTS (SELECT 1 FROM changes c JOIN release_steps s ON s.change_id = c.id"
+        " WHERE c.idea_id = k.id AND s.step = 'healthy' AND substr(s.recorded_at, 1, 10) = k.release_day))")
+    rows = conn.execute(
+        "SELECT k.id, k.app_id, k.release_version, k.release_day,"
+        " (SELECT min(fetched_at) FROM fetches f WHERE f.app_id = k.app_id"
+        "  AND f.service_version = k.release_version AND f.error IS NULL) AS first_seen"
+        f" FROM ideas k{where}", values)
+    for row in rows:
+        if found := _release_moment(row):
+            yield _raw(Kind.RELEASE, found[0], _OF_IDEAS + row["id"], Tone.RUN, row["app_id"],
+                       data={"version": row["release_version"], "date_only": found[1]}, idea_id=row["id"])
+
+
 def _collapse_quiet(found: Sequence[_Raw], tz: tzinfo) -> list[_Raw]:
     """Days in a row on which data came and nothing else happened become one event. `found` is newest first."""
     result: list[_Raw] = []
@@ -386,7 +479,8 @@ def _collapse_quiet(found: Sequence[_Raw], tz: tzinfo) -> list[_Raw]:
 
 def _event(raw: _Raw, tz: tzinfo) -> Event:
     cursor = f"{utc_text(raw.at)}~{raw.rank:02d}~{raw.number}"
-    return Event(raw.at, raw.at.astimezone(tz).date(), raw.kind, raw.tone, raw.app_id, raw.card_id, raw.data, cursor)
+    return Event(raw.at, raw.at.astimezone(tz).date(), raw.kind, raw.tone, raw.app_id, raw.card_id, raw.data, cursor,
+                 raw.idea_id)
 
 
 def _parse(cursor: str) -> tuple[datetime, int, int]:

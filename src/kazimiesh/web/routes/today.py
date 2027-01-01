@@ -9,7 +9,7 @@ from starlette.responses import HTMLResponse
 
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
-from kazimiesh.growth.types import Idea
+from kazimiesh.growth.types import Idea, IdeaStatus
 from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
 from kazimiesh.web.place import place_of
@@ -50,6 +50,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         if ideas:
             # Cards have a sentence of their own; together with ideas only the number is said.
             shared["headline"] = text(language, "idea.waiting_all", count=len(waiting) + len(ideas))
+        shared["ideas_running"] = _ideas_running(panel, language)
         if panel.projects is not None:
             return projects_page(request, language, every, shared)
         seen = {item["card"].id for item in waiting} | {card.id for card in running}
@@ -113,6 +114,30 @@ def _idea(panel: Panel, language: str, idea: Idea) -> dict[str, object]:
         "state": panel.idea_state(idea),
         "gist": idea.draft.proposal if idea.draft else None,
     }
+
+
+def _ideas_running(panel: Panel, language: str) -> list[dict[str, object]]:
+    """The ideas that are on their way, and stopped ones that ask nothing; those that ask stand above."""
+    if panel.ideas is None:
+        return []
+    found = []
+    for idea in reversed(panel.ideas.list()):
+        if panel.idea_waits(idea):
+            continue
+        if idea.status in (IdeaStatus.BUILDING, IdeaStatus.MEASURING):
+            found.append(_idea(panel, language, idea))
+        elif _left_half_way(panel, idea):
+            # Its own state says "finished", which would hide that help is needed.
+            found.append(_idea(panel, language, idea) | {"state": "idea.build.state.failed"})
+    return found
+
+
+def _left_half_way(panel: Panel, idea: Idea) -> bool:
+    """As `_left_broken`: the idea is over, but taking its change back has just failed."""
+    build = panel.desk.build(idea) if panel.desk and idea.status == IdeaStatus.CLOSED else None
+    if build is None or build.state != "failed" or build.change is None:
+        return False
+    return panel.clock() - build.change.steps[-1][1] < _RECALLED
 
 
 def _project(panel: Panel, language: str, app_id: str, every: list[Card]) -> dict[str, object]:

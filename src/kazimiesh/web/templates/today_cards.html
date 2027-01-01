@@ -42,7 +42,7 @@
   {% endfor %}
 </section>
 {% endif %}
-{% if running %}
+{% if running or ideas_running|default([]) %}
 <section id="running" class="panel">
   <h2>{{ t("today.running") }}</h2>
   <ul class="rows">
@@ -54,6 +54,12 @@
     {% elif item.card.release_version %}<small>{{ t("release.waits_version", version=item.card.release_version) }}</small>
     {% elif item.card.release_day %}<small>{{ t("release.waits_day", day=item.dates.release_day) }}</small>{% endif %}
     {% if item.waited %}<small class="reminder">{{ t(item.reminder, days=item.waited) }}</small>{% endif %}
+    {% endcall %}
+    {% endfor %}
+    {% for item in ideas_running|default([]) %}
+    {% call ui.row(item.title, "/ideas/" ~ item.id, t("idea.from", app=item.app, id=item.id, since=item.since), wide=true) %}
+    {{ ui.tag(t("idea.tag")) }}
+    {{ ui.tag(t(item.state), "bad" if item.state in ("idea.build.state.failed", "idea.build.state.rejected", "idea.build.state.taken_back") else "run") }}
     {% endcall %}
     {% endfor %}
   </ul>

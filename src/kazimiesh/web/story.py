@@ -14,6 +14,7 @@ from kazimiesh.core.types import ProblemKind
 from kazimiesh.core.words import day as written_day
 from kazimiesh.web import charts
 from kazimiesh.web.panel import Panel
+from kazimiesh.web.routes.ideas import idea_title
 from kazimiesh.web.series import MarkKind, Series
 from kazimiesh.web.texts import text
 from kazimiesh.web.timeline import Event, Kind, by_day
@@ -27,9 +28,13 @@ def days(panel: Panel, language: str, events: Iterable[Event], *, app_names: boo
     """
     events = list(events)
     titles = panel.projects.titles({event.card_id for event in events if event.card_id}, language) if card_names else {}
+    ideas = {}
+    if panel.ideas and any(event.idea_id for event in events):
+        # Only those that can be read: a link to another would end on a page of an error.
+        ideas = {idea.id: idea_title(idea) for idea in panel.ideas.list()}
     today = panel.clock().astimezone(panel.zone).date()
     return [{"label": day_name(language, day, today),
-             "entries": [_entry(panel, language, event, titles, app_names) for event in found]}
+             "entries": [_entry(panel, language, event, titles, ideas, app_names, card_names) for event in found]}
             for day, found in by_day(events)]
 
 
@@ -41,20 +46,24 @@ def day_name(language: str, day: date, today: date) -> str:
     return written_day(language, day)
 
 
-def _entry(panel: Panel, language: str, event: Event, titles: dict, app_names: bool) -> dict[str, object]:
+def _entry(panel: Panel, language: str, event: Event, titles: dict, ideas: dict[int, str], app_names: bool,
+           card_names: bool) -> dict[str, object]:
     about = []
     if app_names:
         ids = event.data["apps"] if event.kind == Kind.DATA else (event.app_id,) if event.app_id else ()
         about.append(", ".join(panel.app_name(app_id) for app_id in ids))
     if event.card_id in titles:
         about.append(titles[event.card_id].text)
+    if card_names and event.idea_id in ideas:
+        about.append(ideas[event.idea_id])
     timeless = event.kind == Kind.QUIET or event.data.get("date_only")
     return {
         "text": sentence(panel, language, event),
         "detail": ": ".join(part for part in about if part),
         "time": "" if timeless else panel.hour_of(event.at),
         "tone": "quiet" if event.kind == Kind.QUIET else "" if event.tone == "plain" else event.tone.value,
-        "href": f"/cards/{event.card_id}" if event.card_id else "",
+        "href": f"/cards/{event.card_id}" if event.card_id
+        else f"/ideas/{event.idea_id}" if event.idea_id in ideas else "",
     }
 
 
@@ -62,7 +71,11 @@ def sentence(panel: Panel, language: str, event: Event) -> str:
     """What happened, without the name of the application or the title of the card."""
     data = event.data
 
+    idea_id = getattr(event, "idea_id", None)
+
     def say(key: str, **values: object) -> str:
+        if idea_id:
+            key, values = f"idea_{key}", values | {"idea": idea_id}
         return text(language, f"event.{key}", **values)
 
     match event.kind:
