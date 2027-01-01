@@ -153,7 +153,7 @@
   "idea.failure.connection": "Nie udało się połączyć z usługą modelu.",
   "idea.failure.status": "Usługa modelu odrzuciła zapytanie z błędem {code}.",
   "idea.failure.bad_answer": "Usługa modelu dała odpowiedź, której nie da się odczytać.",
-  "idea.failure.failed": "Coś zawiodło w samym Kazimiesh. Rodzaj błędu jest w dzienniku.",
+  "idea.failure.failed": "Coś zawiodło w samym Kazimieszu. Rodzaj błędu jest w dzienniku.",
   "idea.failure.code_missing": "Kopii kodu jeszcze tu nie ma.",
   "idea.failure.not_started": "Nie udało się rozpocząć pisania. Nic nie trafiło do modelu.",
   "idea.failure.interrupted": "Pisanie zostało przerwane.",
