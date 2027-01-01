@@ -14,7 +14,7 @@ from kazimiesh import __main__ as command_line
 from kazimiesh import service
 from kazimiesh.core.db import connect
 from kazimiesh.core.export import parse_export
-from kazimiesh.core.settings import load_settings
+from kazimiesh.core.settings import SettingsError, load_settings
 from kazimiesh.source import CopyError
 
 
@@ -310,3 +310,42 @@ def test_a_job_that_wrote_its_result_is_not_counted_again(watching, tmp_path):
     scheduler._paused.clear()
     scheduler.run_due()
     assert errors.between(today, today)
+
+
+SITE_ONLY = "  - {id: demo-site, name: Demo site, project: demo}\n"
+
+
+def with_site(tmp_path):
+    env = environment(tmp_path)
+    (tmp_path / "settings.yaml").write_text(SETTINGS + SITE_ONLY, encoding="utf-8")
+    return env
+
+
+def test_a_part_without_code_does_not_point_at_the_settings_folder(tmp_path):
+    # load_config joins the folder of the settings with code_path; "" must stay ""
+    assert service.load_config(with_site(tmp_path)).settings.apps[1].code_path == ""
+
+
+def test_the_profiles_beside_the_settings_are_read(tmp_path):
+    env = with_site(tmp_path)
+    assert service.load_config(env).settings.profiles == {}
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "demo.yaml").write_text("name: Demo\ngoal: More orders.\n", encoding="utf-8")
+    (tmp_path / "profiles" / "notes.txt").write_text("not a profile", encoding="utf-8")
+    assert service.load_config(env).settings.profile_of("demo-site").goal == "More orders."
+
+
+def test_a_profile_of_no_project_stops_the_start(tmp_path):
+    env = with_site(tmp_path)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "gone.yaml").write_text("name: G\ngoal: g\n", encoding="utf-8")
+    with pytest.raises(SettingsError, match="profiles/gone.yaml"):
+        service.load_config(env)
+
+
+def test_a_profile_that_cannot_be_read_says_so(tmp_path):
+    env = with_site(tmp_path)
+    (tmp_path / "profiles").mkdir()
+    (tmp_path / "profiles" / "demo.yaml").write_bytes(b"\xff\xfe")
+    with pytest.raises(service.ConfigError, match="profile"):
+        service.load_config(env)

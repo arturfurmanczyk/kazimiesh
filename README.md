@@ -199,7 +199,7 @@ The engine version is a number made of the code itself, so it is also known in a
 
 ## Updating
 
-A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v5`. Stop the services, make your own backup, build the new image and start again:
+A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v6`. Stop the services, make your own backup, build the new image and start again:
 
 ```
 docker compose --profile live exec service python -m kazimiesh backup /data/backup-before-update.db

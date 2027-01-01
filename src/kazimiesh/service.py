@@ -42,6 +42,7 @@ from kazimiesh.core.db import (
     utc_text,
 )
 from kazimiesh.core.own import code_folder
+from kazimiesh.core.profiles import with_profiles
 from kazimiesh.core.settings import AppSettings, Settings, SettingsError, from_openrouter, load_settings
 from kazimiesh.core.types import ConnectorCommand
 from kazimiesh.core.words import LANGUAGES
@@ -94,16 +95,23 @@ def database_path(env: Mapping[str, str]) -> Path:
 
 
 def load_config(env: Mapping[str, str]) -> Config:
-    """Read the settings file and make the code paths absolute."""
+    """Read the settings file and the profiles beside it, and make the code paths absolute."""
     path = Path(env.get("KAZIMIESH_SETTINGS") or "/config/settings.yaml").absolute()
     try:
         settings = load_settings(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         raise ConfigError("KAZIMIESH_SETTINGS: the settings file cannot be read") from None
+    try:  # no folder gives no files
+        profiles = {file.stem: file.read_text(encoding="utf-8")
+                    for file in sorted((path.parent / "profiles").glob("*.yaml"))}
+    except (OSError, UnicodeDecodeError):
+        raise ConfigError("KAZIMIESH_SETTINGS: a profile beside the settings file cannot be read") from None
+    settings = with_profiles(settings, profiles)
     apps = tuple(
         replace(app, code_path=str(
             code_folder() if app.own else database_path(env).absolute().parent / "code" / app.id if app.code_remote
-            else path.parent / app.code_path
+            # Joined with the folder of the settings, an empty path would let a model read them.
+            else path.parent / app.code_path if app.code_path else ""
         )) for app in settings.apps
     )
     return Config(replace(settings, apps=apps, language=language(env)), database_path(env))

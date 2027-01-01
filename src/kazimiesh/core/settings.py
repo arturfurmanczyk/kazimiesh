@@ -1,17 +1,22 @@
 """Application settings, read from YAML, and the paths that are treated as sensitive."""
 
+from __future__ import annotations
+
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import time
 from decimal import Decimal
 from fnmatch import fnmatchcase
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
 from kazimiesh.core.own import APP_ID, Part, part_of
+
+if TYPE_CHECKING:  # profiles are read with the helpers of this module
+    from kazimiesh.core.profiles import Profile
 
 
 class SettingsError(ValueError):
@@ -64,7 +69,7 @@ class AutomaticSettings:
 class AppSettings:
     id: str                                  # [a-z][a-z0-9-]{0,39}
     name: str
-    source: Source | None                    # None only for Kazimiesh itself
+    source: Source | None                    # None for Kazimiesh itself and for a part without an export
     code_path: str                           # read-only copy of the code; with code_remote the service sets it
     release_by: Literal["version", "date"] = "version"
     expected_codes: tuple[str, ...] = ()     # correct behaviour, such as forbidden
@@ -81,6 +86,21 @@ class AppSettings:
     release: ReleaseSettings = ReleaseSettings()     # off
     automatic: AutomaticSettings = AutomaticSettings()  # off
     own: bool = False                        # Kazimiesh itself; see `core.own`
+    project: str = ""                        # empty: a project of its own
+    connection: Literal["module", "plugin", "connector"] = "module"
+
+    @property
+    def project_id(self) -> str:
+        return self.project or self.id
+
+    @property
+    def has_code(self) -> bool:
+        return self.own or bool(self.code_path or self.code_remote)
+
+    @property
+    def watched(self) -> bool:
+        """Whether there is an export to fetch."""
+        return self.own or self.source is not None
 
 
 @dataclass(frozen=True)
@@ -99,11 +119,16 @@ class Settings:
     diagnosis_at: time = time(5, 0)          # UTC
     time_zone: str = "UTC"                   # of the hours in the panel; days are counted in UTC all the same
     language: str = "en"                     # of new cards; set by KAZIMIESH_LANGUAGE, not the file
+    profiles: Mapping[str, Profile] = field(default_factory=dict)  # by project id, from files of their own
 
     @property
     def own_app(self) -> AppSettings | None:
         """Kazimiesh itself, when it watches itself."""
         return next((app for app in self.apps if app.own), None)
+
+    def profile_of(self, app_id: str) -> Profile | None:
+        app = next((app for app in self.apps if app.id == app_id), None)
+        return None if app is None else self.profiles.get(app.project_id)
 
 
 DEFAULT_SENSITIVE_PATHS: tuple[str, ...] = (
@@ -271,8 +296,8 @@ def _app(data: object, where: str) -> AppSettings:
     data = _mapping(
         data,
         where,
-        required=("id", "name", "source"),
-        optional=("code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "closed_paths", "autonomy", "workshop", "release", "automatic"),
+        required=("id", "name"),
+        optional=("source", "project", "connection", "code_path", "code_remote", "code_tag", "code_branch", "visible_paths", "hidden_paths", "shown_paths", "release_by", "expected_codes", "sensitive_paths", "closed_paths", "autonomy", "workshop", "release", "automatic"),
     )
     app_id = _text(data["id"], f"{where}.id")
     if not _APP_ID.fullmatch(app_id):
@@ -281,10 +306,18 @@ def _app(data: object, where: str) -> AppSettings:
     release_by = data.get("release_by", "version")
     if release_by not in ("version", "date"):
         raise SettingsError(f"{where}.release_by: expected version or date")
+    connection = data.get("connection", "module")
+    if connection not in ("module", "plugin", "connector"):
+        raise SettingsError(f"{where}.connection: expected module, plugin or connector")
+    project = _text(data["project"], f"{where}.project") if "project" in data else ""
+    if project and not _APP_ID.fullmatch(project):
+        raise SettingsError(f"{where}.project: expected [a-z][a-z0-9-]{{0,39}}")
+    source = _source(data["source"], f"{where}.source") if "source" in data else None
 
     if "code_path" in data and "code_remote" in data:
         raise SettingsError(f"{where}: expected code_path or code_remote, not both")
-    if "code_path" not in data and "code_remote" not in data:
+    has_code = "code_path" in data or "code_remote" in data
+    if source is not None and not has_code:
         raise SettingsError(f"{where}: missing key code_path")
     remote = _text(data["code_remote"], f"{where}.code_remote") if "code_remote" in data else ""
     if remote.startswith("-"):
@@ -297,10 +330,15 @@ def _app(data: object, where: str) -> AppSettings:
         raise SettingsError(f"{where}.code_branch: expected with code_remote and without code_tag")
     if branch and not is_git_name(branch):
         raise SettingsError(f"{where}.code_branch: expected the name of a branch")
+    if remote and source is None and not branch:  # no export names the version that a tag needs
+        raise SettingsError(f"{where}: missing key code_branch")
     if "visible_paths" in data and not data["visible_paths"]:
         raise SettingsError(f"{where}.visible_paths: expected at least one path")
 
+    workshop = _workshop(data.get("workshop", {}), f"{where}.workshop")
     release = _release(data.get("release", {}), f"{where}.release")
+    if (source is None or not has_code) and (workshop.enabled or release.enabled):
+        raise SettingsError(f"{where}: workshop and release cannot be on for a part without a source or code")
     automatic = _automatic(data.get("automatic", {}), f"{where}.automatic")
     if automatic.enabled and release.window and not _overlap(release.window, AUTOMATIC_HOURS):
         raise SettingsError(f"{where}.automatic: release.window has no hour from 09:00 to 15:45")
@@ -310,8 +348,8 @@ def _app(data: object, where: str) -> AppSettings:
     return AppSettings(
         id=app_id,
         name=_text(data["name"], f"{where}.name"),
-        source=_source(data["source"], f"{where}.source"),
-        code_path="" if remote else _text(data["code_path"], f"{where}.code_path"),
+        source=source,
+        code_path=_text(data["code_path"], f"{where}.code_path") if "code_path" in data else "",
         code_remote=remote,
         code_tag=tag,
         code_branch=branch,
@@ -323,9 +361,11 @@ def _app(data: object, where: str) -> AppSettings:
         sensitive_paths=_texts(data.get("sensitive_paths", []), f"{where}.sensitive_paths"),
         closed_paths=_closed(data.get("closed_paths", []), f"{where}.closed_paths"),
         autonomy=_integer(data.get("autonomy", 1), f"{where}.autonomy", 1, 3),
-        workshop=_workshop(data.get("workshop", {}), f"{where}.workshop"),
+        workshop=workshop,
         release=release,
         automatic=automatic,
+        project=project,
+        connection=connection,
     )
 
 

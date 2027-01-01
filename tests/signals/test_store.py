@@ -166,7 +166,7 @@ def test_the_fetch_row(conn, store):
     assert row == {
         "app_id": "demo-shop", "fetched_at": "2026-01-10T03:00:00Z", "service_version": "1.0.0",
         "first_day": "2026-01-01", "last_day": "2026-01-05", "row_count": 1,
-        "rejected": "[3, 4]", "error": None,
+        "rejected": "[3, 4]", "error": None, "observations_refused": None,
     }
     assert len(store.totals(RATE, day(0), day(4))) == 5
 

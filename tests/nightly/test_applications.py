@@ -1,13 +1,14 @@
 """One broken application next to a healthy one, and cards of an application that is gone."""
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from loop_helpers import Calendar, copy_code
 
+from kazimiesh.core.db import connect
 from kazimiesh.core.pauses import set_pause
-from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.core.settings import AppSettings, Settings, Source
 from kazimiesh.core.types import CardStatus, Decision, RejectReason
 from kazimiesh.nightly import night, week
 from kazimiesh.signals.collect import FetchError
@@ -161,3 +162,38 @@ def test_marks_that_cannot_be_read_do_not_stop_the_night(tmp_path, caplog):
     report = night(calendar.settings, calendar.conn, calendar.fetch_of, calendar.at(2, 30),
                    update_code=lambda app, version: None, marks_of=fail)
     assert report.failed == () and "releases not recognised: app demo-shop, marks_unread" in caplog.text
+
+
+def site_only():
+    return Settings(apps=(AppSettings("demo-site", "Demo site", None, "", project="demo"),))
+
+
+def never_called(*_):
+    raise AssertionError("a part without a source was asked")
+
+
+class NeverAsked:
+    def ask(self, *_):
+        raise AssertionError("a model was asked")
+
+
+def test_a_part_without_a_source_is_no_failure_at_night(tmp_path):
+    conn = connect(tmp_path / "p.db")
+    report = night(site_only(), conn, never_called, datetime(2026, 1, 5, 2, 30, tzinfo=UTC))
+    assert report.failed == ()
+    assert conn.execute("SELECT count(*) FROM fetches").fetchone()[0] == 0
+
+
+def test_the_week_skips_a_part_without_a_source(tmp_path):
+    conn = connect(tmp_path / "p.db")
+    done = week(site_only(), conn, NeverAsked(), datetime(2026, 1, 5, 5, tzinfo=UTC))
+    assert (done.failed, done.failure) == ((), None)
+
+
+def test_the_code_of_a_part_without_a_source_is_still_kept(tmp_path):
+    app = AppSettings("demo-site", "Demo site", None, str(tmp_path / "code"), code_remote="git@git.invalid:demo/s.git",
+                      code_branch="main")
+    seen = []
+    report = night(Settings(apps=(app,)), connect(tmp_path / "p.db"), never_called,
+                   datetime(2026, 1, 5, 2, 30, tzinfo=UTC), update_code=lambda app, version: seen.append(version))
+    assert (report.failed, seen) == ((), [None])
