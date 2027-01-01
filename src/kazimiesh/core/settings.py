@@ -112,6 +112,7 @@ class Settings:
     model: str = "claude-sonnet-5-6"         # used for the diagnosis
     author_model: str | None = None          # writes the fixes; None: `model` does
     reviewer_model: str = "claude-opus-5-6"  # reads what the author wrote, so it must be another one
+    idea_author_model: str | None = None     # writes the changes of ideas; None: `model` does
     # The highest price of each model of OpenRouter: dollars per million tokens in and out.
     openrouter_prices: Mapping[str, tuple[Decimal, Decimal]] = field(default_factory=dict)
     night_at: time = time(2, 30)             # UTC, every night
@@ -175,7 +176,7 @@ def load_settings(text: str) -> Settings:
         "settings",
         required=("apps",),
         optional=("max_open_cards", "problems_per_diagnosis", "monthly_limit_usd", "model", "author_model",
-                  "reviewer_model", "openrouter_prices", "night_at", "diagnosis_at", "time_zone"),
+                  "reviewer_model", "idea_author_model", "openrouter_prices", "night_at", "diagnosis_at", "time_zone"),
     )
     if not isinstance(data["apps"], list) or not data["apps"]:
         raise SettingsError("apps: expected a list with at least one application")
@@ -193,7 +194,7 @@ def load_settings(text: str) -> Settings:
         values["monthly_limit_usd"] = _cost(data["monthly_limit_usd"], "monthly_limit_usd")
     if "openrouter_prices" in data:
         values["openrouter_prices"] = _prices(data["openrouter_prices"])
-    for key in ("model", "author_model", "reviewer_model"):
+    for key in ("model", "author_model", "reviewer_model", "idea_author_model"):
         if key in data:
             values[key] = _text(data[key], key)
             if from_openrouter(values[key]) and values[key] not in values.get("openrouter_prices", {}):
@@ -212,6 +213,10 @@ def load_settings(text: str) -> Settings:
     author = settings.author_model or settings.model
     if any(app.workshop.enabled for app in apps) and _bare(author) == _bare(settings.reviewer_model):
         raise SettingsError("reviewer_model: expected another model than the one that writes the fixes")
+    ideas = settings.idea_author_model or settings.model
+    if any(app.workshop.enabled and app.release.enabled for app in apps) and _bare(ideas) == _bare(
+            settings.reviewer_model):
+        raise SettingsError("idea_author_model: expected another model than the one that reviews")
     return settings
 
 

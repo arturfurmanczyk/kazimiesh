@@ -28,6 +28,10 @@ _EVENTS = {
         "en": "The workshop did not manage to write a fix.",
         "pl": "Warsztat nie zdołał przygotować poprawki.",
     },
+    "not_built": {
+        "en": "The workshop did not manage to build your idea.",
+        "pl": "Warsztat nie zdołał zbudować Twojego pomysłu.",
+    },
     "released": {
         "en": "A small change was released. You can take it back in the panel.",
         "pl": "Drobna zmiana została wdrożona. Możesz ją cofnąć w panelu.",

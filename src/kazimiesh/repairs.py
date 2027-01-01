@@ -1,21 +1,22 @@
-"""Which approved card the workshop takes next, and what becomes of the result.
+"""Which approved card or idea the workshop takes next, and what becomes of the result.
 
-The workshop works only for applications where it is switched on, one card at a time, under the same
-lock and from the same monthly limit as the diagnosis.
+The workshop works only for applications where it is switched on, one thing at a time, under the same
+lock and from the same monthly limit as the diagnosis. Cards come first. An idea is built only where
+releases are switched on as well; elsewhere its owner builds it with a file.
 """
 
 import logging
 import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
-from kazimiesh.changes.messages import NOT_REPAIRED, READY, Messages
+from kazimiesh.changes.messages import NOT_BUILT, NOT_REPAIRED, READY, Messages
 from kazimiesh.changes.store import SqliteChanges
-from kazimiesh.core.changes import UNFINISHED
+from kazimiesh.core.changes import UNFINISHED, Subject
 from kazimiesh.core.own import is_own_code
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.pauses import is_paused
@@ -24,14 +25,16 @@ from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.version import engine_version
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.model import Model
+from kazimiesh.growth.store import SqliteIdeas
+from kazimiesh.growth.types import Idea, IdeaStatus, awaits_build
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.workshop import talk
 from kazimiesh.workshop.paths import RepoRules
-from kazimiesh.workshop.repair import Workshop, remove
+from kazimiesh.workshop.repair import Workshop, order_of_idea, remove
 from kazimiesh.workshop.repo import RepoError, head
 from kazimiesh.workshop.runner import Runner
 
-MOST_RUNS = 5  # of the workshop for one card, until the owner asks for more
+MOST_RUNS = 5  # of the workshop for one card or idea, until the owner asks for more
 _AFTER_FAILURE = timedelta(hours=1)
 _AFTER_LIMIT = timedelta(days=1)
 _KEEP_CLONES = timedelta(days=7)  # of changes that are over
@@ -39,47 +42,79 @@ _KEEP_CLONES = timedelta(days=7)  # of changes that are over
 _PASSING = ("tester_unavailable", "tester_failed", "workshop_failed", "git_failed", "cost_not_written", "interrupted",
             "copy_unreadable")
 _LIMIT = "budget_reached"
+_SPENT = (_LIMIT, "own_budget_reached", "growth_budget_reached")  # nothing was wrong with the change
 _log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class Repaired:
-    card_id: int
+    card_id: int | None
     reason: str
+    idea_id: int | None = None
 
 
 def passes(reason: str) -> bool:
     """Say whether the workshop tries again by itself after this result."""
-    return (reason in _PASSING or reason == _LIMIT
+    return (reason in _PASSING or reason in _SPENT
             or (reason.startswith("model_") and reason != "model_context_window_exceeded"))
 
 
 def next_card(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Card | None:
     """Give the first approved card that waits for the workshop now."""
-    apps = {app.id: app for app in settings.apps if app.workshop.enabled and not app.own and not is_paused(conn, app.id)}
+    apps = _workshop_apps(conn, settings)
     if not apps:
         return None
     for card in SqliteCards(conn, SqliteQueue(conn, settings), settings).list(CardStatus.IN_REPAIR):
         if (card.app_id in apps
                 and card.release_version is None and card.release_day is None
-                and _waits(conn, card, apps[card.app_id], now)):
+                and _waits(conn, Subject("card", card.id), apps[card.app_id], now)):
             return card
     return None
 
 
-def runs_since_order(conn: sqlite3.Connection, card_id: int) -> list[sqlite3.Row]:
-    """Give the runs since the owner last asked for a fix, oldest first."""
-    order = SqliteChanges(conn).last_again(card_id)
+def next_build(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Idea | None:
+    """Give the oldest idea that is to be built now."""
+    apps = {key: app for key, app in _workshop_apps(conn, settings).items() if app.release.enabled}
+    if not apps:
+        return None
+    for idea in SqliteIdeas(conn, settings).list(status=IdeaStatus.BUILDING):
+        if (idea.app_id in apps and idea.draft is not None and awaits_build(idea)
+                and _waits(conn, Subject("idea", idea.id), apps[idea.app_id], now)):
+            return idea
+    return None
+
+
+def next_work(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Card | Idea | None:
+    return next_card(conn, settings, now) or next_build(conn, settings, now)
+
+
+def _workshop_apps(conn: sqlite3.Connection, settings: Settings) -> dict[str, AppSettings]:
+    return {app.id: app for app in settings.apps
+            if app.workshop.enabled and not app.own and not is_paused(conn, app.id)}
+
+
+def runs_since_order(conn: sqlite3.Connection, subject: Subject | int) -> list[sqlite3.Row]:
+    """Give the runs since the owner last asked for a change, oldest first."""
+    subject = Subject.of(subject)
+    order = SqliteChanges(conn).last_again(subject)
     return conn.execute(
-        "SELECT * FROM repairs WHERE card_id = ? AND order_id = ? ORDER BY id", (card_id, order)).fetchall()
+        f"SELECT * FROM repairs WHERE {subject.kind}_id = ? AND order_id = ? ORDER BY id",
+        (subject.id, order)).fetchall()
 
 
 def given_up(runs: list[sqlite3.Row]) -> bool:
-    return sum(run["reason"] != _LIMIT for run in runs) >= MOST_RUNS
+    return sum(run["reason"] not in _SPENT for run in runs) >= MOST_RUNS
 
 
-def _waits(conn: sqlite3.Connection, card: Card, app: AppSettings, now: datetime) -> bool:
-    runs = runs_since_order(conn, card.id)
+def _waits(conn: sqlite3.Connection, subject: Subject, app: AppSettings, now: datetime) -> bool:
+    store = SqliteChanges(conn)
+    if subject.kind == "idea":
+        newest = next(iter(store.of_subject(subject)), None)
+        # A release that began is never followed by a build that nobody asked for, whatever became of the
+        # note of the run: one of them may have been lost when the process was killed.
+        if newest is not None and newest.steps and not (newest.over and store.last_again(subject)):
+            return False
+    runs = runs_since_order(conn, subject)
     if not runs:
         return True
     if given_up(runs):
@@ -88,13 +123,15 @@ def _waits(conn: sqlite3.Connection, card: Card, app: AppSettings, now: datetime
     if last["finished_at"] is None:
         return True  # cut off: no other run is under way, or this one would hold the lock
     reason, ended = last["reason"], read_utc(last["finished_at"])
+    if subject.kind == "idea" and reason in _SPENT:
+        return ended.strftime("%Y-%m") != now.astimezone(UTC).strftime("%Y-%m")  # the limits of ideas are monthly
     if reason == _LIMIT:
         return now - ended >= _AFTER_LIMIT
     if passes(reason):
         return now - ended >= _AFTER_FAILURE
     if reason != "ready":
         return False
-    newest = next(iter(SqliteChanges(conn).of_card(card.id)), None)
+    newest = next(iter(store.of_subject(subject)), None)
     if newest is None or not newest.outdated:
         return False
     # Main has moved. On the same old copy of the code the next fix would be outdated as well.
@@ -112,20 +149,28 @@ def repair_next(
     runner_of: Callable[[AppSettings], Runner],
     work_root: Path,
     clock: Callable[[], datetime],
+    idea_author: Model | None = None,
 ) -> Repaired | None:
-    """Let the workshop work on the next card. The caller holds the lock of the weekly diagnosis."""
+    """Let the workshop work on the next card or idea. The caller holds the lock of the weekly diagnosis.
+
+    `idea_author` writes the changes of ideas; None: `author` does."""
     now = clock()
     clean(conn, work_root, now)
-    card = next_card(conn, settings, now)
-    if card is None:
+    work = next_work(conn, settings, now)
+    if work is None:
         return None
-    app = next(app for app in settings.apps if app.id == card.app_id)
+    idea = work if isinstance(work, Idea) else None
+    subject = Subject("card" if idea is None else "idea", work.id)
+    app = next(app for app in settings.apps if app.id == work.app_id)
+    if idea is not None:
+        author = idea_author or author
     store = SqliteChanges(conn)
     with transaction(conn):
         run_id = conn.execute(
-            "INSERT INTO repairs (card_id, order_id, started_at, engine_version, prompt_version, model,"
+            f"INSERT INTO repairs ({subject.kind}_id, order_id, started_at, engine_version, prompt_version, model,"
             " reviewer_model) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (card.id, store.last_again(card.id), utc_text(now), engine_version(), talk.prompt_version(),
+            (subject.id, store.last_again(subject), utc_text(now), engine_version(),
+             talk.prompt_version() if idea is None else talk.idea_prompt_version(),
              getattr(author, "name", None), getattr(reviewer, "name", None)),
         ).lastrowid
     attempts, change, rejections = 0, None, None
@@ -138,15 +183,17 @@ def repair_next(
     if base is None:
         reason = "own_code" if own_code else "copy_unreadable"
     else:
-        budget = Budget.of(conn, settings, repair_id=run_id)
+        budget = Budget.of(conn, settings, repair_id=run_id, idea=idea)
+        extra = {} if idea is None else {"wanted": partial(_still_built, conn, settings, idea.id)}
         workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root,
-                            progress=partial(_note_progress, conn, run_id))
+                            progress=partial(_note_progress, conn, run_id), **extra)
         try:
-            outcome = workshop.repair(card, app, source, base, now, rules_of(app))
+            job = work if idea is None else order_of_idea(idea, settings.profile_of(app.id))
+            outcome = workshop.repair(job, app, source, base, now, rules_of(app))
             reason, attempts, change = outcome.reason, outcome.attempts, outcome.change
             rejections = outcome.review_rejections
         except Exception as error:
-            _log.error("repair failed: card %d, %s", card.id, type(error).__name__)
+            _log.error("repair failed: %s %d, %s", subject.kind, subject.id, type(error).__name__)
             reason = "workshop_failed"
         except BaseException:
             # Without finished_at, as before: the run is made up, and it shows as cut off.
@@ -156,18 +203,24 @@ def repair_next(
     # The message first: cut off between the two, it is written again and comes once.
     messages = Messages(conn, clock)
     if reason == "ready":
-        # On level 3 the release part decides whether the owner is needed at all.
-        if app.autonomy != 3 or not app.release.enabled:
-            messages.write(f"change {store.view(app.id, change.commit).id}", card.id, READY)
-    elif not passes(reason) or given_up([*runs_since_order(conn, card.id)]):
-        messages.write(f"repair {run_id}", card.id, NOT_REPAIRED)
+        # On level 3 the release part decides whether the owner is needed at all, and for an idea it
+        # always does.
+        if idea is None and (app.autonomy != 3 or not app.release.enabled):
+            messages.write(f"change {store.view(app.id, change.commit).id}", subject, READY)
+    elif (not passes(reason) or given_up([*runs_since_order(conn, subject)])) and (idea is None or _still_built(conn, settings, idea.id)):
+        messages.write(f"repair {run_id}", subject, NOT_REPAIRED if idea is None else NOT_BUILT)
     with transaction(conn):
         conn.execute(
             "UPDATE repairs SET finished_at = ?, reason = ?, attempts = max(attempts, ?),"
             " review_rejections = coalesce(?, review_rejections) WHERE id = ?",
             (utc_text(clock()), reason, attempts, rejections, run_id))
-    _log.info("repair done: card %d, %s, %d attempts", card.id, reason, attempts)
-    return Repaired(card.id, reason)
+    _log.info("repair done: %s %d, %s, %d attempts", subject.kind, subject.id, reason, attempts)
+    return Repaired(None, reason, subject.id) if idea is not None else Repaired(subject.id, reason)
+
+
+def _still_built(conn: sqlite3.Connection, settings: Settings, idea_id: int) -> bool:
+    idea = SqliteIdeas(conn, settings).get(idea_id)
+    return awaits_build(idea)
 
 
 def _note_progress(conn: sqlite3.Connection, run_id: int, attempts: int, rejections: int) -> None:

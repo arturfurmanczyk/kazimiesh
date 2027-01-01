@@ -117,6 +117,6 @@ def test_every_event_has_a_text_without_content():
     from kazimiesh.release.flow import Event
 
     assert set(_EVENTS) == {*map(str, Event), messages.READY, messages.NOT_REPAIRED, messages.ROLLBACK_PROPOSED,
-                            messages.CARD_PASSED, messages.AUTOMATION_OFF}
+                            messages.CARD_PASSED, messages.AUTOMATION_OFF, messages.NOT_BUILT}
     for texts in _EVENTS.values():
         assert set(texts) == {"en", "pl"} and "{" not in "".join(texts.values())

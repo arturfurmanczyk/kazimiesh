@@ -8,6 +8,7 @@ from datetime import date, datetime
 from enum import StrEnum
 
 from kazimiesh.core.types import Confidence, NotAllowed, Risk, Verdict
+from kazimiesh.core.words import say
 
 
 class IdeaStatus(StrEnum):
@@ -152,6 +153,21 @@ def move_idea(current: IdeaStatus, target: IdeaStatus) -> IdeaStatus:
     if target not in _MOVES.get(current, frozenset()):
         raise NotAllowed(f"cannot move an idea from {current} to {target}")
     return target
+
+
+def awaits_build(idea: Idea) -> bool:
+    """Said yes to, or started on its own, and not released by anyone yet."""
+    return idea.status == IdeaStatus.BUILDING and idea.release_version is None and idea.release_day is None
+
+
+def named_files(draft: IdeaDraft) -> frozenset[str]:
+    """The files of the list that code adds below the proposal. Only the last such list: the words above
+    are a model's."""
+    title = say(draft.language, "files.title")
+    _, found, listed = draft.proposal.replace("\r\n", "\n").rpartition(f"\n\n{title}\n")
+    if not found:
+        return frozenset()
+    return frozenset(line[2:].split(" (")[0].strip() for line in listed.splitlines() if line.startswith("- ")) - {""}
 
 
 def draft_to_json(draft: IdeaDraft) -> str:

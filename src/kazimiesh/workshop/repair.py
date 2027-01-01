@@ -1,4 +1,4 @@
-"""From an approved card to a tested and reviewed commit. Nothing is merged or sent anywhere.
+"""From an approved card or idea to a tested and reviewed commit. Nothing is merged or sent anywhere.
 
 The model hands in files as data. Code checks the paths, a new test must fail on the old code, all
 tests must pass with the fix, so must the application's checks of style and types where the tester
@@ -26,7 +26,8 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, is_migration
+from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, Subject, is_migration
+from kazimiesh.core.profiles import Profile
 from kazimiesh.core.settings import AppSettings, is_closed, is_sensitive
 from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
@@ -34,6 +35,8 @@ from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, with
 from kazimiesh.diagnosis.model import Model, ModelError, Reply
 from kazimiesh.diagnosis.risk import decide_risk
 from kazimiesh.diagnosis.tools import ReadingTools, ToolError
+from kazimiesh.growth.types import Idea, IdeaStatus, named_files
+from kazimiesh.source import idea_mark
 from kazimiesh.workshop import talk
 from kazimiesh.workshop.paths import RepoRules, Refused, check
 from kazimiesh.workshop.repo import RepoError, WorkCopy
@@ -58,6 +61,38 @@ _log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
+class Job:
+    """What the workshop is to do, for a card and an idea alike."""
+
+    subject: Subject
+    app_id: str
+    text: str  # what the author and the reviewer are given, its data already fenced
+    risk: Risk
+    named: frozenset[str]  # the files the owner was shown
+    problem_id: int | None
+    records_data: bool = False  # the card only records more, which the owner always sees
+
+
+def order_of_card(card: Card) -> Job:
+    if card.status != CardStatus.IN_REPAIR:
+        raise ValueError("only an approved card is repaired")
+    return Job(Subject("card", card.id), card.app_id, talk.card_text(card), card.draft.risk,
+               frozenset(_named(card)), card.draft.problem_id, card.draft.kind != CardKind.FIX)
+
+
+def order_of_idea(idea: Idea, profile: Profile | None) -> Job:
+    if (idea.status != IdeaStatus.BUILDING or idea.draft is None or idea.release_version is not None
+            or idea.release_day is not None):
+        raise ValueError("only an idea that is to be built is built")
+    return Job(Subject("idea", idea.id), idea.app_id, talk.idea_text(idea, profile.goal if profile else ""),
+               idea.draft.risk, named_files(idea.draft), None)
+
+
+class _NotWanted(Exception):
+    """The owner took the yes back while the change was being written."""
+
+
+@dataclass(frozen=True)
 class Outcome:
     reason: str  # "ready", or why there is no releasable change
     attempts: int
@@ -69,7 +104,7 @@ class Outcome:
 
 @dataclass
 class _Run:
-    card: Card
+    job: Job
     app: AppSettings
     rules: RepoRules
     copy: WorkCopy
@@ -92,10 +127,10 @@ class Workshop:
     def __init__(
         self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path,
         progress: Callable[[int, int], None] = lambda attempts, rejections: None,
-        sleep: Callable[[float], None] = time.sleep,
+        sleep: Callable[[float], None] = time.sleep, wanted: Callable[[], bool] = lambda: True,
     ):
         """`progress` is told the attempts and the rejections so far after each attempt, so that they
-        are known also of a run that is cut off."""
+        are known also of a run that is cut off. `wanted` is asked before each call that costs."""
         if author.name == reviewer.name:
             raise ValueError("the reviewer must be another model than the author")
         self._budget = budget
@@ -105,44 +140,48 @@ class Workshop:
         self._store = store
         self._progress = progress
         self._sleep = sleep
+        self._wanted = wanted
         self._root = Path(work_root).resolve()
 
     def repair(
-        self, card: Card, app: AppSettings, source: Path, base_commit: str, now: datetime,
+        self, job: Card | Job, app: AppSettings, source: Path, base_commit: str, now: datetime,
         rules: RepoRules = RepoRules(),
     ) -> Outcome:
-        """Write, test and review a fix of `card` on a clone of `source` at `base_commit`.
+        """Write, test and review the change of `job` on a clone of `source` at `base_commit`.
 
         A change that reached a commit is saved, releasable or not."""
-        if card.status != CardStatus.IN_REPAIR:
-            raise ValueError("only an approved card is repaired")
-        if card.app_id != app.id:
-            raise ValueError("the card is of another application")
-        folder = self._root / app.id / f"card-{card.id}-{uuid.uuid4().hex[:8]}"
+        if isinstance(job, Card):
+            job = order_of_card(job)
+        kind, number = job.subject.kind, job.subject.id
+        if job.app_id != app.id:
+            raise ValueError(f"the {kind} is of another application")
+        folder = self._root / app.id / f"{kind}-{number}-{uuid.uuid4().hex[:8]}"
         folder.mkdir(parents=True)
         run = None
         keep = False
         try:
-            copy = WorkCopy.create(source, base_commit, folder / "code", f"kazimiesh/card-{card.id}")
+            copy = WorkCopy.create(source, base_commit, folder / "code", f"kazimiesh/{kind}-{number}")
             original = folder / "original"
             copy.export(original, Hiding.of(app))
-            run = _Run(card, app, rules, copy, folder, now, original)
+            run = _Run(job, app, rules, copy, folder, now, original)
             reason = self._attempts(run)
         except BudgetReached as error:
             reason = str(error)
+        except _NotWanted:
+            reason = "not_wanted"
         except ModelError as error:
             reason = f"model_{error}"
         except (RepoError, RunnerError) as error:
             reason = str(error)
         except OSError as error:
             # Only the type: the message may name anything.
-            _log.error("repair of card %d failed: %s", card.id, type(error).__name__)
+            _log.error("repair of %s %d failed: %s", kind, number, type(error).__name__)
             reason = "workshop_failed"
         except BaseException:
             remove(folder)  # told to stop, or a fault of our own
             raise
         try:
-            change, sensitive = self._save(run) if run is not None else (None, ())
+            change, sensitive = (None, ()) if run is None or reason == "not_wanted" else self._save(run)
             keep = change is not None
         except RepoError as error:
             change, sensitive, reason = None, (), str(error)
@@ -159,7 +198,8 @@ class Workshop:
         sensitive = tuple(path for path in files if is_sensitive(path, run.app))
         migration = any(map(is_migration, files))
         change = ReadyChange(
-            card_id=run.card.id, app_id=run.app.id, base_commit=run.copy.base, commit=run.commit,
+            card_id=run.job.subject.id if run.job.subject.kind == "card" else None,
+            idea_id=run.job.subject.id if run.job.subject.kind == "idea" else None, app_id=run.app.id, base_commit=run.copy.base, commit=run.commit,
             files=files, tests_passed=run.tests_passed, review_passed=run.review_passed,
             author_model=self._author.name, reviewer_model=self._reviewer.name,
             has_migration=migration,
@@ -178,9 +218,10 @@ class Workshop:
         if base.exit_code != 0:
             return "secret_files_left_out" if run.left_out else "base_tests_fail"
         tools = ReadingTools(CodeReader(run.original, Hiding.of(run.app)))
+        system = talk.AUTHOR if run.job.subject.kind == "card" else talk.AUTHOR_IDEA
         author = talk.Talk(
-            self._author, self._budget, run.card, run.now, talk.AUTHOR, talk.AUTHOR_TOOLS,
-            talk.task(run.card, run.rules, run.app.closed_paths), _AUTHOR_TOKENS,
+            self._author, self._budget, run.job, run.now, system, talk.AUTHOR_TOOLS,
+            talk.task(run.job.text, run.rules, run.app.closed_paths), _AUTHOR_TOKENS,
         )
         reason, silent = "no_submission", 0
         for _ in range(MAX_TURNS):
@@ -220,13 +261,15 @@ class Workshop:
     def _ask(self, run: _Run, conversation: talk.Talk) -> Reply:
         """One turn. An unusable answer is asked for again; every try is booked and within the limit."""
         while True:
+            if not self._wanted():
+                raise _NotWanted
             try:
                 return conversation.ask()
             except ModelError as error:
                 if str(error) != "bad_answer":
                     raise
                 # Only the kind: the answer may repeat anything it was shown.
-                _log.warning("unusable answer: card %d, %s", run.card.id, error.kind or "unknown")
+                _log.warning("unusable answer: %s %d, %s", run.job.subject.kind, run.job.subject.id, error.kind or "unknown")
                 if run.retries == len(_RETRY_WAITS_S):
                     raise
                 self._sleep(_RETRY_WAITS_S[run.retries])
@@ -265,7 +308,7 @@ class Workshop:
             return _refused("new_test_does_not_run", result.output)
 
         run.copy.write(files)
-        run.commit = run.copy.commit(f"Fix card {run.card.id}")
+        run.commit = run.copy.commit(_message(run.job))
         for selection in (new_tests, ()):
             result = self._test(run, selection)
             if result.exit_code != 0 or result.timed_out:
@@ -300,7 +343,8 @@ class Workshop:
         if any(result.exit_code == 125 for result in base):
             return "tester_failed", ""
         if any(result.exit_code != 0 or result.timed_out for result in base):
-            _log.warning("slow tests fail without the change: card %d, part %d, %s", run.card.id, failed,
+            _log.warning("slow tests fail without the change: %s %d, part %d, %s", run.job.subject.kind,
+                         run.job.subject.id, failed,
                          "out of time" if any(result.timed_out for result in base) else "failed")
             return "secret_files_left_out" if run.left_out else "base_slow_tests_fail", ""
         return _refused("slow_tests_fail", results[failed].output)
@@ -326,14 +370,15 @@ class Workshop:
             return "tester_failed", ""
         # What fails without the change too is for the owner to mend, not for the author.
         tree = run.copy.tree()
-        before = [p for p in files if p in tree] or sorted(p for p in _named(run.card) if p in tree)
+        before = [p for p in files if p in tree] or sorted(p for p in run.job.named if p in tree)
         if before:
             base = check(run.original, before)
             broken = any(base[i].exit_code != 0 or base[i].timed_out for i in failed)
         else:
             broken = bool(codes & {126, 127})  # the command cannot start
         if broken:
-            _log.warning("checks fail without the change: card %d, check settings of the tester", run.card.id)
+            _log.warning("checks fail without the change: %s %d, check settings of the tester",
+                         run.job.subject.kind, run.job.subject.id)
             return "base_checks_fail", ""
         share = _OUTPUT_CHARS // len(failed)
         return _refused("checks_fail", "\n".join(results[i].output[-share:] for i in failed))
@@ -352,9 +397,10 @@ class Workshop:
         diff = run.copy.diff(run.commit)
         if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
             return _refused("diff_too_large", "Change less.")
+        system = talk.REVIEWER if run.job.subject.kind == "card" else talk.REVIEWER_IDEA
         reviewer = talk.Talk(
-            self._reviewer, self._budget, run.card, run.now, talk.REVIEWER, (talk.VERDICT,),
-            f"{talk.card_text(run.card)}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
+            self._reviewer, self._budget, run.job, run.now, system, (talk.VERDICT,),
+            f"{run.job.text}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
         )
         approved, why = talk.yes(self._ask(run, reviewer))
         run.review = why
@@ -365,14 +411,19 @@ class Workshop:
         return None
 
 
+def _message(job: Job) -> str:
+    if job.subject.kind == "card":
+        return f"Fix card {job.subject.id}"
+    # The same line as the builder of an idea is asked for, so that the running code shows it.
+    return f"Build idea {job.subject.id}\n\n{idea_mark(job.app_id, job.subject.id)}"
+
+
 def _risk(run: _Run, files: Sequence[str]) -> Risk:
-    """The card was judged by the files it names; the fix may have changed others."""
-    draft = run.card.draft
+    """The card was judged by the files it names; the change may have touched others."""
     changed = [path for path in files if not run.rules.is_test(path)]
-    named = _named(run.card)
     # What is recorded may be personal data, so the owner always sees a change that records more.
-    known = draft.kind == CardKind.FIX and named.issuperset(changed)
-    opinion = max(draft.risk, Risk.LOW if known else Risk.MEDIUM, key=list(Risk).index)
+    known = not run.job.records_data and run.job.named.issuperset(changed)
+    opinion = max(run.job.risk, Risk.LOW if known else Risk.MEDIUM, key=list(Risk).index)
     return decide_risk(run.app, CodeReader(run.copy.path, Hiding.of(run.app)), changed, (),
                        changes_existing_test=False, opinion=opinion)
 

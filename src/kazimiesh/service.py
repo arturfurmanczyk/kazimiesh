@@ -54,7 +54,7 @@ from kazimiesh.notify.telegram import Telegram
 from kazimiesh.release.connector import SshConnector
 from kazimiesh.release.repository import GitRepository
 from kazimiesh.releases import ReleasePart
-from kazimiesh.repairs import next_card, repair_next
+from kazimiesh.repairs import next_work, repair_next
 from kazimiesh.signals.collect import FetchError, fetch, ssh_command, ssh_options
 from kazimiesh.signals.own import CountErrors, OwnErrors
 from kazimiesh.signals.own import export as own_export
@@ -411,6 +411,14 @@ def _workshop_models(settings: Settings, env: Mapping[str, str]) -> tuple[Claude
                    reviewer_model=settings.reviewer_model)
 
 
+def _idea_author(settings: Settings, env: Mapping[str, str]) -> ClaudeModel | None:
+    """The model that writes the changes of ideas; None where no idea is built."""
+    if not any(app.workshop.enabled and app.release.enabled for app in settings.apps):
+        return None
+    (model,) = _models(settings, env, idea_author_model=settings.idea_author_model or settings.model)
+    return model
+
+
 def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     """Let the workshop work on one card, under the same lock and limit as the diagnosis."""
     settings, folder = config.settings, spool_root(env)
@@ -418,13 +426,14 @@ def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], date
         _log.info("repair: the workshop is switched off")
         return OK
     author, reviewer = _workshop_models(settings, env)
+    idea_author = _idea_author(settings, env)
     try:
         with run_lock(config.database):
             spool.clear(folder)
             conn = connect(config.database)
             try:
                 repair_next(settings, conn, author, reviewer, lambda app: spool.SpoolRunner(folder, app.id),
-                            work_root(env), clock)
+                            work_root(env), clock, idea_author)
             finally:
                 conn.close()
     except Busy:
@@ -555,7 +564,7 @@ def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime
     others are due when they are not done for their last slot. However many slots were missed, one run makes
     them up. A run that was killed or could not do its work is tried again after an hour."""
     if job == "repair":
-        return next_card(conn, settings, now) is not None
+        return next_work(conn, settings, now) is not None
     if job == "idea":
         return next_idea(conn, settings, now) is not None
     tries = _tries(conn, job, settings, now)
@@ -696,6 +705,7 @@ def serve(env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
     telegram = notifier(env)
     if any(app.workshop.enabled for app in config.settings.apps):
         _workshop_models(config.settings, env)
+        _idea_author(config.settings, env)
         if not (spool_root(env) / "requests").is_dir():
             raise ConfigError("KAZIMIESH_SPOOL_DIR: the workshop is on, and this folder has no folder requests")
     try:
