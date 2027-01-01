@@ -18,7 +18,7 @@ from kazimiesh.core.profiles import Profile
 from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import NotAllowed, Verdict
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
-from kazimiesh.diagnosis.code import CodeReader, Hiding
+from kazimiesh.diagnosis.code import CodeError, CodeReader, Hiding
 from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request
 from kazimiesh.growth.draft import Counts, DraftError, choices, draft_idea
 from kazimiesh.growth.measure import LAST_DAYS, DayValue, days_of, judge_idea, value_of
@@ -30,7 +30,7 @@ MOST_TRIES = 3  # at a draft; then the idea waits for the owner
 BEFORE_DAYS = 28  # as for the fix of a card
 _ASKED_AFTER = 28  # days after the release of an idea that has no measure
 _NOW_DAYS = 28  # days with data that a card shows as today
-_AGAIN_AFTER = timedelta(hours=1)
+AGAIN_AFTER = timedelta(hours=1)  # a try older than this is over, whatever became of it
 # Nothing more can be paid before the month ends, unless the owner raises a limit and asks again.
 _SPENT = ("budget_reached", "own_budget_reached", "growth_budget_reached")
 # Kinds that are counted under names the application sends and the profile has to know.
@@ -43,7 +43,7 @@ class _Paid:
     """The model, writing the try down before its first call.
 
     The budget looks at the limits before it asks the model, so a draft that cannot be paid for costs no
-    try, and one that a killed process left behind does."""
+    try; one that paid for a call does, also when a limit or a killed process stops it."""
 
     def __init__(self, model: Model, write_down: Callable[[], None]) -> None:
         self.name = model.name
@@ -54,7 +54,11 @@ class _Paid:
 
     def turn(self, request: Request) -> Reply:
         if not self.tried:
-            self._write_down()
+            try:
+                self._write_down()
+            except Exception:
+                # Nothing was sent yet, so the budget must not keep the price of the call it reserved.
+                raise ModelError("not_started") from None
             self.tried = True
         return self._model.turn(request)
 
@@ -71,7 +75,7 @@ def next_idea(conn: sqlite3.Connection, settings: Settings, now: datetime) -> Id
         if tried is not None:
             if idea.failure in _SPENT and tried.astimezone(UTC).strftime("%Y-%m") == month:
                 continue
-            if now - tried < _AGAIN_AFTER:
+            if now - tried < AGAIN_AFTER:
                 continue
         return idea
     return None
@@ -88,27 +92,36 @@ def draft_next(settings: Settings, conn: sqlite3.Connection, model: Model, clock
     try:
         app = next(app for app in settings.apps if app.id == idea.app_id)
         profile = settings.profile_of(app.id)
-        reader = CodeReader(Path(app.code_path), Hiding.of(app)) if app.has_code else None
+        reader = None
+        if app.has_code:
+            try:
+                reader = CodeReader(Path(app.code_path), Hiding.of(app))
+            except CodeError:
+                # A copy that is not downloaded yet is no fault of the idea, and nothing was paid.
+                _keep(idea.id, lambda: ideas.failed(idea.id, "code_missing", clock(), counts=False))
+                _log.warning("idea not drafted: idea %d, code_missing", idea.id)
+                return idea.id
         offered = _offered(conn, app, profile, now.astimezone(UTC).date())
         draft = draft_idea(idea, app, profile, offered, reader, paid, Budget.of(conn, settings, idea=idea), now,
                            language=settings.language)
         _keep(idea.id, lambda: ideas.save_draft(idea.id, draft))
         _log.info("idea drafted: idea %d, app %s", idea.id, idea.app_id)
     except BudgetReached as error:
+        # A try that paid for a call is already counted: a draft too dear for its limit must not be
+        # bought again every month.
         code = str(error)
-        # A limit reached in the middle is no fault of the idea. Money that was spent and could not be
-        # written down is another matter, and stays a try.
-        if paid.tried and code in _SPENT:
-            _keep(idea.id, lambda: ideas.take_back_try(idea.id, code, clock()))
-        else:
-            _keep(idea.id, lambda: ideas.failed(idea.id, code, clock(), counts=False))
+        _keep(idea.id, lambda: ideas.failed(idea.id, code, clock(), counts=False))
         _log.warning("idea not drafted: idea %d, %s", idea.id, code)
     except Exception as error:
         # Only a code or the type: the message of an unknown error may contain anything.
         code = str(error) if isinstance(error, (ModelError, DraftError)) else "failed"
-        _keep(idea.id, lambda: ideas.failed(idea.id, code, clock(), counts=not paid.tried))
-        _log.error("idea not drafted: idea %d, %s", idea.id,
-                   code if code != "failed" else type(error).__name__, extra={"error_code": code})
+        if code == "not_started":  # the owner moved the idea on, or the database was busy
+            _keep(idea.id, lambda: ideas.failed(idea.id, code, clock(), counts=False))
+            _log.warning("idea not drafted: idea %d, %s", idea.id, code)
+        else:
+            _keep(idea.id, lambda: ideas.failed(idea.id, code, clock(), counts=not paid.tried))
+            _log.error("idea not drafted: idea %d, %s", idea.id,
+                       code if code != "failed" else type(error).__name__, extra={"error_code": code})
     return idea.id
 
 

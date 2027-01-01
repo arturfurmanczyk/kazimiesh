@@ -154,7 +154,7 @@ Names are lower case letters, digits and hyphens. A profile can only make the ru
 4. With `code_remote` the service finds that line in the version that runs; otherwise you tell the panel which version or day released the change.
 5. After 28 days, and at most 60, it compares the measure before and after; the day of the release and days without data do not count. Where the numbers cannot tell, it asks you, and your word is shown as yours, not as a measurement.
 
-The service looks for new ideas on its own. An idea gets at most 3 tries at a draft. Ideas may cost at most 3 USD in a month, out of `monthly_limit_usd`; diagnoses and repairs can use all of it. When the money is spent, a new idea waits for the next month. Words about prices, payments, personal data, permissions, legal texts and deleting make a card high risk, as sensitive files do.
+The service looks for new ideas on its own. An idea gets at most 3 tries at a draft; a try that paid for a call counts, also when a limit then stops it. Ideas may cost at most 3 USD in a month, out of `monthly_limit_usd`; diagnoses and repairs can use all of it. When the money is spent, a new idea waits for the next month. Words about prices, payments, personal data, permissions, legal texts and deleting make a card high risk, as sensitive files do.
 
 ## Models
 

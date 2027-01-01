@@ -235,6 +235,36 @@ def test_an_unknown_failure_code_does_not_break_the_page(panel):
     assert "some_new_code" in panel.page(f"/ideas/{idea_id}")
 
 
+def test_an_idea_whose_drafts_were_all_interrupted_offers_to_try_again(panel):
+    idea_id = panel.waiting()
+    for _ in range(3):
+        panel.ideas.start_try(idea_id, panel.clock())
+    # The third may still be writing: nothing is called interrupted before it had its time.
+    assert "not written the card yet" in panel.page(f"/ideas/{idea_id}")
+    panel.clock.pass_time(hours=1)
+    page = panel.text(f"/ideas/{idea_id}")
+    assert "was interrupted" in page and "not written the card yet" not in page
+    assert f'action="/ideas/{idea_id}/again"' in page
+    assert "przerwane" in panel.text(f"/ideas/{idea_id}", "pl")
+    assert panel.post(f"/ideas/{idea_id}/again").status_code == 303
+    assert panel.ideas.get(idea_id).tries == 0
+
+
+@pytest.mark.parametrize("code", [
+    "budget_reached", "own_budget_reached", "growth_budget_reached", "cost_not_written", "wrong_application",
+    "no_answer", "refusal", "model_context_window_exceeded", "connection", "status_401", "status_529", "bad_answer",
+    "failed", "code_missing", "not_started",
+])
+@pytest.mark.parametrize("language", ["en", "pl"])
+def test_every_failure_of_a_draft_reads_as_a_sentence(panel, code, language):
+    idea_id = panel.waiting()
+    panel.ideas.failed(idea_id, code, panel.clock(), counts=False)
+    page = panel.text(f"/ideas/{idea_id}", language)
+    said = re.search(r'<p class="alert">(.*?)</p>', page, re.S).group(1)
+    assert "_" not in said and "idea.failure" not in said, said
+    assert not said.rstrip().endswith("."  + code)
+
+
 def test_an_owner_can_fill_in_a_card_without_a_model(panel):
     idea_id = panel.waiting()
     assert panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(size="large", risk="low")).status_code == 303

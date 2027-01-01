@@ -20,6 +20,7 @@ from kazimiesh.core.words import say
 from kazimiesh.diagnosis.risk import names_sensitive_words
 from kazimiesh.growth.brief import render
 from kazimiesh.growth.draft import choices
+from kazimiesh.growth.jobs import AGAIN_AFTER, MOST_TRIES
 from kazimiesh.growth.measure import LAST_DAYS
 from kazimiesh.growth.store import IdeaUnreadable
 from kazimiesh.growth.types import (
@@ -215,6 +216,22 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         ]
         return [{"text": line, "href": href} for _, line, href in sorted(found)]
 
+    def failure_of(language: str, idea: Idea) -> str | None:
+        """Why there is no card yet, when the owner has something to do about it."""
+        code = idea.failure
+        if code is None:
+            if idea.status != IdeaStatus.WAITING or idea.tries < MOST_TRIES:
+                return None
+            # A draft that is being written looks the same, until it has had its time.
+            tried = panel.ideas.tried_at(idea.id)
+            if tried is not None and panel.clock() - tried < AGAIN_AFTER:
+                return None
+            return text(language, "idea.failure.interrupted")
+        if code.startswith("status_"):
+            return text(language, "idea.failure.status", code=code.removeprefix("status_"))
+        known = f"idea.failure.{code}"
+        return text(language, known) if known in keys(language) else text(language, "idea.failure.other", code=code)
+
     def page(request: Request, idea: Idea, status: int = 200, *, wrong: str | None = None,
              written: Mapping[str, str] | None = None, notice: str | None = None) -> Response:
         language = panel.language_of(request)
@@ -224,11 +241,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         draft = idea.draft
         judging = (idea.status == IdeaStatus.CLOSED and record.verdict == Verdict.NOT_ENOUGH_DATA)
         uses = draft is not None and draft.expected is not None and draft.expected.measure.kind in _USES
-        failure = None
-        if idea.failure:
-            known = f"idea.failure.{idea.failure}"
-            failure = text(language, known) if known in keys(language) else text(
-                language, "idea.failure.other", code=idea.failure)
+        failure = failure_of(language, idea)
         values = None
         if idea.status in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
             values = {**form_values(language, idea), **(written or {})}

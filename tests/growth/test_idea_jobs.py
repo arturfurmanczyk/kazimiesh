@@ -1,4 +1,5 @@
 import json
+import sqlite3
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -234,13 +235,63 @@ def test_a_spent_limit_waits_for_the_next_month_and_counts_no_try(conn, settings
     assert next_idea(conn, settings, datetime(2026, 4, 1, 0, 30, tzinfo=UTC)).id == number
 
 
-def test_a_limit_reached_in_the_middle_of_a_draft_counts_no_try(conn, settings, ideas):
+def test_a_limit_reached_in_the_middle_of_a_draft_keeps_the_try_that_was_paid_for(conn, settings, ideas):
     number = waiting(ideas)
     model = Script("reads")
     model.before = lambda: spend(conn, "3", idea_id=99)  # another draft used the rest meanwhile
     draft_next(settings, conn, model, Clock())
     assert len(model.requests) == 1
-    assert (ideas.get(number).tries, ideas.get(number).failure) == (0, "growth_budget_reached")
+    assert (ideas.get(number).tries, ideas.get(number).failure) == (1, "growth_budget_reached")
+
+
+def test_a_draft_that_never_fits_its_limit_is_paid_for_three_times_and_no_more(conn, settings, ideas):
+    number, younger = waiting(ideas), waiting(ideas, "Show a search tip.")
+    for month in (3, 4, 5):
+        now = datetime(2026, month, 10, 12, tzinfo=UTC)
+        model = Script("reads")
+        model.before = lambda now=now: conn.execute(
+            "INSERT INTO model_calls (app_id, model, input_tokens, output_tokens, cost_microusd, called_at, idea_id)"
+            " VALUES ('demo-shop', 'claude-sonnet-5-6', 1, 1, 3000000, ?, 99)", (utc_text(now),))
+        assert draft_next(settings, conn, model, Clock(now)) == number
+    assert ideas.get(number).tries == MOST_TRIES
+    assert next_idea(conn, settings, datetime(2026, 6, 10, tzinfo=UTC)).id == younger
+
+
+def test_code_that_is_not_here_yet_costs_no_try(conn, settings, ideas, tmp_path):
+    away = replace(settings.apps[0], code_path=str(tmp_path / "not-downloaded"), code_remote="git@git.invalid:demo.git")
+    settings = replace(settings, apps=(away, settings.apps[1]))
+    number, model = waiting(ideas), Script()
+    assert draft_next(settings, conn, model, Clock()) == number
+    assert model.requests == []
+    assert (ideas.get(number).tries, ideas.get(number).failure) == (0, "code_missing")
+    assert next_idea(conn, settings, NOW + timedelta(minutes=59)) is None
+
+
+@pytest.mark.parametrize("meanwhile", ["published", "no_database"])
+def test_a_try_that_cannot_be_written_down_calls_nothing_and_books_nothing(
+    conn, settings, ideas, monkeypatch, meanwhile,
+):
+    number = waiting(ideas)
+    own = card(None, proposal="Written by the owner.")
+    real = SqliteIdeas.start_try
+
+    def start_try(self, idea_id, now):
+        if meanwhile == "no_database":
+            raise sqlite3.OperationalError("database is locked")
+        ideas.publish(number, own)
+        return real(self, idea_id, now)
+
+    monkeypatch.setattr(SqliteIdeas, "start_try", start_try)
+    model = Script()
+    assert draft_next(settings, conn, model, Clock()) == number
+    assert model.requests == []
+    assert count(conn, "SELECT count(*) FROM model_calls") == 0
+    assert count(conn, "SELECT count(*) FROM reservations") == 0
+    idea = ideas.get(number)
+    if meanwhile == "published":
+        assert (idea.status, idea.draft) == (IdeaStatus.OPEN, own)
+    else:
+        assert (idea.status, idea.tries, idea.failure) == (IdeaStatus.WAITING, 0, "not_started")
 
 
 def test_a_process_killed_while_drafting_counts_as_a_try(conn, settings, ideas):
