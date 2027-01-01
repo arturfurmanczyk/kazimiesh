@@ -23,7 +23,7 @@ from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.code import CodeReader
 from kazimiesh.diagnosis.model import Model, Reply
 from kazimiesh.diagnosis.prompt import TOOLS
-from kazimiesh.diagnosis.risk import decide_risk
+from kazimiesh.diagnosis.risk import decide_risk, names_guarded
 from kazimiesh.diagnosis.talk import Talk
 from kazimiesh.diagnosis.tools import ReadingTools, ToolError
 from kazimiesh.growth.types import (
@@ -169,8 +169,10 @@ def _card(
 
     proposal = texts["proposal"]
     if reader is None:
-        # Nothing could be checked against code.
-        risk = max(Risk.MEDIUM, opinion, key=_RISKS.index)
+        # Nothing could be checked against code, but a guarded path is known by its name.
+        files = [path for path in fields["files"] if isinstance(path, str)]
+        guarded = names_guarded(app, files, [*texts.values(), idea.words])
+        risk = Risk.HIGH if guarded else max(Risk.MEDIUM, opinion, key=_RISKS.index)
     else:
         named = _files(fields["files"], reader) if fields["files"] else {}
         places = {path: "closed" if is_closed(path, app) else place for path, place in named.items()}
@@ -187,7 +189,9 @@ def _card(
 
     return IdeaDraft(
         seen=f"{_measured(choice, language)}\n\n{texts['seen']}", proposal=proposal, serves=texts["serves"],
-        alternative=texts["alternative"], change=change, size=size_of(change, fields["larger"]), risk=risk,
+        alternative=texts["alternative"], change=change,
+        # A new operation is a new function, whatever kind of change the model calls it.
+        size=size_of(change, fields["larger"] or fields["measure"] == NEW_OPERATION), risk=risk,
         confidence=confidence, why_unsure=texts["why_unsure"], expected=expected, language=language,
     )
 

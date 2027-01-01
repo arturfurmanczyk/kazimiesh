@@ -50,7 +50,7 @@ class SqliteIdeas:
         app = next((app for app in self._settings.apps if app.id == app_id), None)
         if app is None:
             raise IdeaNotFound("app_unknown")
-        words = words.strip()
+        words = words.replace("\r\n", "\n").strip()  # a form sends two characters for one line break
         # SQLite counts a text only up to its first zero character.
         if not 1 <= len(words) <= WORDS_LIMIT or "\0" in words:
             raise ValueError("words_invalid")
@@ -95,8 +95,9 @@ class SqliteIdeas:
 
     def decide(
         self, idea_id: int, decision: IdeaDecision, now: datetime,
-        reason: IdeaReject | None = None, note: str | None = None,
+        reason: IdeaReject | None = None, note: str | None = None, *, shown: IdeaStatus | None = None,
     ) -> Idea:
+        """`shown` is the state the owner saw when deciding: a form drawn from another one is refused."""
         note = owner_note(note)
         if note is not None and decision != IdeaDecision.NO:
             raise ValueError("a note belongs only to a no")
@@ -113,6 +114,8 @@ class SqliteIdeas:
             hidden = (now.astimezone(UTC).date() + timedelta(days=LATER_DAYS)).isoformat()
         with transaction(self._conn):
             idea = self._idea(idea_id)
+            if shown is not None and shown != idea.status:
+                raise NotAllowed("the idea has changed since the form was drawn")
             status = move_idea(idea.status, target)
             if decision == IdeaDecision.YES and idea.status == IdeaStatus.OPEN and idea.draft.size == Size.LARGE:
                 raise NotAllowed("a large idea is talked over before it is built")
@@ -126,12 +129,15 @@ class SqliteIdeas:
             )
         return self._idea(idea_id)
 
-    def set_stage(self, idea_id: int, stage: Stage) -> Idea:
-        """Mark how far a talked over idea is; the last stage starts the building."""
+    def set_stage(self, idea_id: int, stage: Stage, *, shown: Stage | None = None) -> Idea:
+        """Mark how far a talked over idea is; the last stage starts the building. `shown` as in `decide`."""
         with transaction(self._conn):
-            status = self._idea(idea_id).status
+            idea = self._idea(idea_id)
+            status = idea.status
             if status != IdeaStatus.TALKING:
                 raise NotAllowed("only an idea that is talked over has stages")
+            if shown is not None and shown != idea.stage:
+                raise NotAllowed("the idea has changed since the form was drawn")
             if stage == Stage.BUILD:
                 status = move_idea(status, IdeaStatus.BUILDING)
             self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?", (status, stage, idea_id))

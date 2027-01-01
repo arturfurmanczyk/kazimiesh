@@ -297,3 +297,31 @@ def test_an_idea_for_later_comes_back_after_30_days(ideas):
     assert ideas.wake(TODAY + timedelta(days=29)) == 0
     assert ideas.wake(TODAY + timedelta(days=30)) == 1
     assert (ideas.get(number).status, ideas.get(number).hidden_until) == (IdeaStatus.OPEN, None)
+
+
+def test_an_old_form_changes_nothing(ideas, conn):
+    """Each form says which state it was drawn from."""
+    number = opened(ideas)
+    ideas.decide(number, IdeaDecision.YES, NOW, shown=IdeaStatus.OPEN)
+    with pytest.raises(NotAllowed):
+        ideas.decide(number, IdeaDecision.NO, NOW, IdeaReject.BAD_IDEA, shown=IdeaStatus.OPEN)
+    talked = opened(ideas)
+    ideas.decide(talked, IdeaDecision.TALK, NOW, shown=IdeaStatus.OPEN)
+    with pytest.raises(NotAllowed):
+        ideas.decide(talked, IdeaDecision.YES, NOW, shown=IdeaStatus.OPEN)
+    assert (ideas.get(number).status, ideas.get(talked).status) == (IdeaStatus.BUILDING, IdeaStatus.TALKING)
+    assert count(conn, "idea_decisions") == 2
+
+
+def test_an_old_form_does_not_move_a_stage_back(ideas):
+    number = opened(ideas)
+    ideas.decide(number, IdeaDecision.TALK, NOW)
+    ideas.set_stage(number, Stage.REQUIREMENTS, shown=Stage.TALK)
+    with pytest.raises(NotAllowed):
+        ideas.set_stage(number, Stage.WORTH, shown=Stage.TALK)
+    assert ideas.get(number).stage == Stage.REQUIREMENTS
+
+
+def test_line_breaks_of_a_browser_count_once(ideas):
+    idea = ideas.create("demo-shop", "x\r\n" * 900 + "y" * 200, NOW)
+    assert len(idea.words) == 2000 and "\r" not in idea.words

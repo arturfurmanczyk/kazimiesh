@@ -5,7 +5,7 @@ import re
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
 
-from kazimiesh.core.settings import AppSettings, is_sensitive
+from kazimiesh.core.settings import AppSettings, is_closed, is_sensitive
 from kazimiesh.core.types import Risk
 from kazimiesh.diagnosis.code import CodeReader, without_line
 
@@ -65,6 +65,13 @@ def decide_risk(
     if any(is_test(file) or _sensitive(file, app) for file in existing):
         return Risk.HIGH
     return max(Risk.LOW, opinion, key=_ORDER.index)
+
+
+def names_guarded(app: AppSettings, files: Iterable[str], texts: Iterable[str]) -> bool:
+    """Whether a file, or a path written in a text, is sensitive or closed. Needs no code to look at, and
+    so tells less than `decide_risk`: only what is named as a path."""
+    paths = {without_line(path.strip(" \t`'\"")) for path in (*files, *_paths_in(texts))}
+    return any(_sensitive(path, app) or is_closed(path, app) for path in paths if path)
 
 
 def files_named(reader: CodeReader, texts: Iterable[str]) -> set[str] | None:

@@ -281,7 +281,8 @@ def idea(conn, app_id="demo-shop"):
 
 
 def spend_on(conn, usd, *, idea_id=None, repair_id=None, table="model_calls"):
-    values = {"app_id": "demo-shop", "cost_microusd": int(Decimal(usd) * 1_000_000),
+    found = conn.execute("SELECT app_id FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+    values = {"app_id": found[0] if found else "demo-shop", "cost_microusd": int(Decimal(usd) * 1_000_000),
               "called_at": "2026-01-02T00:00:00Z", "idea_id": idea_id, "repair_id": repair_id}
     if table == "model_calls":
         values |= {"model": "m", "input_tokens": 1, "output_tokens": 1}
@@ -348,3 +349,17 @@ def test_an_unanswered_call_of_an_idea_stays_counted_with_it(conn):
             Fake(ModelError("timeout", maybe_billed=True)), REQUEST, prompt_tokens=1000, app_id="demo-shop",
             problem_id=None, now=NOW)
     assert conn.execute("SELECT idea_id FROM model_calls").fetchone()[0] == demo.id
+
+
+def test_the_limit_of_a_project_follows_its_parts_as_they_are_now(conn):
+    alone = with_profiles(load_settings("""\
+apps:
+  - id: demo-shop
+    name: Demo shop
+    source: {host: demo.example, user: kazimiesh}
+    code_path: code
+"""), {})
+    earlier = SqliteIdeas(conn, alone).create("demo-shop", "Words.", NOW)  # before it had a project
+    spend_on(conn, "1.999", idea_id=earlier.id)
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, earlier)

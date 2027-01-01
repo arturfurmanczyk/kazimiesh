@@ -303,3 +303,22 @@ def test_a_spent_limit_stops_before_a_call(draft, conn):
     with pytest.raises(BudgetReached, match="growth_budget_reached"):
         draft(model=model)
     assert model.requests == []
+
+
+@pytest.mark.parametrize("changed", [
+    {"files": ["shop/coupons.py"]}, {"proposal": "Change shop/coupons.py."}])
+def test_guarded_paths_raise_the_risk_also_without_a_reader(conn, changed):
+    idea = SqliteIdeas(conn, SETTINGS).create("demo-shop", "Words.", NOW)
+    card = draft_idea(idea, SHOP, PROFILE, OFFERED, None, Script(written(**changed)),
+                      Budget.of(conn, SETTINGS, idea=idea), NOW, language="en")
+    assert card.risk == Risk.HIGH
+
+
+def test_the_owners_words_can_name_a_guarded_path_of_a_part_without_code(draft):
+    card = draft(written(measure="none", target=0), app=SITE, offered=[], words="Rewrite auth/terms.html")
+    assert card.risk == Risk.HIGH
+
+
+def test_a_new_operation_is_a_new_function_and_so_large(draft):
+    card = draft(written(change="layout", measure="new_operation", operation="export_list", target=2))
+    assert card.size == Size.LARGE

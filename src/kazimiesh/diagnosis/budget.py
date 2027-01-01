@@ -32,17 +32,18 @@ class Budget:
     def __init__(
         self, conn: sqlite3.Connection, monthly_limit_usd: Decimal, *, clock: Callable[[], float] = time.monotonic,
         repair_id: int | None = None, own_app: str | None = None, idea: Idea | None = None,
-        project_limit_usd: Decimal = GROWTH_LIMIT_USD,
+        project_limit_usd: Decimal = GROWTH_LIMIT_USD, project_apps: tuple[str, ...] = (),
     ):
         """`clock` gives running seconds, not the time of day. `own_app` is Kazimiesh itself, which has
         a lower limit of its own within the monthly one. `idea`: the calls are for it, and stay within
-        what all ideas, and those of its project, may cost."""
+        what all ideas, and those of its project, may cost. `project_apps`: the parts of that project."""
         if not monthly_limit_usd.is_finite() or monthly_limit_usd < 0:
             raise ValueError("the monthly limit must be a number of at least 0")
         self._conn = conn
         self._limit = monthly_limit_usd * 1_000_000
         self._own_app = own_app
         self._idea = idea
+        self._project_apps = project_apps or (() if idea is None else (idea.app_id,))
         self._project_limit = min(project_limit_usd, GROWTH_LIMIT_USD) * 1_000_000
         self._clock = clock
         self._start: tuple[datetime, float] | None = None
@@ -55,9 +56,13 @@ class Budget:
         cls, conn: sqlite3.Connection, settings: Settings, *, repair_id: int | None = None, idea: Idea | None = None
     ) -> "Budget":
         own_app = settings.own_app
-        profile = None if idea is None else settings.profiles.get(idea.project)
+        profile = None if idea is None else settings.profile_of(idea.app_id)
+        # As the parts are grouped now, not as they were when the idea was written down.
+        project = next((app.project_id for app in settings.apps if idea and app.id == idea.app_id), None)
+        parts = tuple(app.id for app in settings.apps if app.project_id == project)
         return cls(conn, settings.monthly_limit_usd, repair_id=repair_id, own_app=own_app and own_app.id, idea=idea,
-                   project_limit_usd=GROWTH_LIMIT_USD if profile is None else profile.monthly_limit_usd)
+                   project_limit_usd=GROWTH_LIMIT_USD if profile is None else profile.monthly_limit_usd,
+                   project_apps=parts)
 
     def moment(self, now: datetime) -> datetime:
         """Return the present time: `now` plus the time since `now` was first given here.
@@ -79,14 +84,15 @@ class Budget:
         ).fetchone()
         return row[0]
 
-    def _spent_on_ideas(self, now: datetime, project: str | None = None) -> int:
-        """The part of the month's cost that went to ideas; `project`: to those of this one."""
+    def _spent_on_ideas(self, now: datetime, apps: tuple[str, ...] = ()) -> int:
+        """The part of the month's cost that went to ideas; `apps`: to those about these parts."""
+        among = f" AND app_id IN ({', '.join('?' * len(apps))})" if apps else ""
         row = self._conn.execute(
-            "SELECT coalesce(sum(cost_microusd), 0) FROM (SELECT idea_id, cost_microusd, called_at FROM model_calls"
-            " UNION ALL SELECT idea_id, cost_microusd, called_at FROM reservations)"
-            " WHERE substr(called_at, 1, 7) = ?1 AND idea_id IS NOT NULL"
-            " AND (?2 IS NULL OR idea_id IN (SELECT id FROM ideas WHERE project = ?2))",
-            (now.astimezone(UTC).strftime("%Y-%m"), project),
+            "SELECT coalesce(sum(cost_microusd), 0) FROM"
+            " (SELECT app_id, idea_id, cost_microusd, called_at FROM model_calls"
+            " UNION ALL SELECT app_id, idea_id, cost_microusd, called_at FROM reservations)"
+            f" WHERE substr(called_at, 1, 7) = ? AND idea_id IS NOT NULL{among}",
+            (now.astimezone(UTC).strftime("%Y-%m"), *apps),
         ).fetchone()
         return row[0]
 
@@ -159,7 +165,7 @@ class Budget:
             raise BudgetReached("own_budget_reached")
         if self._idea is not None and (
             self._spent_on_ideas(moment) + highest > GROWTH_LIMIT_USD * 1_000_000
-            or self._spent_on_ideas(moment, self._idea.project) + highest > self._project_limit
+            or self._spent_on_ideas(moment, self._project_apps) + highest > self._project_limit
         ):
             raise BudgetReached("growth_budget_reached")
         lost = (app_id, problem_id, model.name, Usage(prompt_tokens, request.max_tokens), highest, moment)
