@@ -48,7 +48,7 @@ def test_every_call_is_written(conn):
     model = Fake(reply(cache_write_tokens=10, cache_read_tokens=10))
     assert call(Budget(conn, Decimal(1)), model) is model.result
     assert rows(conn) == [
-        ("demo-shop", 7, "claude-sonnet-5-6", 1020, 100, 3026, "2026-01-31T02:00:00Z", None, None)]
+        ("demo-shop", 7, "claude-sonnet-5-6", 1020, 100, 3026, "2026-01-31T02:00:00Z", None, None, None)]
 
 
 def test_refuses_when_the_next_call_could_pass_the_limit(conn):
@@ -166,7 +166,7 @@ def test_a_call_belongs_to_the_month_in_which_it_is_made(conn):
     call(budget, Fake(reply()), late)
     seconds[0] += 120
     call(budget, Fake(reply()), late)  # the limit of January does not count any more
-    assert [row[-3] for row in rows(conn)] == ["2026-01-31T23:59:00Z", "2026-02-01T00:01:00Z"]
+    assert [row[-4] for row in rows(conn)] == ["2026-01-31T23:59:00Z", "2026-02-01T00:01:00Z"]
     assert budget.booked == 2
 
 
