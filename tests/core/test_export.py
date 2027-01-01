@@ -314,7 +314,7 @@ def test_rejected_row_does_not_claim_its_key():
     ("[]\n", "bad_header"),
     ("\n" + json.dumps(header()), "bad_header"),
     (lines(head=without(header(), "schema")), "wrong_schema"),
-    (lines(head=header(schema="kazimiesh.signals/2")), "wrong_schema"),
+    (lines(head=header(schema="kazimiesh.signals/3")), "wrong_schema"),
     (lines(head=header(extra="x")), "bad_header"),
     *[(lines(head=without(header(), name)), "bad_header") for name in (
         "service.name", "deployment.environment.name", "generated_at", "first_day", "last_day")],

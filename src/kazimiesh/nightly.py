@@ -117,7 +117,8 @@ def night(
         try:
             error_code = None
             if app.watched:
-                collected = collect(conn, app, signals, fetch_of(app), now, clock=clock)
+                collected = collect(conn, app, signals, fetch_of(app), now, clock=clock,
+                                    profile=settings.profile_of(app.id))
                 error_code = collected.error
                 if error_code:
                     _log.warning("collect failed: app %s, %s", app.id, error_code)

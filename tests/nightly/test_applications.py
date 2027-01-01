@@ -1,5 +1,6 @@
 """One broken application next to a healthy one, and cards of an application that is gone."""
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
@@ -8,6 +9,7 @@ from loop_helpers import Calendar, copy_code
 
 from kazimiesh.core.db import connect
 from kazimiesh.core.pauses import set_pause
+from kazimiesh.core.profiles import PathOf, Profile
 from kazimiesh.core.settings import AppSettings, Settings, Source
 from kazimiesh.core.types import CardStatus, Decision, RejectReason
 from kazimiesh.nightly import night, week
@@ -197,3 +199,18 @@ def test_the_code_of_a_part_without_a_source_is_still_kept(tmp_path):
     report = night(Settings(apps=(app,)), connect(tmp_path / "p.db"), never_called,
                    datetime(2026, 1, 5, 2, 30, tzinfo=UTC), update_code=lambda app, version: seen.append(version))
     assert (report.failed, seen) == ((), [None])
+
+
+def test_the_night_checks_observations_against_the_profile_of_the_application(tmp_path):
+    calendar = Calendar(tmp_path)
+    app = calendar.settings.apps[0]
+    profile = Profile(app.id, "Demo shop", "goal", None, None, paths=(PathOf("buy", app.id, ("product", "cart")),),
+                      actions=(), metrics=(), feedback=(), sensitive_paths={})
+    head, *rows = calendar.fetch_of(app)().splitlines()
+    head = json.loads(head) | {"schema": "kazimiesh.signals/2"}
+    step = {"kind": "step_count", "day": head["last_day"], "path": "buy", "step": "cart", "device": "phone",
+            "count": 3}
+    text = "\n".join([json.dumps(head), *rows, json.dumps(step)])
+    settings = replace(calendar.settings, profiles={app.project_id: profile})
+    assert night(settings, calendar.conn, lambda _: lambda: text, calendar.at(2)).failed == ()
+    assert calendar.conn.execute("SELECT count(*) FROM observations").fetchone()[0] == 1
