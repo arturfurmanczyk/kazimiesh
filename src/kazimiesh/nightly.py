@@ -115,22 +115,26 @@ def night(
     failed, measured = [], 0
     for app in settings.apps:
         try:
-            collected = collect(conn, app, signals, fetch_of(app), now, clock=clock)
-            if collected.error:
-                _log.warning("collect failed: app %s, %s", app.id, collected.error)
-                failed.append(app.id)
-            else:
-                _log.info("collected: app %s, %d rows, %d rejected",
-                          app.id, collected.row_count, collected.rejected)
-                if update_code is not None and app.code_remote:
-                    try:
-                        version = signals.latest_version(app.id)
-                        update_code(app, version)
-                        if marks_of is not None:
-                            _recognise(app, version, marks_of, cards, today)
-                    except CopyError as error:  # the old copy stays
-                        _log.error("code not updated: app %s, %s", app.id, error, extra={"error_code": str(error)})
-                        failed.append(app.id)
+            error_code = None
+            if app.watched:
+                collected = collect(conn, app, signals, fetch_of(app), now, clock=clock)
+                error_code = collected.error
+                if error_code:
+                    _log.warning("collect failed: app %s, %s", app.id, error_code)
+                    failed.append(app.id)
+                else:
+                    _log.info("collected: app %s, %d rows, %d rejected",
+                              app.id, collected.row_count, collected.rejected)
+            # A part without a source has its code all the same, for the ideas about it.
+            if not error_code and update_code is not None and app.code_remote:
+                try:
+                    version = signals.latest_version(app.id)
+                    update_code(app, version)
+                    if marks_of is not None:
+                        _recognise(app, version, marks_of, cards, today)
+                except CopyError as error:  # the old copy stays
+                    _log.error("code not updated: app %s, %s", app.id, error, extra={"error_code": str(error)})
+                    failed.append(app.id)
             queue.refresh(app.id, today)
             measured += len(measure_releases(conn, _CardsOf(cards, app.id), signals, queue, today))
         except Exception as error:
@@ -171,7 +175,9 @@ def week(
     done = _done_apps(conn, slot)
     failed, made, failures = [], 0, []
     for app in settings.apps:
-        if app.id in done:
+        # Without a source there is nothing to diagnose, and CodeReader of an empty path would read
+        # the folder the service runs in.
+        if app.id in done or not app.watched:
             continue
         if is_paused(conn, app.id):  # its turn comes in the first week after the pause
             _log.info("diagnosis skipped: app %s is paused", app.id)

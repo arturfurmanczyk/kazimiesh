@@ -138,7 +138,6 @@ BAD = {
     "missing apps": ("max_open_cards: 5", "apps"),
     "missing id": (document(without(APP, "id")), "id"),
     "missing name": (document(without(APP, "name")), "name"),
-    "missing source": (document(without(APP, "source")), "source"),
     "missing code_path": (document(without(APP, "code_path")), "code_path"),
     "missing host": (document(app_data(source=without(SOURCE, "host"))), "host"),
     "missing user": (document(app_data(source=without(SOURCE, "user"))), "user"),
@@ -328,3 +327,60 @@ def test_closed_paths_and_all_below_them(path, closed):
 def test_a_closed_path_that_could_never_fit_is_refused(wrong):
     with pytest.raises(SettingsError, match="closed_paths"):
         one_app(closed_paths=wrong)
+
+
+SITE_ONLY = "apps: [{id: demo-site, name: Demo site, project: demo}]"
+
+
+def test_settings_without_projects_work_as_before():
+    app = load_settings(document()).apps[0]
+    assert (app.project_id, app.connection, app.watched, app.has_code) == ("demo-shop", "module", True, True)
+
+
+def test_a_part_of_a_project_says_how_it_is_connected():
+    app = one_app(project="demo", connection="connector")
+    assert (app.project_id, app.connection) == ("demo", "connector")
+
+
+@pytest.mark.parametrize("key, value", [("project", "Not A Name"), ("project", ""), ("connection", "cable")])
+def test_a_wrong_project_or_connection_is_refused(key, value):
+    with pytest.raises(SettingsError, match=key):
+        one_app(**{key: value})
+
+
+def test_a_part_may_have_no_source_and_no_code():
+    site = load_settings(SITE_ONLY).apps[0]
+    assert not site.watched and not site.has_code
+    assert (site.source, site.code_path, site.code_remote) == (None, "", "")
+
+
+def test_a_part_may_have_code_and_no_source():
+    app = load_settings(document(without(app_data(), "source"))).apps[0]
+    assert app.has_code and not app.watched
+
+
+def test_a_watched_part_still_needs_its_code():
+    with pytest.raises(SettingsError, match="missing key code_path"):
+        load_settings(document(without(app_data(), "code_path")))
+
+
+def test_kazimiesh_itself_is_watched_and_has_code():
+    own = load_settings("apps: [{id: kazimiesh, name: K, own: true}]").apps[0]
+    assert own.watched and own.has_code
+
+
+def test_without_a_source_no_version_names_a_tag():
+    data = without(without(app_data(code_remote="git@git.invalid:demo/site.git"), "code_path"), "source")
+    with pytest.raises(SettingsError, match="code_branch"):
+        load_settings(document(data))
+    assert load_settings(document(data | {"code_branch": "main"})).apps[0].has_code
+
+
+@pytest.mark.parametrize("missing", [("source", "code_path"), ("source",)])
+@pytest.mark.parametrize("switch", [{"workshop": {"enabled": True}}, {"release": {"enabled": True, "remote": "x"}}])
+def test_nothing_is_switched_on_for_a_part_without_source_or_code(missing, switch):
+    data = app_data(**switch)
+    for key in missing:
+        del data[key]
+    with pytest.raises(SettingsError, match="without a source or code"):
+        load_settings(document(data))
