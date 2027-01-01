@@ -179,7 +179,7 @@ class ReleasePart:
             if is_own_code(view.material.path):
                 self._store.record_try(view, Code.OWN_CODE, self._clock())
                 continue
-            if not view.decidable or view.steps or not _awaits(self._idea_of(view)):
+            if not view.decidable or view.steps or not self._to_release(self._idea_of(view)):
                 continue
             if view.answer is None and view.code == Code.NOT_APPROVED:
                 self._messages.write(f"change {view.id}", view.change.subject, READY)
@@ -218,7 +218,7 @@ class ReleasePart:
 
     def _ask_about_ideas(self, app: AppSettings) -> None:
         for view in self._store.newest_of_ideas(app.id):
-            if view.decidable and not view.steps and view.answer is None and _awaits(self._idea_of(view)):
+            if view.decidable and not view.steps and view.answer is None and self._to_release(self._idea_of(view)):
                 self._messages.write(f"change {view.id}", view.change.subject, READY)
 
     def _try(self, app: AppSettings, view: ChangeView, act: Callable[[Releases], Result], *,
@@ -272,7 +272,7 @@ class ReleasePart:
             if view.last_step == ReleaseStep.HEALTHY and _awaits(idea):
                 self._ideas.set_release(idea.id, day=released)
             elif view.last_step == ReleaseStep.ROLLED_BACK and idea is not None:
-                self._ideas.take_back_release(idea.id, released)
+                self._ideas.take_back_release(idea.id, view.id, self._clock())
 
     def _idea_of(self, view: ChangeView) -> Idea | None:
         """One damaged idea must not hold up the others."""
@@ -280,6 +280,10 @@ class ReleasePart:
             return self._ideas.get(view.change.idea_id)
         except IdeaUnreadable:
             return None
+
+    def _to_release(self, idea: Idea | None) -> bool:
+        """One given to the owner as a file is not released beside what they build from it."""
+        return _awaits(idea) and not self._ideas.held(idea.id)
 
     def _undo_release(self, card: Card) -> None:
         """There is nothing to measure any more: the numbers are again those of the old version."""

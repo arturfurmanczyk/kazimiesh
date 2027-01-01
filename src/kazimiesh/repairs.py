@@ -43,7 +43,7 @@ _AFTER_LIMIT = timedelta(days=1)
 _KEEP_CLONES = timedelta(days=7)  # of changes that are over
 # Not the fault of the fix: such a run is tried again on its own.
 _PASSING = ("tester_unavailable", "tester_failed", "workshop_failed", "git_failed", "cost_not_written", "interrupted",
-            "copy_unreadable")
+            "copy_unreadable", "paused")
 _LIMIT = "budget_reached"
 SPENT = (_LIMIT, "own_budget_reached", "growth_budget_reached")  # nothing was wrong with the change
 _log = logging.getLogger(__name__)
@@ -107,7 +107,7 @@ def runs_since_order(conn: sqlite3.Connection, subject: Subject | int) -> list[s
 
 
 def given_up(runs: list[sqlite3.Row]) -> bool:
-    return sum(run["reason"] not in SPENT for run in runs) >= MOST_RUNS
+    return sum(run["reason"] not in (*SPENT, "paused") for run in runs) >= MOST_RUNS
 
 
 def too_dear(conn: sqlite3.Connection, runs: list[sqlite3.Row], ending: tuple[int, str] | None = None) -> bool:
@@ -139,6 +139,8 @@ def _waits(conn: sqlite3.Connection, subject: Subject, app: AppSettings, now: da
     if last["finished_at"] is None:
         return True  # cut off: no other run is under way, or this one would hold the lock
     reason, ended = last["reason"], read_utc(last["finished_at"])
+    if reason == "paused":
+        return True  # a paused application is not asked about at all
     if subject.kind == "idea" and reason in SPENT:
         return ended.strftime("%Y-%m") != now.astimezone(UTC).strftime("%Y-%m")  # the limits of ideas are monthly
     if reason == _LIMIT:
@@ -172,6 +174,8 @@ def repair_next(
     `idea_author` writes the changes of ideas; None: `author` does."""
     now = clock()
     clean(conn, work_root, now)
+    _settle(conn, settings, clock)
+    SqliteIdeas(conn, settings).start_after_pause(now)
     work = next_work(conn, settings, now)
     if work is None:
         return None
@@ -200,7 +204,9 @@ def repair_next(
         reason = "own_code" if own_code else "copy_unreadable"
     else:
         budget = Budget.of(conn, settings, repair_id=run_id, idea=idea)
-        extra = {} if idea is None else {"wanted": partial(_still_built, conn, settings, idea.id)}
+        order = store.last_again(subject)
+        extra = {} if idea is None else {"wanted": partial(_still_built, conn, settings, idea.id, order),
+                                         "halted": partial(is_paused, conn, app.id)}
         workshop = Workshop(budget, author, reviewer, runner_of(app), store, work_root,
                             progress=partial(_note_progress, conn, run_id), **extra)
         try:
@@ -226,7 +232,8 @@ def repair_next(
     else:
         runs = runs_since_order(conn, subject)
         dear = idea is not None and too_dear(conn, runs, (run_id, reason))
-        if (dear or not passes(reason) or given_up(runs)) and (idea is None or _still_built(conn, settings, idea.id)):
+        wanted = idea is None or _still_built(conn, settings, idea.id, store.last_again(subject))
+        if (dear or not passes(reason) or given_up(runs)) and wanted and reason != "not_wanted":
             event = NOT_REPAIRED if idea is None else TOO_DEAR if dear else NOT_BUILT
             messages.write(f"repair {run_id}", subject, event)
     with transaction(conn):
@@ -238,9 +245,38 @@ def repair_next(
     return Repaired(None, reason, subject.id) if idea is not None else Repaired(subject.id, reason)
 
 
-def _still_built(conn: sqlite3.Connection, settings: Settings, idea_id: int) -> bool:
+def _still_built(conn: sqlite3.Connection, settings: Settings, idea_id: int, order: int) -> bool:
+    """Whether the build that was started for this order is still what the owner wants."""
     idea = SqliteIdeas(conn, settings).get(idea_id)
-    return awaits_build(idea)
+    return awaits_build(idea) and SqliteChanges(conn).last_again(Subject("idea", idea_id)) == order
+
+
+def _settle(conn: sqlite3.Connection, settings: Settings, clock: Callable[[], datetime]) -> None:
+    """Close what killed runs of ideas left, and tell the owner when no more will be tried. The caller
+    holds the lock, so an unfinished run is a dead one."""
+    store, messages = SqliteChanges(conn), Messages(conn, clock)
+    for idea in SqliteIdeas(conn, settings).list(status=IdeaStatus.BUILDING):
+        subject = Subject("idea", idea.id)
+        runs = runs_since_order(conn, subject)
+        if not runs or not awaits_build(idea):
+            continue
+        last, newest = runs[-1], next(iter(store.of_subject(subject)), None)
+        if last["finished_at"] is not None:
+            # Every try ended outdated: nothing failed at the time, so nothing was said then.
+            if last["reason"] == "ready" and given_up(runs) and newest is not None and newest.outdated:
+                messages.write(f"repair {last['id']}", subject, NOT_BUILT)
+            continue
+        if (newest is not None and newest.change.releasable and not newest.over
+                and newest.saved_at >= read_utc(last["started_at"])):
+            reason = "ready"  # saved, and killed before it was noted: not to be paid for again
+        elif given_up(runs):
+            reason = "interrupted"
+            messages.write(f"repair {last['id']}", subject, NOT_BUILT)
+        else:
+            continue
+        with transaction(conn):
+            conn.execute("UPDATE repairs SET finished_at = ?, reason = ? WHERE id = ?",
+                         (utc_text(clock()), reason, last["id"]))
 
 
 def _note_progress(conn: sqlite3.Connection, run_id: int, attempts: int, rejections: int) -> None:

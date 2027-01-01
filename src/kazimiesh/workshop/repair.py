@@ -29,7 +29,7 @@ from pathlib import Path
 from kazimiesh.core.changes import ChangeStore, Material, ReadyChange, Subject, is_migration
 from kazimiesh.core.profiles import Profile
 from kazimiesh.core.settings import AppSettings, is_closed, is_sensitive
-from kazimiesh.core.types import Card, CardKind, CardStatus, Risk
+from kazimiesh.core.types import Card, CardKind, CardStatus, NotAllowed, Risk
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeReader, Hiding, holds_private_key, without_line
 from kazimiesh.diagnosis.model import Model, ModelError, Reply
@@ -92,6 +92,10 @@ class _NotWanted(Exception):
     """The owner took the yes back while the change was being written."""
 
 
+class _Halted(Exception):
+    """A pause: nothing more is paid for until it is over."""
+
+
 @dataclass(frozen=True)
 class Outcome:
     reason: str  # "ready", or why there is no releasable change
@@ -128,9 +132,11 @@ class Workshop:
         self, budget: Budget, author: Model, reviewer: Model, runner: Runner, store: ChangeStore, work_root: Path,
         progress: Callable[[int, int], None] = lambda attempts, rejections: None,
         sleep: Callable[[float], None] = time.sleep, wanted: Callable[[], bool] = lambda: True,
+        halted: Callable[[], bool] = lambda: False,
     ):
         """`progress` is told the attempts and the rejections so far after each attempt, so that they
-        are known also of a run that is cut off. `wanted` is asked before each call that costs."""
+        are known also of a run that is cut off. `wanted` and `halted` are asked before each call that
+        costs."""
         if author.name == reviewer.name:
             raise ValueError("the reviewer must be another model than the author")
         self._budget = budget
@@ -141,6 +147,7 @@ class Workshop:
         self._progress = progress
         self._sleep = sleep
         self._wanted = wanted
+        self._halted = halted
         self._root = Path(work_root).resolve()
 
     def repair(
@@ -169,6 +176,8 @@ class Workshop:
             reason = str(error)
         except _NotWanted:
             reason = "not_wanted"
+        except _Halted:
+            reason = "paused"
         except ModelError as error:
             reason = f"model_{error}"
         except (RepoError, RunnerError) as error:
@@ -181,10 +190,17 @@ class Workshop:
             remove(folder)  # told to stop, or a fault of our own
             raise
         try:
-            change, sensitive = (None, ()) if run is None or reason == "not_wanted" else self._save(run)
+            drop = run is None or reason in ("not_wanted", "paused")
+            if not drop and kind == "idea" and run.commit is not None and not self._wanted():
+                drop, reason = True, "not_wanted"
+            change, sensitive = (None, ()) if drop else self._save(run)
             keep = change is not None
         except RepoError as error:
             change, sensitive, reason = None, (), str(error)
+        except NotAllowed:
+            if kind != "idea":
+                raise
+            change, sensitive, reason = None, (), "not_wanted"
         finally:
             remove(folder if not keep else folder / "original")
         return Outcome(reason, run.attempts if run else 0, change, folder / "code" if keep else None, sensitive,
@@ -263,6 +279,8 @@ class Workshop:
         while True:
             if not self._wanted():
                 raise _NotWanted
+            if self._halted():
+                raise _Halted
             try:
                 return conversation.ask()
             except ModelError as error:

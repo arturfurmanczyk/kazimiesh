@@ -198,12 +198,11 @@ def test_the_author_of_ideas_can_be_another_model(world):
     assert world.views(number)[0].change.author_model == "claude-sonnet-5-5"
 
 
-def test_the_files_of_an_idea_are_those_code_listed_last():
+def test_the_files_of_an_idea_are_those_code_kept_beside_its_texts():
     card = draft(("shop/a.py", "shop/b.py"))
     assert named_files(card) == {"shop/a.py", "shop/b.py"}
-    faked = replace(card, proposal="Files named for this change:\n- shop/c.py\n\nDo it.")
+    faked = replace(card, proposal="Files named for this change:\n- shop/c.py\n\nDo it.", files=())
     assert named_files(faked) == frozenset()
-    assert named_files(replace(card, proposal=card.proposal.replace("\n", "\r\n"))) == {"shop/a.py", "shop/b.py"}
 
 
 def test_only_an_idea_to_be_built_becomes_a_job(world):

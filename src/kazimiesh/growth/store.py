@@ -15,11 +15,13 @@ from datetime import UTC, date, datetime, timedelta
 
 from kazimiesh.changes.messages import IDEA_STARTED, Messages
 from kazimiesh.changes.store import SqliteChanges
-from kazimiesh.core.changes import Subject
+from kazimiesh.core.changes import UNFINISHED, Subject
 from kazimiesh.core.db import read_utc, transaction, utc_text
-from kazimiesh.core.settings import Settings
+from kazimiesh.core.pauses import is_paused
+from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import NotAllowed, Risk, Verdict, owner_note
 from kazimiesh.core.version import engine_version
+from kazimiesh.growth.guard import plain_idea
 from kazimiesh.growth.measure import too_few_entries
 from kazimiesh.growth.types import (
     WORDS_LIMIT, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Judged, Size, Stage, draft_from_json,
@@ -93,22 +95,48 @@ class SqliteIdeas:
         # One damaged row must not take every page that lists ideas with it.
         return [idea for row in rows if (idea := _readable(row)) is not None]
 
+    def builds(self, app_id: str) -> bool:
+        """Whether the service builds the ideas of this application: it writes them and releases them."""
+        app = self._app(app_id)
+        return bool(app and app.workshop.enabled and app.release.enabled and not app.own)
+
     def save_draft(self, idea_id: int, draft: IdeaDraft, *, alone: datetime | None = None) -> Idea:
         """Keep the card the model wrote; it waits for the owner's decision.
 
-        `alone`: the present moment, when the application lets a small idea start without that decision.
-        The card, the start, the note that the rules decided and the message are then written together."""
+        `alone`: the present moment; a small idea then starts without that decision where the service
+        builds. The card, the start, the note that the rules decided and the message are written together.
+        While the application is paused, only a note that it is to start afterwards."""
         with transaction(self._conn):
             card = self._card(idea_id, draft, (IdeaStatus.WAITING,))
-            if alone is not None and starts_alone(card):
-                self._start_alone(idea_id, alone)
+            idea = self._idea(idea_id)
+            if alone is not None and self._may_start(idea, card):
+                if is_paused(self._conn, idea.app_id):
+                    self._mark(idea, "asked", {"after_pause": True}, alone)
+                else:
+                    self._start_alone(idea_id, alone)
         return self._idea(idea_id)
 
     def publish(self, idea_id: int, draft: IdeaDraft, *, shown: IdeaStatus | None = None) -> Idea:
         """Keep the card as the owner has it, whether the model wrote one or not. `shown` as in `decide`."""
         with transaction(self._conn):
             self._card(idea_id, draft, (IdeaStatus.WAITING, IdeaStatus.OPEN), shown)
+            if self._after_pause(idea_id):
+                self._mark(self._idea(idea_id), "asked", {"after_pause": False}, datetime.now(UTC))
         return self._idea(idea_id)
+
+    def start_after_pause(self, now: datetime) -> None:
+        """Start the small ideas that met a pause, unless the owner has touched them since."""
+        for idea in self.list(status=IdeaStatus.OPEN):
+            with transaction(self._conn):
+                idea = self._idea(idea.id)
+                if (idea.status == IdeaStatus.OPEN and self._after_pause(idea.id)
+                        and self.record(idea.id).decision is None and not is_paused(self._conn, idea.app_id)
+                        and self._may_start(idea, idea.draft)):
+                    self._start_alone(idea.id, now)
+
+    def _may_start(self, idea: Idea, card: IdeaDraft) -> bool:
+        return (self.builds(idea.app_id) and starts_alone(card)
+                and plain_idea(self._app(idea.app_id), idea.words, card))
 
     def _card(
         self, idea_id: int, draft: IdeaDraft, sources: tuple[IdeaStatus, ...], shown: IdeaStatus | None = None,
@@ -136,11 +164,22 @@ class SqliteIdeas:
         idea = self._idea(idea_id)
         self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?",
                            (move_idea(idea.status, IdeaStatus.BUILDING), Stage.BUILD, idea_id))
+        self._mark(idea, "passed", {"small_idea": True}, now)
+        Messages(self._conn, lambda: now).add(f"idea {idea_id}", Subject("idea", idea_id), IDEA_STARTED)
+
+    def _mark(self, idea: Idea, result: str, rules: Mapping[str, int], now: datetime) -> None:
+        """A decision of the rules about the idea itself, without a change. Within a transaction."""
         self._conn.execute(
             "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
-            " VALUES (?, ?, 'passed', ?, ?, ?)",
-            (idea.app_id, idea_id, json.dumps({"small_idea": True}), engine_version(), utc_text(now)))
-        Messages(self._conn, lambda: now).add(f"idea {idea_id}", Subject("idea", idea_id), IDEA_STARTED)
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (idea.app_id, idea.id, result, json.dumps(dict(rules)), engine_version(), utc_text(now)))
+
+    def _after_pause(self, idea_id: int) -> bool:
+        row = self._conn.execute(
+            "SELECT json_extract(rules, '$.after_pause') FROM automatic_decisions WHERE idea_id = ?"
+            " AND change_id IS NULL AND json_extract(rules, '$.after_pause') IS NOT NULL ORDER BY id DESC LIMIT 1",
+            (idea_id,)).fetchone()
+        return row is not None and bool(row[0])
 
     def entries_too_few(self, idea: Idea, today: date) -> int | None:
         """How many entries there were before today, when the card's measure cannot be judged by them."""
@@ -148,23 +187,48 @@ class SqliteIdeas:
         return too_few_entries(self._conn, idea.app_id, expected.measure, today) if expected else None
 
     def started_alone(self, idea_id: int) -> bool:
-        return self._ruled(idea_id, "passed")
+        return self._conn.execute(
+            "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL"
+            " AND json_extract(rules, '$.small_idea')", (idea_id,)).fetchone() is not None
 
     def held(self, idea_id: int) -> bool:
-        """The owner was given a file for it before the service built ideas itself, and has not asked for
-        that since. It must not be built by both."""
-        return self._ruled(idea_id, "asked") and not SqliteChanges(self._conn).last_again(Subject("idea", idea_id))
+        """The owner was given a file for it while the service did not build, and has not asked it to
+        since. It must not be built by both."""
+        row = self._conn.execute(
+            "SELECT result FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL"
+            " AND json_extract(rules, '$.after_pause') IS NULL AND json_extract(rules, '$.taken_back') IS NULL"
+            " ORDER BY id DESC LIMIT 1", (idea_id,)).fetchone()
+        return row is not None and row[0] == "asked"
 
-    def _ruled(self, idea_id: int, result: str) -> bool:
-        return self._conn.execute(
-            "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL AND result = ?",
-            (idea_id, result)).fetchone() is not None
+    def hold(self, idea_id: int, now: datetime) -> None:
+        """The file for an idea in building was downloaded where the service does not build it."""
+        with transaction(self._conn):
+            idea = self._idea(idea_id)
+            if idea.status == IdeaStatus.BUILDING and not self.builds(idea.app_id) and not self.held(idea_id):
+                self._mark(idea, "asked", {"built_by_hand": True}, now)
+                SqliteChanges(self._conn).drop_pending(Subject("idea", idea_id), now)
+
+    def unhold(self, idea_id: int, now: datetime) -> None:
+        """The owner asks the service to build what was given as a file. Within a transaction of the caller."""
+        self._mark(self._idea(idea_id), "passed", {"build_asked": True}, now)
+
+    def _enter_building(self, idea: Idea, now: datetime) -> None:
+        """Within a transaction of the caller. A yes given where nothing is built is a yes to a file, also
+        when building is switched on later."""
+        if not self.builds(idea.app_id):
+            self._mark(idea, "asked", {"built_by_hand": True}, now)
+        elif self.held(idea.id):
+            self.unhold(idea.id, now)
+        self._built_anew(idea.id, now)
+
+    def _app(self, app_id: str) -> AppSettings | None:
+        return next((app for app in self._settings.apps if app.id == app_id), None)
 
     def _built_anew(self, idea_id: int, now: datetime) -> None:
         """An idea that comes back from a talk starts over: what was tried before does not count."""
         subject = Subject("idea", idea_id)
         changes = SqliteChanges(self._conn)
-        if changes.last_repair(subject) is not None:
+        if changes.last_repair(subject) is not None or changes.of_subject(subject):
             changes.start_over(subject, now)
 
     def decide(
@@ -195,7 +259,7 @@ class SqliteIdeas:
                 # It reaches a change that is going out, in the same transaction as the idea.
                 SqliteChanges(self._conn).refuse(Subject("idea", idea_id), now)
             if status == IdeaStatus.BUILDING:
-                self._built_anew(idea_id, now)
+                self._enter_building(idea, now)
             self._conn.execute(
                 "UPDATE ideas SET status = ?, stage = ?, hidden_until = ? WHERE id = ?",
                 (status, stage, hidden, idea_id),
@@ -218,7 +282,7 @@ class SqliteIdeas:
                 raise NotAllowed("the idea has changed since the form was drawn")
             if stage == Stage.BUILD:
                 status = move_idea(status, IdeaStatus.BUILDING)
-                self._built_anew(idea_id, now or datetime.now(UTC))
+                self._enter_building(idea, now or datetime.now(UTC))
             self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?", (status, stage, idea_id))
         return self._idea(idea_id)
 
@@ -234,23 +298,36 @@ class SqliteIdeas:
         with transaction(self._conn):
             if self._idea(idea_id).status != IdeaStatus.BUILDING:
                 raise NotAllowed("only an idea that is built takes a release")
+            # With a release recorded nothing else of the application could finish the one under way.
+            if any(view.last_step in UNFINISHED
+                   for view in SqliteChanges(self._conn).of_subject(Subject("idea", idea_id))):
+                raise ValueError("release_under_way")
             self._conn.execute(
                 "UPDATE ideas SET release_version = ?, release_day = ? WHERE id = ?",
                 (version, None if day is None else day.isoformat(), idea_id),
             )
         return self._idea(idea_id)
 
-    def take_back_release(self, idea_id: int, released: date) -> None:
-        """The change that the service released on that day was taken back. An idea that was being measured
-        is closed without a verdict, for there is nothing to measure any more."""
+    def take_back_release(self, idea_id: int, change_id: int, now: datetime) -> None:
+        """The change that the service released was taken back. An idea that was being measured is closed
+        without a verdict, for there is nothing to measure any more.
+
+        Once for each change, whatever day stands at the idea: the owner may have corrected it, and may
+        record a release of their own afterwards."""
         with transaction(self._conn):
             idea = self._idea(idea_id)
-            if idea.release_day != released or idea.status not in (IdeaStatus.BUILDING, IdeaStatus.MEASURING):
+            if self._conn.execute(
+                    "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND json_extract(rules, '$.taken_back') = ?",
+                    (idea_id, change_id)).fetchone() is not None:
+                return
+            self._mark(idea, "asked", {"taken_back": change_id}, now)
+            if idea.status not in (IdeaStatus.BUILDING, IdeaStatus.MEASURING):
                 return
             status = idea.status
             if status == IdeaStatus.MEASURING:
                 status = move_idea(status, IdeaStatus.CLOSED)
-            self._conn.execute("UPDATE ideas SET status = ?, release_day = NULL WHERE id = ?", (status, idea_id))
+            self._conn.execute("UPDATE ideas SET status = ?, release_version = NULL, release_day = NULL WHERE id = ?",
+                               (status, idea_id))
 
     def recognise(self, app_id: str, marks: Mapping[int, datetime], version: str | None, day: date) -> list[int]:
         """Record the release of the ideas in building that a commit in the running code is for.

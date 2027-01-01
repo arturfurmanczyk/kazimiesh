@@ -167,7 +167,7 @@ def _card(
     opinion = _one_of(fields, "risk", Risk)
     choice, expected = _expected(fields, offers)
 
-    proposal = texts["proposal"]
+    proposal, found = texts["proposal"], ()
     if reader is None:
         # Nothing could be checked against code, but a guarded path is known by its name.
         files = [path for path in fields["files"] if isinstance(path, str)]
@@ -186,6 +186,7 @@ def _card(
             risk = max(Risk.MEDIUM, risk, key=_RISKS.index)
         if places:
             proposal = _with_files(proposal, places, language)
+            found = tuple(places)
 
     # Of the model's own texts, not of the sentence and the file names that code adds to them.
     if names_sensitive_words([*texts.values(), idea.words]):
@@ -197,6 +198,7 @@ def _card(
         # A new operation is a new function, whatever kind of change the model calls it.
         size=size_of(change, fields["larger"] or fields["measure"] == NEW_OPERATION), risk=risk,
         confidence=confidence, why_unsure=texts["why_unsure"], expected=expected, language=language,
+        files=found,
     )
 
 

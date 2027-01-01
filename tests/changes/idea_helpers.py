@@ -28,7 +28,7 @@ def draft(names=("shop/hints.py",), *, risk=Risk.LOW, change=ChangeKind.TEXT, si
     return IdeaDraft(
         seen="Some searches find nothing.", proposal=proposal, serves="More orders.", alternative="Do nothing.",
         change=change, size=size, risk=risk, confidence=Confidence.MEDIUM, why_unsure="Unknown.", expected=None,
-        language="en")
+        language="en", files=tuple(names))
 
 
 def submit(files=FILES, tests=TESTS):

@@ -209,6 +209,17 @@
 
 <div class="cols">
 <div class="story">
+  {% if unsaved %}
+  <section class="sheet">
+    <h2>{{ t("idea.unsaved") }}</h2>
+    <p><small>{{ t("idea.unsaved_hint") }}</small></p>
+    {% for name, value in unsaved.items() %}
+    <label for="u-{{ name }}">{{ t("idea." ~ name) }}</label>
+    <textarea id="u-{{ name }}" rows="3" readonly>
+{{ value }}</textarea>
+    {% endfor %}
+  </section>
+  {% endif %}
   {% if idea.status == "closed" %}
   <section class="sheet">
     <h2>{{ t("idea.result") }}</h2>

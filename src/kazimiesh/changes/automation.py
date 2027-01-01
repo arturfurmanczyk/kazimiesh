@@ -283,7 +283,7 @@ class Automation:
     def _passed_card_today(self) -> bool:
         return self._conn.execute(
             "SELECT 1 FROM automatic_decisions WHERE app_id = ? AND change_id IS NULL AND result = 'passed'"
-            " AND decided_at BETWEEN ? AND ?", (self._app.id, *self._today())).fetchone() is not None
+            " AND card_id IS NOT NULL AND decided_at BETWEEN ? AND ?", (self._app.id, *self._today())).fetchone() is not None
 
     def _today(self) -> tuple[str, str]:
         """The first and the last second of this day on the clock of the application."""

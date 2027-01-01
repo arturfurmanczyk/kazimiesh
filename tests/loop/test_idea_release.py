@@ -111,7 +111,8 @@ def test_each_rule_alone_turns_the_release_into_a_question(world, rule, how):
     rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
     change = replace(view.change, **how.get("change", {}))
     assert rules.judge(change, how.get("files", FILES), how.get("patch", "+hint\n")) == Code.NOT_APPROVED
-    assert unmet(world, number) == {rule}
+    # A touchy or legal word is one that the ideas' own list of words has too.
+    assert unmet(world, number) - ({"no_sensitive_words"} if rule.endswith("_text") else set()) == {rule}
     # For good: later it is asked all the same.
     assert rules.judge(view.change, FILES, "+hint\n") == Code.NOT_APPROVED
 
@@ -163,20 +164,21 @@ def test_a_change_that_was_taken_back_does_not_make_the_next_one_the_second(tmp_
 
 
 def test_a_small_idea_that_the_rules_started_counts_as_a_yes(world):
-    number = world.built()
+    number = world.built(draft(("shop/page.html",)))
+    files = [ChangedFile("shop/page.html", added=True), FILES[1]]
     with transaction(world.conn):
         world.conn.execute("DROP TRIGGER idea_decisions_no_delete")
         world.conn.execute("DELETE FROM idea_decisions")
     (view,) = world.views(number)
     rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
-    assert rules.judge(view.change, FILES, "+hint\n") == Code.NOT_APPROVED
+    assert rules.judge(view.change, files, "+hint\n") == Code.NOT_APPROVED
     with transaction(world.conn):
         world.conn.execute("DROP TRIGGER automatic_decisions_no_delete")
         world.conn.execute("DELETE FROM automatic_decisions")
         world.conn.execute(
             "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
-            " VALUES ('demo-shop', ?, 'passed', '{}', 'v', '2026-01-05T12:00:00Z')", (number,))
-    assert rules.judge(view.change, FILES, "+hint\n") is None
+            " VALUES ('demo-shop', ?, 'passed', '{\"small_idea\": true}', 'v', '2026-01-05T12:00:00Z')", (number,))
+    assert rules.judge(view.change, files, "+hint\n") is None
 
 
 def test_taking_it_back_clears_the_day_and_nothing_is_built_unasked(world):
@@ -242,7 +244,12 @@ def test_a_no_during_the_merge_stops_it_and_main_goes_back(world, monkeypatch, a
 def test_a_release_by_hand_during_the_merge_stops_before_the_deploy(world, monkeypatch):
     number = world.built()
     before = world.server.running
-    merging(monkeypatch, lambda: world.ideas.set_release(number, day=world.now.date()))
+    # The panel refuses this now; the release part still looks, for whatever else writes a release.
+    def by_hand():
+        with transaction(world.conn):
+            world.conn.execute("UPDATE ideas SET release_day = ?", (world.now.date().isoformat(),))
+
+    merging(monkeypatch, by_hand)
     world.release()
     assert world.idea_steps(number) == [Step.MERGING, Step.MERGED] and world.server.running == before
 

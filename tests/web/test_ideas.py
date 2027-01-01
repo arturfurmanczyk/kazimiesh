@@ -647,7 +647,7 @@ def test_the_file_of_the_panel_names_the_paths_of_the_settings(tmp_path):
 @pytest.mark.parametrize("language, said", [("en", "was taken back"), ("pl", "została wycofana")])
 def test_an_idea_closed_because_its_change_was_taken_back_has_no_verdict(panel, language, said):
     idea_id = panel.measuring()
-    panel.ideas.take_back_release(idea_id, panel.ideas.get(idea_id).release_day)
+    panel.ideas.take_back_release(idea_id, 1, panel.clock())
     page = panel.text(f"/ideas/{idea_id}", language)
     assert said in page and "verdict." not in page
     panel.page("/")

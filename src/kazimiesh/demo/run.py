@@ -27,12 +27,11 @@ from kazimiesh.analytics.report import report
 from kazimiesh.cards.store import SqliteCards, load_problem
 from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.changes.store import SqliteChanges
-from kazimiesh.core.db import connect, transaction, utc_text
+from kazimiesh.core.db import connect, transaction
 from kazimiesh.core.export import parse_export
 from kazimiesh.core.profiles import with_profiles
 from kazimiesh.core.settings import AppSettings, ReleaseSettings, Settings, Source, WorkshopSettings
 from kazimiesh.core.types import CardStatus, CauseRating, Decision, Verdict
-from kazimiesh.core.version import engine_version
 from kazimiesh.demo.loop import COMMAND, Shop
 from kazimiesh.demo.model import Answer, ScriptedModel, ScriptedWriter, ask, fix
 from kazimiesh.demo.world import calls, export, logged, measured, pressed, stepped
@@ -209,11 +208,7 @@ def _ideas_of_the_owner(conn: sqlite3.Connection, settings: Settings, now: datet
     number = card(building, now - timedelta(days=3))
     ideas.decide(number, IdeaDecision.YES, now - timedelta(days=2))
     # The one still being built was given as a file, so the panel offers to build it here.
-    with transaction(conn):
-        conn.execute(
-            "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
-            " VALUES ('demo-shop', ?, 'asked', '{\"built_by_hand\": true}', ?, ?)",
-            (number, engine_version(), utc_text(now - timedelta(days=2))))
+    SqliteIdeas(conn, by_hand).hold(number, now - timedelta(days=2))
     card(open_, now - timedelta(hours=3))
     measure_ideas(conn, settings, "demo-shop", today, now=now)
     found = [(idea.status, ideas.record(idea.id).verdict) for idea in ideas.list()]

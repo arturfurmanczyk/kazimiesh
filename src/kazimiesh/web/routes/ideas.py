@@ -229,7 +229,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         return text(language, known) if known in keys(language) else text(language, "idea.failure.other", code=code)
 
     def page(request: Request, idea: Idea, status: int = 200, *, wrong: str | None = None,
-             written: Mapping[str, str] | None = None, notice: str | None = None) -> Response:
+             written: Mapping[str, str] | None = None, notice: str | None = None,
+             unsaved: Mapping[str, str] | None = None) -> Response:
         language = panel.language_of(request)
         record = panel.ideas.record(idea.id)
         app_settings = panel.projects.app(idea.app_id)
@@ -252,7 +253,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         return panel.page(
             request, "idea.html", status, area="card", app_id=idea.app_id,
             notice=wrong and text(language, wrong, limit=WORDS_LIMIT) or notice,
-            idea=idea, heading=idea_title(idea), draft=draft, record=record, values=values, written=written,
+            idea=idea, unsaved=unsaved, heading=idea_title(idea), draft=draft, record=record, values=values, written=written,
             state=panel.idea_state(idea), build=build, builds=builds, alone=alone,
             started_alone=build is not None and record.decision is None and panel.ideas.started_alone(idea.id),
             too_few=panel.ideas.entries_too_few(idea, panel.clock().astimezone(UTC).date())
@@ -296,6 +297,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         if idea.draft is None or idea.status not in _WITH_FILE:
             raise Refused(404, "idea.no_file")
         order = render(idea, profile_of(idea), idea.draft.language, app=panel.projects.app(idea.app_id))
+        # Building switched on later must not build beside what is made from this file.
+        panel.ideas.hold(idea.id, panel.clock())
         if panel.config.demo:
             order = f"> {DEMO_MARK}\n\n{order}"
         return Response(order, media_type="text/markdown",
@@ -337,6 +340,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             serves=texts["serves"], alternative=texts["alternative"] or text(written_in, "idea.do_nothing"),
             change=change, size=size, risk=risk, confidence=confidence,
             why_unsure=texts["why_unsure"], expected=expected, language=written_in,
+            files=draft.files if draft else (),
         )
 
     @app.post("/ideas/{idea_id}/publish")
@@ -344,10 +348,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         session, form, idea, answer = await changing(request, idea_id, _CARD_BYTES)
         if answer:
             return answer
-        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.OPEN):
-            return stale(request, idea.id)
         kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
-        if form.get("shown") != idea.status:
+        if form.get("shown") != idea.status or idea.status not in (IdeaStatus.WAITING, IdeaStatus.OPEN):
             return overtaken(request, idea.id, form.get("shown"), kept)
         try:
             card = card_of(idea, form, panel.language_of(request))
@@ -363,7 +365,11 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         """Refuse a card form drawn from a state that has passed, and keep what was typed into it."""
         idea = panel.ideas.get(idea_id)
         if idea.status not in (IdeaStatus.WAITING, IdeaStatus.OPEN):
-            return stale(request, idea_id)
+            # There is no form to put it back into, so it is shown to be copied.
+            was = {name: getattr(idea.draft, name) if idea.draft else "" for name in _TEXT_FIELDS}
+            typed = {name: kept[name] for name in _TEXT_FIELDS
+                     if kept[name].strip() and _normalised(kept[name]) != _normalised(was[name])}
+            return page(request, idea, 409, wrong="idea.stale", unsaved=typed)
         # Only what was typed: a field left as the empty form had it must not wipe the card of the model.
         blank = form_values(panel.language_of(request), replace(idea, draft=None))
         typed = {name: value for name, value in kept.items() if value and value != blank[name]}
@@ -474,8 +480,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
                     day=date.fromisoformat(form["day"].strip()) if by_day else None)
             except NotAllowed:
                 return stale(request, idea.id)
-            except ValueError:
-                wrong = "idea.bad_version"
+            except ValueError as error:
+                wrong = "idea.release_under_way" if str(error) == "release_under_way" else "idea.bad_version"
         if wrong is not None:
             kept = {name: form.get(name, "") for name in ("by", "version", "day")}
             return page(request, idea, 400, wrong=wrong, written=kept)

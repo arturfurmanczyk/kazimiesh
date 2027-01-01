@@ -107,6 +107,11 @@ class SqliteChanges:
             row = self._subject_row(subject)
             if row is None or row["app_id"] != change.app_id:
                 raise ValueError(f"the {subject.kind} is of another application")
+            # Under the lock: the owner may have talked it over, or asked anew, since the last call of a model.
+            if subject.kind == "idea":
+                run = self.last_repair(subject)
+                if not self._takes_change(subject) or (run and run["order_id"] != self.last_again(subject)):
+                    raise NotAllowed("this change is no longer wanted")
             # Two changes of one subject under way would each undo the other.
             if any(view.last_step in UNFINISHED for view in self.of_subject(subject)):
                 raise NotAllowed(f"a change of this {subject.kind} is going out")
@@ -189,9 +194,16 @@ class SqliteChanges:
             self._order(subject, None, Order.AGAIN, now)
 
     def start_over(self, subject: Subject, now: datetime) -> None:
-        """Take the owner's word for a build, with a count of tries of its own. Within a transaction of the
-        caller."""
+        """Take the owner's word for a build, with a count of tries of its own; what was built before does
+        not go out. Within a transaction of the caller."""
         self._order(subject, None, Order.AGAIN, now)
+        self.drop_pending(subject, now)
+
+    def drop_pending(self, subject: Subject, now: datetime) -> None:
+        """Say no to the newest change that has not gone out. Within a transaction of the caller."""
+        views = self.of_subject(subject)
+        if views and views[0].answer != Order.REJECT and (not views[0].steps or views[0].under_way):
+            self._order(subject, views[0].id, Order.REJECT, now)
 
     def last_again(self, subject: Subject | int) -> int:
         """The number of the newest order for another fix, or 0."""
@@ -213,8 +225,7 @@ class SqliteChanges:
         if any(view.last_step in (ReleaseStep.DEPLOYED, ReleaseStep.HEALTHY, ReleaseStep.ROLLING_BACK)
                for view in views):
             raise NotAllowed("this change is released: take it back instead")
-        if views and views[0].answer != Order.REJECT and (not views[0].steps or views[0].under_way):
-            self._order(subject, views[0].id, Order.REJECT, now)
+        self.drop_pending(subject, now)
 
     def record_step(self, app_id: str, commit: str, step: ReleaseStep, now: datetime) -> None:
         with transaction(self._conn):

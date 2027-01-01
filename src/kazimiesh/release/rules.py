@@ -142,11 +142,15 @@ def plain_text(text: str) -> bool:
     return not _TOUCHY.search(unicodedata.normalize("NFKC", text))
 
 
-def _asks(app: AppSettings, path: str) -> bool:
+def asks_by_name(app: AppSettings, path: str) -> bool:
+    """Whether the path alone says that the owner decides."""
     name = path.replace("\\", "/").lower()
     return (not name.isascii() or is_sensitive(path, app) or is_migration(path)
-            or not name.endswith(_SOURCES)
             or any(fnmatchcase(name, pattern) for pattern in _ASKS))
+
+
+def _asks(app: AppSettings, path: str) -> bool:
+    return asks_by_name(app, path) or not path.replace("\\", "/").lower().endswith(_SOURCES)
 
 
 def _changed_lines(patch: str) -> int:
@@ -160,6 +164,9 @@ def _changed_lines(patch: str) -> int:
         elif found := re.match(r"@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@", line):
             old, new = (1 if size is None else int(size) for size in found.groups())
     return count
+
+
+changed_lines = _changed_lines  # the rules of ideas count the same way
 
 
 def ask_all(rules: Mapping[str, Callable[[], bool]]) -> Rules:

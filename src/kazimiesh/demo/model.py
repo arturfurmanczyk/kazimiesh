@@ -48,7 +48,7 @@ class ScriptedWriter:
         data = json.loads(request.messages[0]["content"].split("\n", 1)[1])
         said = dict(self._said.get(data["owner_idea"], self._said[""]))
         picked, target = self._pick(data["measures"], said.pop("measure"))
-        files = ["shop/search.py"] if data["part"]["has_code"] else []
+        files = ["shop/search.html"] if data["part"]["has_code"] else []
         return use("write_idea", {
             **said, "change": "layout", "larger": False, "files": files, "risk": "low", "confidence": "low",
             "measure": picked, "operation": "", "target": target,

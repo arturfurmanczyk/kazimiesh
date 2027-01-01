@@ -157,15 +157,17 @@ class ScriptedAuthor:
 
 
 def _built_idea() -> Reply:
-    """The demo cannot build what a visitor asks for, so every idea becomes a small function of its own in
-    the file its card names."""
-    mark = secrets.token_hex(4)  # the same words twice are two ideas
-    top = '"""Product search, answered by an outside search provider."""\n'
-    added = f'{top}\n\ndef hint_{mark}(found):\n    return "" if found else "Try a shorter word."\n'
-    test = (f"def test_an_empty_search_gives_a_hint():\n    from shop.search import hint_{mark}\n\n"
-            f"    assert hint_{mark}([]) and not hint_{mark}([1])\n")
-    return use("submit_change", {"edits": [{"path": "shop/search.py", "old_text": top, "new_text": added}],
-                                 "files": [], "tests": [{"path": f"tests/test_hint_{mark}.py", "content": test}]})
+    """The demo cannot build what a visitor asks for, so every idea becomes a line of its own on the
+    page its card names."""
+    mark = f"hint-{secrets.randbelow(10 ** 8)}"  # the same words twice are two ideas
+    empty = '<p class="empty">Nothing found.</p>\n'
+    added = f'{empty}<p class="{mark}">Try a shorter word.</p>\n'
+    test = (f"from pathlib import Path\n\n\ndef test_an_empty_page_gives_a_hint():\n"
+            f"    page = Path(__file__).parent.parent / 'shop' / 'search.html'\n\n"
+            f"    assert '{mark}' in page.read_text(encoding='utf-8')\n")
+    name = f"tests/test_{mark.replace('-', '_')}.py"
+    return use("submit_change", {"edits": [{"path": "shop/search.html", "old_text": empty, "new_text": added}],
+                                 "files": [], "tests": [{"path": name, "content": test}]})
 
 
 class ScriptedReviewer:

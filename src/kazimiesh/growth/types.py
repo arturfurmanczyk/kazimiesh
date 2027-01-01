@@ -8,7 +8,6 @@ from datetime import date, datetime
 from enum import StrEnum
 
 from kazimiesh.core.types import Confidence, NotAllowed, Risk, Verdict
-from kazimiesh.core.words import say
 
 
 class IdeaStatus(StrEnum):
@@ -100,6 +99,9 @@ class IdeaDraft:
     why_unsure: str
     expected: Expected | None
     language: str  # of its texts, fixed when the card is written
+    # What code found of the files the model named. Kept apart from the texts, which a model can shape.
+    # Empty on an older card: then no file is known, and the owner is asked.
+    files: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -156,10 +158,24 @@ def move_idea(current: IdeaStatus, target: IdeaStatus) -> IdeaStatus:
 _SMALL_CHANGES = (ChangeKind.TEXT, ChangeKind.LINK, ChangeKind.LAYOUT)
 
 
+# What a visitor sees and no program runs. Code in a template language counts: words and rules of the
+# paths are checked beside this.
+_SHOWN = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".twig", ".mustache", ".hbs", ".css", ".scss", ".sass", ".less",
+          ".po", ".pot", ".ftl", ".strings", ".md")
+_TEXT_FOLDERS = frozenset({"locale", "locales", "i18n", "lang", "translations"})
+
+
+def shown_file(path: str) -> bool:
+    """Whether a file is a template, a style sheet or a text."""
+    *folders, name = path.replace("\\", "/").lower().split("/")
+    # Plain text files elsewhere list what is installed or built.
+    return name.endswith(_SHOWN) or (name.endswith(".txt") and not _TEXT_FOLDERS.isdisjoint(folders))
+
+
 def starts_alone(draft: IdeaDraft) -> bool:
     """Small enough to be built without a yes: the owner wrote the idea, and it can be taken back."""
     return (draft.change in _SMALL_CHANGES and draft.size == Size.MEDIUM and draft.risk == Risk.LOW
-            and bool(named_files(draft)))
+            and bool(draft.files) and all(map(shown_file, draft.files)))
 
 
 def awaits_build(idea: Idea) -> bool:
@@ -168,13 +184,7 @@ def awaits_build(idea: Idea) -> bool:
 
 
 def named_files(draft: IdeaDraft) -> frozenset[str]:
-    """The files of the list that code adds below the proposal. Only the last such list: the words above
-    are a model's."""
-    title = say(draft.language, "files.title")
-    _, found, listed = draft.proposal.replace("\r\n", "\n").rpartition(f"\n\n{title}\n")
-    if not found:
-        return frozenset()
-    return frozenset(line[2:].split(" (")[0].strip() for line in listed.splitlines() if line.startswith("- ")) - {""}
+    return frozenset(draft.files)
 
 
 def draft_to_json(draft: IdeaDraft) -> str:
@@ -188,4 +198,5 @@ def draft_from_json(text: str) -> IdeaDraft:
         data["expected"] = Expected(measure, expected["target"], expected["days"])
     for name, kind in (("change", ChangeKind), ("size", Size), ("risk", Risk), ("confidence", Confidence)):
         data[name] = kind(data[name])
+    data["files"] = tuple(data.get("files") or ())
     return IdeaDraft(**data)

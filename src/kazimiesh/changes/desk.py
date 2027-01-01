@@ -86,9 +86,7 @@ class ChangeDesk:
         self._apps = {app.id: app for app in settings.apps}
 
     def builds(self, app_id: str) -> bool:
-        """Whether the service builds the ideas of this application: it writes them and releases them."""
-        app = self._app(app_id)
-        return bool(app and app.workshop.enabled and app.release.enabled and not app.own)
+        return self._ideas.builds(app_id)
 
     def workshop_takes(self, card: Subjected) -> bool:
         app = self._app(card.app_id)
@@ -158,6 +156,8 @@ class ChangeDesk:
             not runs and self._store.last_again(subject) > 0 or bool(runs) and runs[-1]["reason"] != "ready")
         if newest is not None and not passed_by:
             if newest.steps:
+                if self.waiting(idea) is not None:
+                    return "asks", None
                 return {ReleaseStep.HEALTHY: "released", ReleaseStep.ROLLED_BACK: "taken_back",
                         ReleaseStep.FAILED: "failed"}.get(newest.last_step, "going_out"), None
             if newest.change.releasable and not newest.outdated:
@@ -174,6 +174,8 @@ class ChangeDesk:
             return "working", None
         code = last["reason"]
         if code == "ready":
+            if given_up(runs) and newest is not None and newest.outdated:
+                return "stopped", "outdated"
             return "waiting", None
         if too_dear(self._conn, runs):
             return "stopped", "too_dear"
@@ -195,6 +197,7 @@ class ChangeDesk:
         with transaction(self._conn):
             if self._ideas.get(idea.id).status != IdeaStatus.BUILDING or not self._ideas.held(idea.id):
                 raise NotAllowed("this idea is not waiting to be started")
+            self._ideas.unhold(idea.id, now)
             self._store.start_over(_subject(idea), now)
 
     def change(self, card: Subjected, commit: str) -> ChangeView | None:
@@ -218,7 +221,7 @@ class ChangeDesk:
             return None
         # A change of an idea goes out by itself unless the release part found a reason to ask.
         if idea:
-            return newest if self._told(newest) else None
+            return newest if self._told(newest) and (not newest.steps or self._asked(newest)) else None
         return None if newest.steps and not self._asked(newest) else newest
 
     def _asked(self, view: ChangeView) -> bool:

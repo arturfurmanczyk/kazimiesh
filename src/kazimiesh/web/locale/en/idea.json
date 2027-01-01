@@ -212,5 +212,9 @@
   "idea.diff.alone": "This change goes out by itself",
   "idea.diff.alone_hint": "Nothing in it needs your yes. You can still stop it.",
   "idea.diff.reject_hint": "later you can ask Kazimiesh for another version.",
-  "idea.diff.releases_off_hint": "Download the change as a file and release it yourself, then record the release on the page of the idea."
+  "idea.diff.releases_off_hint": "Download the change as a file and release it yourself, then record the release on the page of the idea.",
+  "idea.unsaved": "What you typed was not saved",
+  "idea.unsaved_hint": "The idea moved on in the meantime. Copy what you need from here.",
+  "idea.release_under_way": "The change is out but the release is not finished yet. Try again in a few minutes.",
+  "idea.why.outdated": "The application changed each time, so the prepared change no longer fitted."
 }

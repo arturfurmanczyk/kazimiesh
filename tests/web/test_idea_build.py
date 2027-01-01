@@ -181,7 +181,7 @@ def test_an_idea_given_as_a_file_is_started_by_a_button(panel):
 
 def test_a_small_idea_that_started_alone_can_be_stopped(panel):
     idea_id = panel.ideas.create("demo-shop", "Show example searches.", panel.clock()).id
-    card = draft(proposal="Say it.\n\nFiles named for this change:\n- shop/hints.py (new)")
+    card = draft(files=("shop/page.html",))
     panel.ideas.save_draft(idea_id, card, alone=panel.clock())
     page = panel.text(f"/ideas/{idea_id}")
     assert "without asking you" in page and "Stop and drop the idea" in page
@@ -199,3 +199,26 @@ def test_the_card_warns_when_too_few_came_to_measure(panel, entries, warned):
     panel.ideas.publish(idea_id, draft(expected=SHARE))
     page = panel.text(f"/ideas/{idea_id}")
     assert (f"only {entries} entries" in page) == warned
+
+
+def test_taking_the_file_where_nothing_is_built_is_remembered(tmp_path):
+    panel = Ideas(tmp_path)
+    idea_id = panel.building()
+    panel.client.get(f"/ideas/{idea_id}/brief.md")
+    assert panel.ideas.held(idea_id)
+
+
+def test_text_typed_while_the_idea_started_comes_back(panel):
+    idea_id = panel.ideas.create("demo-shop", "Show example searches.", panel.clock()).id
+    card = draft(files=("shop/page.html",))
+    panel.ideas.save_draft(idea_id, card, alone=panel.clock())
+    answer = panel.post(f"/ideas/{idea_id}/publish", shown="waiting", proposal="My own long text.",
+                        change="layout", confidence="low", measure="none")
+    assert answer.status_code == 409 and "My own long text." in answer.text
+
+
+def test_a_release_cannot_be_written_down_while_one_is_under_way(panel):
+    idea_id = panel.building()
+    panel.changed(idea_id, ReleaseStep.MERGING)
+    answer = panel.post(f"/ideas/{idea_id}/release", shown="|", by="version", version="1.5")
+    assert answer.status_code == 400 and "not finished yet" in answer.text

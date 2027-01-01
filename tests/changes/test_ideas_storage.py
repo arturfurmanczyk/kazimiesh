@@ -86,8 +86,10 @@ def test_the_history_of_cards_and_of_ideas_does_not_mix(conn, store):
 
 @pytest.mark.parametrize("status", ["open", "rejected", "measuring"])
 def test_only_an_idea_that_is_built_takes_a_decision(conn, store, status):
-    number = add_idea(conn, status)
+    number = add_idea(conn)
     store.save(idea_change(number), NOW, MATERIAL)
+    with transaction(conn):
+        conn.execute("UPDATE ideas SET status = ? WHERE id = ?", (status, number))
     with pytest.raises(NotAllowed):
         store.approve("demo-shop", commit("c"), NOW)
 

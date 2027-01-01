@@ -20,16 +20,19 @@ from kazimiesh.core.db import transaction, utc_text
 from kazimiesh.core.settings import AppSettings
 from kazimiesh.core.types import Risk
 from kazimiesh.core.version import engine_version
+from kazimiesh.growth.guard import card_texts, touches
 from kazimiesh.growth.store import SqliteIdeas
-from kazimiesh.growth.types import Idea, IdeaDecision, awaits_build, named_files
+from kazimiesh.growth.types import Idea, IdeaDecision, awaits_build, named_files, shown_file
 from kazimiesh.release.gate import ChangedFile, Code, has_migration, needs_owner
-from kazimiesh.release.rules import Rules, ask_all, plain_text
+from kazimiesh.release.rules import MOST_LINES, Rules, ask_all, asks_by_name, changed_lines, plain_text
 from kazimiesh.repairs import rules_of
 
 # Consent and legal texts always wait for the owner, and the list of touchy words of the repairs does
 # not name them.
 _LEGAL = re.compile(r"consent|gdpr|(?<![a-z])rodo(?![a-z])|privacy|(?<![a-z])terms|(?<![a-z])legal|newsletter"
                     r"|zgod[aęyąo]|regulamin|prywatno", re.IGNORECASE)
+# What runs in the browser of a visitor, though it stands in a template.
+_SCRIPT = re.compile(r"^\+.*(?:<\s*script|javascript:|\son[a-z]+\s*=)", re.IGNORECASE | re.MULTILINE)
 
 
 class IdeaAutomatic:
@@ -57,10 +60,12 @@ class IdeaAutomatic:
             "SELECT 1 FROM messages WHERE event = ? AND topic LIKE ?", (READY, f"change {view.id} %")).fetchone()
         is_test = rules_of(self._app).is_test
         fixed = {file.path for file in files if not (file.added and is_test(file.path))}
-        met = ask_all({
+        paths = {*idea.draft.files, *(file.path for file in files)}
+        rules = {
             "owner_said_yes": lambda: self._said_yes(idea),
             "owner_not_asked_yet": lambda: told is None,
             "newest_change": lambda: view.newest,
+            "of_the_newest_order": lambda: run["order_id"] == self._store.last_again(change.subject),
             "workshop_finished": lambda: noted,
             "tested_and_reviewed": lambda: change.releasable,
             "not_the_first_here": lambda: self._released_before(view.id),
@@ -70,7 +75,19 @@ class IdeaAutomatic:
             "no_guarded_files": lambda: not any(needs_owner(self._app, file) for file in files),
             "no_touchy_text": lambda: plain_text(patch),
             "no_legal_text": lambda: not _LEGAL.search("\n".join((patch, *(file.path for file in files)))),
-        })
+            "plain_paths": lambda: not any(asks_by_name(self._app, path) for path in paths),
+            "no_sensitive_words": lambda: not touches((*card_texts(idea.words, idea.draft), patch, *paths)),
+        }
+        # Nobody looked at an idea that started alone, so what was built has to be small, whatever the
+        # model called it.
+        if SqliteIdeas(self._conn, None).started_alone(idea.id) and self._decided(idea) is None:
+            rules |= {
+                "only_shown_files": lambda: all(
+                    shown_file(file.path) or (file.added and is_test(file.path)) for file in files),
+                "few_lines": lambda: changed_lines(patch) <= MOST_LINES,
+                "no_script": lambda: not _SCRIPT.search(patch),
+            }
+        met = ask_all(rules)
         if not all(met.values()):
             with transaction(self._conn):
                 self._write(view.id, False, met)
@@ -98,11 +115,13 @@ class IdeaAutomatic:
         passed decision without a change."""
         if not awaits_build(idea):
             return False
-        decided = SqliteIdeas(self._conn, None).record(idea.id).decision
+        decided = self._decided(idea)
         # A talked over idea starts to be built when the owner sets its last stage.
-        return decided in (IdeaDecision.YES, IdeaDecision.TALK) or self._conn.execute(
-            "SELECT 1 FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL AND result = 'passed'",
-            (idea.id,)).fetchone() is not None
+        return decided in (IdeaDecision.YES, IdeaDecision.TALK) or (
+            SqliteIdeas(self._conn, None).started_alone(idea.id))
+
+    def _decided(self, idea: Idea) -> IdeaDecision | None:
+        return SqliteIdeas(self._conn, None).record(idea.id).decision
 
     def _released_before(self, change_id: int) -> bool:
         """One that was taken back or failed afterwards says nothing of the way out."""
