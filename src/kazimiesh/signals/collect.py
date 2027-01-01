@@ -21,6 +21,8 @@ from kazimiesh.core.settings import AppSettings, Source
 from kazimiesh.growth.observations import MAX_OBSERVATIONS, SqliteObservations, accept
 
 MAX_SIGNALS = 20_000  # rows of one export that are stored and ranked
+# Refusals of an observation that take nothing away from the days of the export.
+_NOTHING_LOST = ("duplicate", "outside_period")
 
 
 class FetchError(Exception):
@@ -186,9 +188,10 @@ def _observe(conn: sqlite3.Connection, app_id: str, export: Export, profile: Pro
     else:
         kept, unknown = accept(app_id, profile, export.observations)
         refused += unknown
-    # A day is observed only if something of it could be kept, or nothing was refused: else a
-    # mistake in the names would read as a day on which nobody used anything.
-    if profile is not None and (kept or not refused):
+    # What a broken row was about is unknown, and days saved without it would read as days
+    # without use. The same when no name was known. The stored days stay as they were.
+    broken = any(r.observation and r.reason not in _NOTHING_LOST for r in export.rejected)
+    if profile is not None and not broken and (kept or not refused):
         header = export.header
         SqliteObservations(conn).save(app_id, "app", header.first_day, header.last_day, kept)
     if refused:

@@ -203,3 +203,9 @@ def test_an_export_of_errors_alone_says_nothing_of_use(conn):
     SqliteSignals(conn).save("demo-shop", export(D1, D1, calls(D1, 9, error="timeout")),
                              datetime(2026, 3, 1, tzinfo=UTC))
     assert days_of(conn, "demo-shop", SEARCH, D1, D28) == []
+
+
+def test_the_largest_values_do_not_stop_the_judging(conn):
+    observed(conn, "app", D1, D1, loaded(D1, 1e308), loaded(D1, 1e308, "computer"))
+    days = days_of(conn, "demo-shop", LOAD, D1, D28)
+    assert days == [DayValue(D1, 1e308, None)] and value_of(MeasureKind.METRIC, days) == 1e308

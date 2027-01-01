@@ -33,11 +33,12 @@ def days_of(conn: sqlite3.Connection, app_id: str, measure: Measure, first: date
     """The measure day by day, for the days that were heard of only: missing data is not zero use."""
     observations = SqliteObservations(conn)
     if measure.kind == MeasureKind.METRIC:
-        values: defaultdict[date, list[float]] = defaultdict(list)
+        values: defaultdict[date, list[Fraction]] = defaultdict(list)
         for row in observations.rows(app_id, ObservationKind.METRIC, measure.name, first, last):
-            values[row.day].append(row.value)
+            values[row.day].append(Fraction(str(row.value)))
         # Without counts the splits of a day cannot be weighed, so the middle one stands for it.
-        return [DayValue(day, median(found), None) for day, found in sorted(values.items())]
+        # As fractions, because the middle of two very large floats is infinite.
+        return [DayValue(day, float(median(found)), None) for day, found in sorted(values.items())]
     if measure.kind == MeasureKind.OPERATION_USE:
         return _operation(conn, app_id, measure.name, first, last)
     # Steps and buttons are counted by the application itself. A day that only a robot or an outside

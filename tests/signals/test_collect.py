@@ -308,7 +308,6 @@ def test_a_quiet_export_of_version_2_is_a_quiet_day(conn):
 
 def test_a_part_that_only_counts_steps_is_not_failed_by_one_bad_row(conn):
     assert collect_with(conn, version_2(step(), step(device="watch"))) == CollectResult(None, 0, 1)
-    assert count(conn, "observations") == 1
 
 
 @pytest.mark.parametrize("rows, reasons", [
@@ -330,3 +329,21 @@ def test_rows_and_observations_are_saved_together_or_not_at_all(conn, monkeypatc
     with pytest.raises(RuntimeError):
         collect_with(conn, version_2(CALLS, step()))
     assert count(conn, "signals") == 0 and count(conn, "fetches") == 0 and count(conn, "covered_days") == 0
+
+
+def test_a_broken_observation_makes_no_day_a_day_without_use(conn):
+    assert collect_with(conn, version_2(CALLS, step(), step(1, step="product", device="watch"))).error is None
+    assert count(conn, "signals") == 1 and count(conn, "observations") == 0
+    assert covered_by_observations(conn) == [] and refused_of_newest_fetch(conn) == {"bad_value": 1}
+
+
+def test_a_broken_observation_leaves_the_stored_ones(conn):
+    collect_with(conn, version_2(step()))
+    collect_with(conn, version_2(step(device="computer"), step(device="watch")))
+    assert [row[0] for row in conn.execute("SELECT device FROM observations")] == ["phone"]
+
+
+@pytest.mark.parametrize("extra", [step(), step(day="2026-01-29")], ids=["duplicate", "outside_period"])
+def test_a_row_that_loses_nothing_of_the_days_does_not_stop_them(conn, extra):
+    collect_with(conn, version_2(step(), extra))
+    assert count(conn, "observations") == 1 and covered_by_observations(conn) == [D1]
