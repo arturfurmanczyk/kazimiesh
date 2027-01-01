@@ -24,6 +24,7 @@ from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.own import LIMIT_USD
 from kazimiesh.core.types import REMIND_DAYS, Card, CardStatus, Problem, ProblemKind, Verdict
 from kazimiesh.core.words import day as written_day
+from kazimiesh.growth.jobs import MOST_TRIES
 from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import Idea, IdeaStatus
 from kazimiesh.nightly import latest_slot
@@ -34,8 +35,6 @@ from kazimiesh.web.texts import LANGUAGES, choose_language, number, text
 
 LANGUAGE_COOKIE = "kazimiesh_lang"
 _SKIPPED = ("duplicate", "outside_period")
-# After so many failed drafts of a card only the owner can move the idea on.
-IDEA_TRIES = 3
 # Codes of a failed download with words of their own; every code is shown as well.
 _FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_application", "future_period",
                  "too_many_signals", "all_rows_rejected")
@@ -151,7 +150,7 @@ class Panel:
         if idea.status in (IdeaStatus.DRAFT, IdeaStatus.OPEN):
             return True
         if idea.status == IdeaStatus.WAITING:
-            return idea.tries >= IDEA_TRIES
+            return idea.tries >= MOST_TRIES
         return (idea.status == IdeaStatus.CLOSED
                 and self.ideas.record(idea.id).verdict == Verdict.NOT_ENOUGH_DATA)
 

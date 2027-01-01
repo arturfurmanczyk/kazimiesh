@@ -47,6 +47,8 @@ from kazimiesh.core.settings import AppSettings, Settings, SettingsError, from_o
 from kazimiesh.core.types import ConnectorCommand
 from kazimiesh.core.words import LANGUAGES
 from kazimiesh.diagnosis.model import ClaudeModel, OpenRouterModel, UnknownModel
+from kazimiesh.growth.jobs import draft_next, next_idea
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.nightly import BUDGET_STOPS, latest_slot, night, week
 from kazimiesh.notify.telegram import Telegram
 from kazimiesh.release.connector import SshConnector
@@ -63,7 +65,7 @@ from kazimiesh.workshop import spool
 
 _log = logging.getLogger(__name__)
 
-JOBS = ("night", "week", "repair")  # in the order in which they run when several are due
+JOBS = ("night", "week", "repair", "idea")  # in the order in which they run when several are due
 OK, FAILED, WRONG_CONFIGURATION, BUSY = 0, 1, 2, 3
 
 _TICK_S = 30
@@ -325,11 +327,13 @@ def stop_on_signals() -> None:
 
 
 def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
-    """Run `night` or `week` once, under the lock, and write down that it ran."""
+    """Run one job under the lock; `night` and `week` are written down as having run."""
     config = load_config(env)
     _count_errors(config, clock)
     if job == "repair":
         return _run_repair(config, env, clock)
+    if job == "idea":
+        return _run_idea(config, env, clock)
     telegram = notifier(env)
     address = public_url(env) if telegram else ""
     if job == "week":
@@ -346,7 +350,9 @@ def run_job(job: str, env: Mapping[str, str], clock: Callable[[], datetime]) -> 
                             night(config.settings, conn, _fetcher(config, clock, *files), clock(),
                                   notifier=telegram, panel_url=address, clock=clock,
                                   update_code=_code_updater(env, files[-1]),
-                                  marks_of=lambda app, version: source.marked_cards(Path(app.code_path), app.id, version))
+                                  marks_of=lambda app, version: source.marked_cards(Path(app.code_path), app.id, version),
+                                  idea_marks_of=lambda app, version: source.marked_ideas(Path(app.code_path), app.id,
+                                                                                         version))
                         else:
                             failure = week(config.settings, conn, model, clock(),
                                            notifier=telegram, panel_url=address).failure
@@ -409,6 +415,26 @@ def _run_repair(config: Config, env: Mapping[str, str], clock: Callable[[], date
         return BUSY
     except Interrupted:
         _log.warning("repair stopped")
+    return OK
+
+
+def _run_idea(config: Config, env: Mapping[str, str], clock: Callable[[], datetime]) -> int:
+    """Draft the card of one idea, under the same lock and limit as the diagnosis."""
+    try:
+        with run_lock(config.database):
+            conn = connect(config.database)
+            try:
+                if next_idea(conn, config.settings, clock()) is None:
+                    return OK  # and no key is read
+                (model,) = _models(config.settings, env, model=config.settings.model)
+                draft_next(config.settings, conn, model, clock)
+            finally:
+                conn.close()
+    except Busy:
+        _log.warning("idea not started: another run is working")
+        return BUSY
+    except Interrupted:
+        _log.warning("idea stopped")
     return OK
 
 
@@ -508,11 +534,13 @@ def _tries(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime
 
 
 def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime) -> bool:
-    """Whether the job has something to do. The workshop looks at the cards; the others are due when
-    they are not done for their last slot. However many slots were missed, one run makes
+    """Whether the job has something to do. The workshop looks at the cards and `idea` at the ideas; the
+    others are due when they are not done for their last slot. However many slots were missed, one run makes
     them up. A run that was killed or could not do its work is tried again after an hour."""
     if job == "repair":
         return next_card(conn, settings, now) is not None
+    if job == "idea":
+        return next_idea(conn, settings, now) is not None
     tries = _tries(conn, job, settings, now)
     if not tries:
         return True
@@ -680,7 +708,7 @@ def _serve(config: Config, env: Mapping[str, str], web: WebConfig, clock: Callab
     cards = SqliteCards(conn, SqliteQueue(conn, config.settings), config.settings)
     app = create_app(cards, web, clock, problem_of=partial(load_problem, conn),
                      desk=ChangeDesk(conn, config.settings), analytics=lambda filters: report(conn, filters, clock()),
-                     projects=Projects(conn, config.settings))
+                     projects=Projects(conn, config.settings), ideas=SqliteIdeas(conn, config.settings))
     sender = Sender(config.database, telegram, web.public_url, clock)
     scheduler = Scheduler(config, lambda job: [sys.executable, "-m", "kazimiesh", job], clock)
     # Also after the server has given the signals back, which it raises once more.

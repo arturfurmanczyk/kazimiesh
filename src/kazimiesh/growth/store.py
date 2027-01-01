@@ -244,6 +244,28 @@ class SqliteIdeas:
                 (code, utc_text(now), int(counts), idea_id),
             )
 
+    def start_try(self, idea_id: int, now: datetime) -> None:
+        """Count a try before it is paid for, so that a process that is killed leaves it counted."""
+        with transaction(self._conn):
+            self._waiting(idea_id)
+            self._conn.execute(
+                "UPDATE ideas SET failure = NULL, tried_at = ?, tries = tries + 1 WHERE id = ?",
+                (utc_text(now), idea_id),
+            )
+
+    def take_back_try(self, idea_id: int, code: str, now: datetime) -> None:
+        """Uncount the try just started: what stopped it was no fault of the idea."""
+        with transaction(self._conn):
+            self._waiting(idea_id)
+            self._conn.execute(
+                "UPDATE ideas SET failure = ?, tried_at = ?, tries = max(tries - 1, 0) WHERE id = ?",
+                (code, utc_text(now), idea_id),
+            )
+
+    def tried_at(self, idea_id: int) -> datetime | None:
+        row = self._conn.execute("SELECT tried_at FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+        return None if row is None or row[0] is None else read_utc(row[0])
+
     def try_again(self, idea_id: int) -> Idea:
         with transaction(self._conn):
             self._waiting(idea_id)
