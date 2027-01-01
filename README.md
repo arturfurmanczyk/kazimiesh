@@ -150,7 +150,7 @@ Names are lower case letters, digits and hyphens. A profile can only make the ru
 
 1. In the tab "Ideas" of a project you write an idea in a few sentences. **What you write goes to the model.**
 2. The model, which may read the code but not change it, drafts a card: what is seen today, the proposal, what it serves, a cheaper way, size, risk and the measure with a target. The numbers on the card are written by code. You can correct the card, or fill it in yourself.
-3. You decide: yes, talk it over, later, or no with a reason. A large idea is talked over before it is built. Either answer gives you a file for Claude Code, with a line for the commit message, `Kazimiesh-Idea: my-app/7`.
+3. You decide: yes, talk it over, later, or no with a reason. You can build a large idea at once or talk it over first. Either answer gives you a file for Claude Code, with a line for the commit message, `Kazimiesh-Idea: my-app/7`.
 4. With `code_remote` the service finds that line in the version that runs; otherwise you tell the panel which version or day released the change.
 5. After 28 days, and at most 60, it compares the measure before and after; the day of the release and days without data do not count. Where the numbers cannot tell, it asks you, and your word is shown as yours, not as a measurement.
 

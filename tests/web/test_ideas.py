@@ -113,12 +113,13 @@ def test_the_card_shows_what_the_owner_decides_on(panel):
         assert f'value="{decision}"' in page
 
 
-def test_a_large_idea_has_no_yes_button(panel):
+def test_a_large_idea_can_be_built_at_once(panel):
     idea_id = panel.opened(size=Size.LARGE, change=ChangeKind.FUNCTION)
     page = panel.page(f"/ideas/{idea_id}")
-    assert 'value="talk"' in page and 'value="yes"' not in page
-    assert panel.post(f"/ideas/{idea_id}/decide", decision="yes", shown="open").status_code == 409
-    assert panel.status(idea_id) == IdeaStatus.OPEN
+    assert 'value="talk"' in page and 'value="yes"' in page
+    assert "You can also talk it over first" in page
+    assert panel.post(f"/ideas/{idea_id}/decide", decision="yes", shown="open").status_code == 303
+    assert panel.status(idea_id) == IdeaStatus.BUILDING
 
 
 def test_a_second_decision_explains_itself_and_changes_nothing(panel):

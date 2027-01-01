@@ -142,8 +142,6 @@ class SqliteIdeas:
             if shown is not None and shown != idea.status:
                 raise NotAllowed("the idea has changed since the form was drawn")
             status = move_idea(idea.status, target)
-            if decision == IdeaDecision.YES and idea.status == IdeaStatus.OPEN and idea.draft.size == Size.LARGE:
-                raise NotAllowed("a large idea is talked over before it is built")
             self._conn.execute(
                 "UPDATE ideas SET status = ?, stage = ?, hidden_until = ? WHERE id = ?",
                 (status, stage, hidden, idea_id),

@@ -78,14 +78,14 @@
 {% call ui.sheet(turn=true) %}
   <div class="asked" id="decision">
     <h2>{{ t("idea.decide") }}</h2>
-    {% if large %}<small>{{ t("idea.large_hint") }}</small>
-    {% else %}<small><strong>{{ t("idea.yes") }}:</strong> {{ t("idea.yes_hint") }}</small>{% endif %}
+    <small><strong>{{ t("idea.yes") }}:</strong> {{ t("idea.yes_hint") }}</small>
+    {% if large %}<small>{{ t("idea.large_hint") }}</small>{% endif %}
     <small><strong>{{ t("idea.talk") }}:</strong> {{ t("idea.talk_hint") }}</small>
     <small><strong>{{ t("idea.later") }}:</strong> {{ t("idea.later_hint") }}</small>
   </div>
   <div class="acts">
-    {% if not large %}{{ decision(t("idea.yes"), "yes", main=true) }}{% endif %}
-    {{ decision(t("idea.talk"), "talk", main=large) }}
+    {{ decision(t("idea.yes"), "yes", main=true) }}
+    {{ decision(t("idea.talk"), "talk") }}
     {{ decision(t("idea.later"), "later") }}
     {{ refusal(t("idea.confirm_no"), t("idea.no")) }}
   </div>

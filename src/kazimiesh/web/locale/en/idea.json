@@ -100,7 +100,7 @@
   "idea.yes_hint": "Kazimiesh gives you a file for Claude Code, and measures the result after the release.",
   "idea.talk_hint": "You get a file to talk the idea over in Claude Code.",
   "idea.later_hint": "It comes back in 30 days.",
-  "idea.large_hint": "A large change is talked over before it is built.",
+  "idea.large_hint": "This is a large change. You can also talk it over first.",
   "idea.rejected_because": "You rejected it: {reason}",
   "idea.hidden_until": "Set aside until {day}.",
   "idea.decided": "Saved your decision.",

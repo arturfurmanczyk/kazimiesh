@@ -104,13 +104,12 @@ def test_a_yes_starts_the_building(ideas):
     assert (idea.status, idea.stage) == (IdeaStatus.BUILDING, Stage.BUILD)
 
 
-def test_a_large_idea_is_not_built_without_a_talk(ideas, conn):
-    number = opened(ideas, LARGE)
-    with pytest.raises(NotAllowed):
-        ideas.decide(number, IdeaDecision.YES, NOW)
-    assert count(conn, "idea_decisions") == 0
-    assert ideas.decide(number, IdeaDecision.TALK, NOW).stage == Stage.TALK
-    assert ideas.decide(number, IdeaDecision.YES, NOW).status == IdeaStatus.BUILDING
+def test_a_large_idea_is_built_with_or_without_a_talk(ideas):
+    idea = ideas.decide(opened(ideas, LARGE), IdeaDecision.YES, NOW)
+    assert (idea.status, idea.stage) == (IdeaStatus.BUILDING, Stage.BUILD)
+    talked = opened(ideas, LARGE)
+    assert ideas.decide(talked, IdeaDecision.TALK, NOW).stage == Stage.TALK
+    assert ideas.decide(talked, IdeaDecision.YES, NOW).status == IdeaStatus.BUILDING
 
 
 def test_the_second_of_two_equal_forms_changes_nothing(ideas, conn):

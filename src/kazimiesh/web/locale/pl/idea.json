@@ -100,7 +100,7 @@
   "idea.yes_hint": "Dostaniesz plik dla Claude Code, a po wydaniu Kazimiesh zmierzy skutek.",
   "idea.talk_hint": "Dostaniesz plik, z którym omówisz pomysł w Claude Code.",
   "idea.later_hint": "Wróci za 30 dni.",
-  "idea.large_hint": "Dużą zmianę najpierw trzeba omówić.",
+  "idea.large_hint": "To duża zmiana. Możesz ją też najpierw omówić.",
   "idea.rejected_because": "Odrzucony: {reason}",
   "idea.hidden_until": "Odłożony do {day}.",
   "idea.decided": "Zapisano Twoją decyzję.",
