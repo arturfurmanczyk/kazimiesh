@@ -5,6 +5,7 @@ sensitive paths and lowers a limit, and it reaches no part of another project.
 """
 
 import re
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -113,7 +114,7 @@ def _profile(project: str, text: str, parts: set[str], where: str) -> Profile:
             raise SettingsError(f"{where}: monthly_limit_usd: expected at most {GROWTH_LIMIT_USD}")
     target, target_app = (None, None)
     if "target" in data:
-        target, target_app = _target(data["target"], paths, parts, f"{where}: target")
+        target, target_app = _target(data["target"], paths, metrics, parts, f"{where}: target")
     return Profile(
         id=project, name=_text(data["name"], f"{where}: name"), goal=_text(data["goal"], f"{where}: goal"),
         target=target, target_app=target_app, paths=paths, actions=actions, metrics=metrics,
@@ -138,8 +139,11 @@ def _metric(key: str, data: object, parts: set[str], where: str) -> MetricOf:
                     _ids(data.get("areas", []), f"{where}.areas"))
 
 
-def _target(data: object, paths: tuple[PathOf, ...], parts: set[str], where: str) -> tuple[Expected, str]:
-    """The goal in numbers: the share of those who get from one step of a path to a later one."""
+def _target(data: object, paths: tuple[PathOf, ...], metrics: tuple[MetricOf, ...], parts: set[str],
+            where: str) -> tuple[Expected, str]:
+    """The goal in numbers: a metric, or the share of those who get from one step of a path to a later one."""
+    if isinstance(data, dict) and "metric" in data:
+        return _metric_target(data, metrics, parts, where)
     data = _mapping(data, where, required=("app", "path", "from", "to", "value"), optional=())
     app_id = _part(data["app"], parts, f"{where}.app")
     path = next((path for path in paths if path.id == data["path"] and path.app_id == app_id), None)
@@ -152,6 +156,19 @@ def _target(data: object, paths: tuple[PathOf, ...], parts: set[str], where: str
     if type(value) not in (int, float) or not 0 < value <= 1:
         raise SettingsError(f"{where}.value: expected a share above 0 and at most 1")
     return Expected(Measure(MeasureKind.STEP_SHARE, path.id, first, last), float(value)), app_id
+
+
+def _metric_target(data: dict, metrics: tuple[MetricOf, ...], parts: set[str], where: str) -> tuple[Expected, str]:
+    data = _mapping(data, where, required=("app", "metric", "value"), optional=())
+    app_id = _part(data["app"], parts, f"{where}.app")
+    metric = next((m for m in metrics if m.id == data["metric"] and m.app_id == app_id), None)
+    if metric is None:
+        raise SettingsError(f"{where}.metric: expected a metric of this application")
+    value = data["value"]
+    # The upper bound also keeps out a whole number too large for float().
+    if type(value) not in (int, float) or not 0 <= value <= sys.float_info.max:
+        raise SettingsError(f"{where}.value: expected a number of at least 0")
+    return Expected(Measure(MeasureKind.METRIC, metric.id), float(value)), app_id
 
 
 def _named(data: object, where: str) -> dict:
