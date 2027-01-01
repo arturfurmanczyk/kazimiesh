@@ -269,16 +269,57 @@ The engine version is a number made of the code itself, so it is also known in a
 
 ## Updating
 
-A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v6`. Stop the services, make your own backup, build the new image and start again:
+A new version converts the database when it first opens it, and keeps a copy beside it, for example `kazimiesh.db.before-v6`. Keep the image you have under a second name, stop the services, make your own backup, build the new image and start again:
 
 ```
+docker image tag kazimiesh:local kazimiesh:previous
 docker compose --profile live exec service python -m kazimiesh backup /data/backup-before-update.db
 docker compose --profile live stop service
 docker compose --profile live build service
 docker compose --profile live up -d service
 ```
 
-With the full loop, stop and start `releases` together with `service`. To go back to the old version, restore that backup with the old image.
+With the full loop, stop and start `releases` together with `service`, and give both compose files to every command.
+
+### Going back after a failed update
+
+The old program refuses a database that the new one has converted, so it needs the copy of before the conversion.
+
+1. Stop the services:
+
+   ```
+   docker compose --profile live stop service
+   ```
+
+2. Copy that copy out of the volume, because `restore` reads it from your own shell. It is named after the new version of the database; when several stand there, take the newest:
+
+   ```
+   docker compose --profile live cp service:/data/kazimiesh.db.before-v6 .
+   ```
+
+   When there is none, the new program never converted the database: skip step 5.
+
+3. Give the old image its name back, so that every command below runs the old program:
+
+   ```
+   docker image tag kazimiesh:previous kazimiesh:local
+   ```
+
+4. Take out of your settings file the keys that only the new version knows, for this version `project`, `connection` and every application without a `source`. The old program refuses to start with them. A `profiles` folder may stay; it is not read.
+
+5. Put the copy in place:
+
+   ```
+   docker compose --profile live run --rm --no-deps -T service restore < kazimiesh.db.before-v6
+   ```
+
+6. Start the old version, without building:
+
+   ```
+   docker compose --profile live up -d --no-build --force-recreate service
+   ```
+
+Whatever was written after the copy is lost from the live database: downloads, cards, decisions and costs. `restore` keeps the converted database beside it, as `kazimiesh.db.before-restore-<time>`.
 
 ## Known limits
 
