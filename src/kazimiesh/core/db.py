@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 5
-CONVERTIBLE = (3, 4)  # older versions that can be brought to this one
+SCHEMA_VERSION = 6
+CONVERTIBLE = (3, 4, 5)  # older versions that can be brought to this one
 
 
 class DatabaseError(RuntimeError):
