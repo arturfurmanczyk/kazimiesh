@@ -205,10 +205,15 @@ class SqliteIdeas:
                     recorded.append(idea_id)
         return recorded
 
-    def start_measuring(self, idea_id: int, day: date) -> Idea:
-        """`day` is the day of the release."""
+    def start_measuring(self, idea_id: int, day: date, *, read: Idea | None = None) -> Idea:
+        """`day` is the day of the release. `read` is the idea it was taken from: a release that has been
+        corrected since is not overwritten."""
         with transaction(self._conn):
-            status = move_idea(self._idea(idea_id).status, IdeaStatus.MEASURING)
+            idea = self._idea(idea_id)
+            if read is not None and (idea.release_version, idea.release_day) != (read.release_version,
+                                                                                read.release_day):
+                raise NotAllowed("the release has changed since it was read")
+            status = move_idea(idea.status, IdeaStatus.MEASURING)
             self._conn.execute(
                 "UPDATE ideas SET status = ?, stage = NULL, release_day = ? WHERE id = ?",
                 (status, day.isoformat(), idea_id),

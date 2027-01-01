@@ -356,6 +356,7 @@ def test_a_share_that_reached_its_target_helped(conn, settings, ideas):
 
 def test_the_day_of_the_release_and_days_not_heard_of_are_left_out(conn, settings, ideas):
     number = building(ideas, Expected(PRESSES, 5), 40)
+    observed(conn, 68, 41, presses(0))
     observed(conn, 40, 40, presses(1000))  # the day of the release
     observed(conn, 39, 30, presses(6))
     assert measure_ideas(conn, settings, "demo-shop", TODAY) == [number]
@@ -427,10 +428,70 @@ def test_with_names_refused_the_verdict_waits_until_the_last_day(conn, settings,
 
 def test_names_refused_before_the_measured_days_change_nothing(conn, settings, ideas):
     number = building(ideas, Expected(PRESSES, 5), 61)
+    observed(conn, 88, 62, presses(0))
     observed(conn, 60, 1, presses(0))
     refused_names(conn, 92, 62)
     measure_ideas(conn, settings, "demo-shop", TODAY)
     assert ideas.record(number).verdict == Verdict.NO_CHANGE
+
+
+def a_fetch(conn, first_ago, last_ago, refused=None, error=None):
+    conn.execute(
+        "INSERT INTO fetches (app_id, fetched_at, row_count, rejected, error, first_day, last_day,"
+        " observations_refused) VALUES ('demo-shop', ?, 0, '[]', ?, ?, ?, ?)",
+        (utc_text(NOW), error, (TODAY - timedelta(days=first_ago)).isoformat(),
+         (TODAY - timedelta(days=last_ago)).isoformat(), None if refused is None else json.dumps(refused)))
+
+
+@pytest.mark.parametrize("expected, rows_before, rows_after", [
+    (Expected(PRESSES, 5), presses(0), presses(9)),  # the button was in the profile only after the release
+    (Expected(SHARE, 0.5), steps(10, 1), steps(10, 6)),
+])
+def test_a_change_is_not_called_helpful_when_names_were_refused_before_it(
+    conn, settings, ideas, expected, rows_before, rows_after,
+):
+    number = building(ideas, expected, 29)
+    observed(conn, 57, 30, rows_before)
+    observed(conn, 28, 1, rows_after)
+    refused_names(conn, 57, 30)
+    assert measure_ideas(conn, settings, "demo-shop", TODAY) == []
+    assert measure_ideas(conn, settings, "demo-shop", TODAY + timedelta(days=32)) == [number]
+    assert ideas.record(number).verdict == Verdict.NOT_ENOUGH_DATA
+
+
+def test_a_night_that_was_downloaded_again_no_longer_blocks_the_verdict(conn, settings, ideas):
+    number = building(ideas, Expected(SHARE, 0.5), 29)
+    observed(conn, 57, 30, steps(10, 4))
+    observed(conn, 28, 1, steps(10, 1))
+    a_fetch(conn, 57, 1, {"unknown_name": 3})
+    a_fetch(conn, 57, 1)
+    assert measure_ideas(conn, settings, "demo-shop", TODAY) == [number]
+    assert ideas.record(number).verdict == Verdict.WORSE
+
+
+@pytest.mark.parametrize("refused, error", [({"bad_value": 1}, None), (None, "timeout")])
+def test_a_download_that_replaced_nothing_lifts_no_block(conn, settings, ideas, refused, error):
+    building(ideas, Expected(SHARE, 0.5), 29)
+    observed(conn, 57, 30, steps(10, 4))
+    observed(conn, 28, 1, steps(10, 1))
+    a_fetch(conn, 57, 1, {"unknown_name": 3})
+    a_fetch(conn, 57, 1, refused, error)
+    assert measure_ideas(conn, settings, "demo-shop", TODAY) == []
+
+
+def test_a_release_corrected_while_it_was_read_is_not_overwritten(conn, settings, ideas, monkeypatch):
+    number = building(ideas, Expected(SHARE, 0.5), 29)
+    corrected = TODAY - timedelta(days=3)
+    real = SqliteIdeas.start_measuring
+
+    def start_measuring(self, idea_id, day, **kwargs):
+        ideas.set_release(idea_id, day=corrected)
+        return real(self, idea_id, day, **kwargs)
+
+    monkeypatch.setattr(SqliteIdeas, "start_measuring", start_measuring)
+    assert measure_ideas(conn, settings, "demo-shop", TODAY) == []
+    idea = ideas.get(number)
+    assert (idea.status, idea.release_day) == (IdeaStatus.BUILDING, corrected)
 
 
 def test_one_idea_that_cannot_be_measured_does_not_stop_the_others(conn, settings, ideas, monkeypatch):

@@ -5,6 +5,7 @@ Logs carry numbers of ideas, application ids and codes only."""
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 from collections.abc import Callable
@@ -35,6 +36,8 @@ AGAIN_AFTER = timedelta(hours=1)  # a try older than this is over, whatever beca
 _SPENT = ("budget_reached", "own_budget_reached", "growth_budget_reached")
 # Kinds that are counted under names the application sends and the profile has to know.
 _NAMED = (MeasureKind.ACTION_USE, MeasureKind.STEP_SHARE)
+# Refusals after which the other counts of a download are still kept.
+_KEEPING = frozenset({"unknown_name", "not_kept_yet", "duplicate", "outside_period"})
 
 _log = logging.getLogger(__name__)
 
@@ -181,7 +184,10 @@ def _measure(
     if release is None or release > today or idea.draft is None:
         return False
     if idea.status == IdeaStatus.BUILDING:
-        idea = replace(ideas.start_measuring(idea.id, release), release_day=release)
+        try:
+            idea = replace(ideas.start_measuring(idea.id, release, read=idea), release_day=release)
+        except NotAllowed:
+            return False  # the owner corrected the release meanwhile; the next run reads it
 
     # Full days after the release: neither the release day nor today is one of them.
     elapsed = (today - release).days - 1
@@ -200,9 +206,7 @@ def _measure(
         judged = judge_idea(expected, _better(settings, idea.app_id, measure), before, after, elapsed=elapsed)
         if judged is None:
             return False
-        # A renamed button or step is refused under its new name, and so reads as one nobody uses.
-        if (measure.kind in _NAMED and judged.verdict in (Verdict.NO_CHANGE, Verdict.WORSE)
-                and _refused_names(conn, idea.app_id, first, last)):
+        if measure.kind in _NAMED and _names_in_doubt(conn, idea.app_id, judged.verdict, release, first, last):
             if elapsed < LAST_DAYS:
                 return False
             judged = replace(judged, verdict=Verdict.NOT_ENOUGH_DATA)
@@ -220,10 +224,40 @@ def _better(settings: Settings, app_id: str, measure: Measure) -> str:
     return "higher"
 
 
-def _refused_names(conn: sqlite3.Connection, app_id: str, first: date, last: date) -> bool:
-    """Whether a download that spoke of these days had names the profile does not know."""
-    return conn.execute(
-        "SELECT 1 FROM fetches WHERE app_id = ? AND first_day <= ? AND last_day >= ?"
-        " AND json_extract(observations_refused, '$.unknown_name') > 0 LIMIT 1",
-        (app_id, last.isoformat(), first.isoformat()),
-    ).fetchone() is not None
+def _names_in_doubt(
+    conn: sqlite3.Connection, app_id: str, verdict: Verdict, release: date, first: date, last: date,
+) -> bool:
+    """Whether counts that were refused for their names may have made the verdict."""
+    after = _span(first, last)
+    # A renamed button or step is refused under its new name, and so reads as one nobody uses.
+    if verdict in (Verdict.NO_CHANGE, Verdict.WORSE):
+        return _refused_names(conn, app_id, after)
+    # A name added to the profile late leaves zeros before the release, which anything is better than.
+    # A first step that is refused afterwards makes a share look larger.
+    if verdict == Verdict.HELPED:
+        return _refused_names(conn, app_id, after | _span(release - timedelta(days=BEFORE_DAYS),
+                                                          release - timedelta(days=1)))
+    return False
+
+
+def _span(first: date, last: date) -> set[date]:
+    return {first + timedelta(days=n) for n in range((last - first).days + 1)}
+
+
+def _refused_names(conn: sqlite3.Connection, app_id: str, days: set[date]) -> bool:
+    """Whether the newest download that counted one of these days had names the profile does not know."""
+    found = conn.execute(
+        "SELECT first_day, last_day, observations_refused FROM fetches WHERE app_id = ? AND error IS NULL"
+        " AND first_day <= ? AND last_day >= ? ORDER BY id DESC",
+        (app_id, max(days).isoformat(), min(days).isoformat()),
+    )
+    for row in found:
+        refused = json.loads(row["observations_refused"] or "{}")
+        # Any other reason means that no counts of that download were kept: those of before stand.
+        if refused.keys() - _KEEPING:
+            continue
+        spoken = {day for day in days if row["first_day"] <= day.isoformat() <= row["last_day"]}
+        if spoken and refused.get("unknown_name"):
+            return True
+        days = days - spoken
+    return False
