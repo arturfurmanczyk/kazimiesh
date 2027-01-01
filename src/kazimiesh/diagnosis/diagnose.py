@@ -1,6 +1,5 @@
 """Finds the cause of one problem with a model, and does so for the first problems in the queue."""
 
-import json
 import logging
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
@@ -13,20 +12,18 @@ from kazimiesh.diagnosis.answer import ANSWER_TOOLS, WrongAnswer, card_from_answ
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.code import CodeReader
 from kazimiesh.diagnosis.measure import describe, highest_promise, least_possible, measure
-from kazimiesh.diagnosis.model import Model, ModelError, Reply, Request
+from kazimiesh.diagnosis.model import Model, ModelError
 from kazimiesh.diagnosis.prompt import NUDGE, TOOLS, TURNS_LEFT, first_message, prompt_version, system_prompt
+from kazimiesh.diagnosis.talk import Talk
 from kazimiesh.diagnosis.tools import ReadingTools, ToolError
 
 MAX_TURNS = 25
-MAX_TOKENS = 8000
 MAX_CALLS_PER_TURN = 10
 DAYS = 28
 MAX_LOOKED_AT = 20  # problems in one run, also those that fail without a cost
 PAUSE_DAYS = 13  # after a diagnosis that gave no card
 
 _ACTIVE = (CardStatus.OPEN, CardStatus.LATER, CardStatus.IN_REPAIR, CardStatus.MEASURING)
-# Added to every estimate for the parts of a prompt that the service writes itself.
-_EXTRA_TOKENS = 1000
 
 _log = logging.getLogger(__name__)
 
@@ -61,8 +58,9 @@ def diagnose(
         raise DiagnosisError("too_small")  # no promise could be accepted, so do not pay for an answer
     facts = describe(kind, totals, language)
     tools = ReadingTools(reader)
-    talk = _Talk(
-        model, budget, problem, now, system_prompt(language), first_message(problem, totals, value, history)
+    talk = Talk(
+        model, budget, problem.app_id, problem.id, now, system_prompt(language),
+        first_message(problem, totals, value, history), TOOLS,
     )
 
     wrong_answers = missing_answers = 0
@@ -217,41 +215,3 @@ def run(
             paid += 1
             taken.add(problem.id)
     return made
-
-
-class _Talk:
-    """The conversation with the model. It only grows, and knows an upper bound of its size in tokens."""
-
-    def __init__(
-        self, model: Model, budget: Budget, problem: Problem, now: datetime, system: str, message: str
-    ):
-        self._system = system
-        self._model = model
-        self._budget = budget
-        self._problem = problem
-        self._now = now
-        self._messages: list[dict] = [{"role": "user", "content": message}]
-        # A token is at least one byte of UTF-8, so the number of bytes is never too low.
-        self._most_tokens = _size([system, TOOLS, message]) + _EXTRA_TOKENS
-
-    def ask(self) -> Reply:
-        return self._budget.call(
-            self._model,
-            Request(self._system, TOOLS, tuple(self._messages), MAX_TOKENS),
-            prompt_tokens=self._most_tokens,
-            app_id=self._problem.app_id,
-            problem_id=self._problem.id,
-            now=self._now,
-        )
-
-    def add(self, reply: Reply, content: str | list[dict]) -> None:
-        if reply.content:
-            self._messages.append({"role": "assistant", "content": reply.content})
-        self._messages.append({"role": "user", "content": content})
-        # From here on the service has counted all but the newest message.
-        usage = reply.usage
-        self._most_tokens = usage.prompt_tokens + usage.output_tokens + _size(content) + _EXTRA_TOKENS
-
-
-def _size(content: object) -> int:
-    return len(json.dumps(content, ensure_ascii=False).encode("utf-8"))
