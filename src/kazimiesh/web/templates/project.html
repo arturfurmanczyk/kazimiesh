@@ -21,7 +21,9 @@
 </header>
 {% if project.failed_at %}<p class="alert">{{ t("project.failed", moment=project.failed_at, reason=project.failed_reason) }}</p>{% endif %}
 {% if project.settings is none %}<p class="info">{{ t("project.not_configured") }}</p>
+{% elif not project.watched %}<p class="info">{{ t("project.not_collected") }}</p>
 {% elif not project.good %}<p class="info">{{ t("project.no_data", hour=project.night) }}</p>{% endif %}
+{% for line in project.refused %}<p class="alert">{{ line }}</p>{% endfor %}
 {% if project.own_limit %}<p class="info">{{ t("project.own") }}</p>{% endif %}
 <div class="sheet overview">
   <dl class="stats">

@@ -161,5 +161,6 @@
   "mark.rollback": "Cofnięcie, karta {card}",
   "path.at_stopped": "stoi",
   "path.at_turn": "czeka na Ciebie",
-  "event.diagnosis_no_data": "Tygodniowa diagnoza: nie ma jeszcze danych do sprawdzenia"
+  "event.diagnosis_no_data": "Tygodniowa diagnoza: nie ma jeszcze danych do sprawdzenia",
+  "nav.state.unwatched": "dane nie są zbierane"
 }

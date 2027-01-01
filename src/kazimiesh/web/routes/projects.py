@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Callable
+from datetime import UTC
 from urllib.parse import quote
 
 from fastapi import FastAPI, Request
@@ -17,6 +18,7 @@ from kazimiesh.core.words import day as written_day
 from kazimiesh.web import story
 from kazimiesh.web.panel import KNOWN_STOPS, Panel
 from kazimiesh.web.place import place_of, state_of
+from kazimiesh.web.routes.ideas import expectation
 from kazimiesh.web.security import Refused, local_path
 from kazimiesh.web.texts import text
 from kazimiesh.web.titles import Title, title
@@ -109,10 +111,12 @@ def add(app: FastAPI, panel: Panel) -> Callable:
     @app.get("/projects/{app_id}/costs")
     async def project_costs(request: Request, app_id: str):
         def values(language: str, own: list[Card]) -> dict[str, object]:
-            return {"months": [
+            months = panel.projects.months(app_id)
+            return {"has_ideas": any(item.ideas_usd for item in months), "months": [
                 {"month": item.month, "diagnosis": panel.money(language, item.diagnosis_usd),
-                 "workshop": panel.money(language, item.workshop_usd), "total": panel.money(language, item.total_usd)}
-                for item in panel.projects.months(app_id)
+                 "workshop": panel.money(language, item.workshop_usd), "total": panel.money(language, item.total_usd),
+                 "ideas": panel.money(language, item.ideas_usd)}
+                for item in months
             ]}
 
         return show(request, app_id, COSTS, values)
@@ -122,6 +126,7 @@ def add(app: FastAPI, panel: Panel) -> Callable:
         def values(language: str, own: list[Card]) -> dict[str, object]:
             week = panel.next_run("week")
             return {
+                **profile_of(language, app_id),
                 "common": panel.projects.settings, "automation": panel.projects.automation(app_id),
                 "limit": panel.money(language, panel.projects.settings.monthly_limit_usd),
                 "own_limit": panel.money(language, LIMIT_USD), "zone": panel.zone.key,
@@ -130,6 +135,27 @@ def add(app: FastAPI, panel: Panel) -> Callable:
             }
 
         return show(request, app_id, SETTINGS, values)
+
+    def profile_of(language: str, app_id: str) -> dict[str, object]:
+        """The goal, the paths and the level of one part, and what is not seen of it."""
+        app_settings = panel.projects.app(app_id)
+        if app_settings is None:
+            return {"profile": None, "unseen": []}
+        profile = panel.projects.settings.profile_of(app_id)
+        seen = {"errors": app_settings.watched, "code": app_settings.has_code,
+                "paths": panel.projects.sees_paths(app_id, panel.clock().astimezone(UTC).date())}
+        shown = None
+        if profile is not None:
+            shown = {
+                "name": profile.name, "goal": profile.goal,
+                "limit": panel.money(language, profile.monthly_limit_usd),
+                "target": profile.target and f"{panel.app_name(profile.target_app)}: "
+                + expectation(language, profile.target, profile.target_app, profile),
+                "paths": [(path.id, " → ".join(path.steps)) for path in profile.paths if path.app_id == app_id],
+                "actions": [action for part, action in profile.actions if part == app_id],
+                "metrics": [metric.id for metric in profile.metrics if metric.app_id == app_id],
+            }
+        return {"profile": shown, "unseen": [name for name, found in seen.items() if not found]}
 
     def card_row(language: str, group: str, item: dict, named: Title | None) -> dict[str, object]:
         """A card as a row of the list. `group` is its state, or "change" when a finished change waits."""

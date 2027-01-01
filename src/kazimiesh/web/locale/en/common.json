@@ -161,5 +161,6 @@
   "mark.rollback": "Taken back, card {card}",
   "path.at_stopped": "stopped",
   "path.at_turn": "waits for you",
-  "event.diagnosis_no_data": "Weekly diagnosis: there is no data to check yet"
+  "event.diagnosis_no_data": "Weekly diagnosis: there is no data to check yet",
+  "nav.state.unwatched": "no data is collected"
 }

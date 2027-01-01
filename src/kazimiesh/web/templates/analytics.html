@@ -73,6 +73,7 @@
       <tr><th scope="row">{{ t("stats.rejected") }}</th>{% for _, r in compared %}<td>{{ count(r.decisions.no if r.decisions else none) }}</td>{% endfor %}</tr>
       <tr><th scope="row">{{ t("verdict.helped") }}</th>{% for _, r in compared %}<td>{{ count(r.verdicts.helped if r.verdicts else none) }}</td>{% endfor %}</tr>
       <tr><th scope="row">{{ t("stats.cost_total") }}</th>{% for _, r in compared %}<td>{{ usd(r.costs.total_usd if r.costs else none) }}</td>{% endfor %}</tr>
+      {% if compared|selectattr("1.costs")|selectattr("1.costs.ideas_usd")|list %}<tr><th scope="row">{{ t("stats.cost_ideas") }}</th>{% for _, r in compared %}<td>{{ usd(r.costs.ideas_usd if r.costs else none) }}</td>{% endfor %}</tr>{% endif %}
       <tr><th scope="row">{{ t("stats.cost_card") }}</th>{% for _, r in compared %}<td>{{ usd(r.costs.card_usd if r.costs else none) }}</td>{% endfor %}</tr>
       <tr><th scope="row">{{ t("stats.interrupted") }}</th>{% for _, r in compared %}<td>{{ count(r.stops.interrupted) }}</td>{% endfor %}</tr>
     </tbody>
@@ -134,6 +135,7 @@
 {% if costs %}
 <table class="numbers"><tbody>
   <tr><th scope="row">{{ t("stats.cost_total") }}</th><td>{{ usd(costs.total_usd) }}</td></tr>
+  {% if costs.ideas_usd is not none %}<tr><th scope="row">{{ t("stats.cost_ideas") }}</th><td>{{ usd(costs.ideas_usd) }}</td></tr>{% endif %}
   <tr><th scope="row">{{ t("stats.cost_diagnosis") }}</th><td>{{ usd(costs.diagnosis_usd) }}</td></tr>
   <tr><th scope="row">{{ t("stats.cost_card") }}</th><td>{{ usd(costs.card_usd) }}</td></tr>
   <tr><th scope="row">{{ t("stats.cost_helped") }}</th><td>{{ usd(costs.helped_usd) }}</td></tr>

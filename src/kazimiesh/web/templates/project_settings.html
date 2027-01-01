@@ -24,6 +24,25 @@
 </section>
 {% endif %}
 
+{% if project.settings %}
+<section id="profile" class="panel">
+  <h2>{{ t("profile.title") }}</h2>
+  <p>{{ t("profile.level." ~ project.settings.connection) }}</p>
+  {% for name in unseen %}<p class="alert">{{ t("profile.unseen_" ~ name) }}</p>{% endfor %}
+  {% if profile %}
+  <h3>{{ profile.name }}</h3>
+  <p class="text">{{ profile.goal }}</p>
+  <dl class="defs">
+    {% if profile.target %}<div><dt>{{ t("profile.target") }}</dt><dd>{{ profile.target }}</dd></div>{% endif %}
+    {% for name, steps in profile.paths %}<div><dt>{{ t("profile.path", name=name) }}</dt><dd>{{ steps }}</dd></div>{% endfor %}
+    {% if profile.actions %}<div><dt>{{ t("profile.actions") }}</dt><dd>{{ profile.actions|join(", ") }}</dd></div>{% endif %}
+    {% if profile.metrics %}<div><dt>{{ t("profile.metrics") }}</dt><dd>{{ profile.metrics|join(", ") }}</dd></div>{% endif %}
+    <div><dt>{{ t("profile.limit") }}</dt><dd>{{ profile.limit }} USD</dd></div>
+  </dl>
+  {% else %}<p>{{ t("profile.none") }}</p>{% endif %}
+</section>
+{% endif %}
+
 <section id="settings" class="sheet">
   <h2>{{ t("settings.title") }}</h2>
   <p><small>{{ t("settings.hint") }}</small></p>
@@ -36,7 +55,7 @@
     {% if app.release.window %}<div><dt>{{ t("settings.window") }}</dt><dd>{{ app.release.window[0].strftime("%H:%M") }}–{{ app.release.window[1].strftime("%H:%M") }} ({{ app.release.zone }})</dd></div>{% endif %}
     <div><dt>{{ t("settings.autonomy") }}</dt><dd>{{ app.autonomy }}</dd></div>
     <div><dt>{{ t("settings.release_by") }}</dt><dd>{{ t("settings.by_" ~ app.release_by) }}</dd></div>
-    <div><dt>{{ t("settings.code") }}</dt><dd>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% else %}{{ t("settings.code_local") }}{% endif %}</dd></div>
+    <div><dt>{{ t("settings.code") }}</dt><dd>{% if app.code_branch %}{{ t("settings.code_branch", name=app.code_branch) }}{% elif app.code_remote %}{{ t("settings.code_tag", name=app.code_tag) }}{% elif app.has_code %}{{ t("settings.code_local") }}{% else %}{{ t("settings.code_none") }}{% endif %}</dd></div>
     {% for key, values in [("expected", app.expected_codes), ("sensitive", app.sensitive_paths), ("closed", app.closed_paths), ("visible", app.visible_paths), ("hidden", app.hidden_paths)] %}
     <div><dt>{{ t("settings." ~ key) }}</dt><dd>{{ values|join(", ") if values else "—" }}</dd></div>
     {% endfor %}

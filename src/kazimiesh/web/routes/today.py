@@ -61,7 +61,8 @@ def add(app: FastAPI, panel: Panel) -> None:
         days = by_day(projects.history(panel.zone, limit=_EVENTS).events)[:_DAYS]
         return panel.page(
             request, "projects.html", **shared,
-            projects=[_project(panel, language, app_id, every) for app_id in panel.app_ids(every)],
+            projects=[_project(panel, language, app_id, every) | marks
+                      for app_id, marks in panel.groups_of(panel.app_ids(every)).items()],
             next_diagnosis=panel.moment_of(language, panel.next_run("week")) if projects.settings.apps else None,
             days=story.days(panel, language, [event for _, events in days for event in events]),
             spent=panel.money(language, projects.spent_usd(now)),

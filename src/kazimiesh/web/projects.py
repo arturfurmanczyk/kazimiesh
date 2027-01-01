@@ -21,12 +21,14 @@ from kazimiesh.core.settings import AppSettings, Settings
 from kazimiesh.core.types import NotAllowed, Problem, ProblemState
 from kazimiesh.diagnosis.budget import Budget
 from kazimiesh.diagnosis.diagnose import PAUSE_DAYS
+from kazimiesh.growth.observations import SqliteObservations
 from kazimiesh.nightly import latest_slot
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.web import series, timeline, titles
 
 _MONTHS = 6
 _EVERY = 10_000  # more problems than one application ever has
+_PATHS_SEEN = timedelta(days=28)  # as long as a result is measured over
 
 
 @dataclass(frozen=True)
@@ -38,6 +40,7 @@ class Download:
     rows: int
     rejected: int
     error: str | None  # a code
+    refused: dict[str, int]  # counts of observations that were not kept, by reason
 
 
 @dataclass(frozen=True)
@@ -62,10 +65,11 @@ class Month:
     month: str  # as 2026-03
     diagnosis_usd: float
     workshop_usd: float
+    ideas_usd: float
 
     @property
     def total_usd(self) -> float:
-        return self.diagnosis_usd + self.workshop_usd
+        return self.diagnosis_usd + self.workshop_usd + self.ideas_usd
 
 
 class Projects:
@@ -139,14 +143,20 @@ class Projects:
         """The costs of the last months that had any, the newest first."""
         rows = self._conn.execute(
             "SELECT substr(called_at, 1, 7) AS month,"
-            " sum(CASE WHEN repair_id IS NULL THEN cost_microusd ELSE 0 END),"
-            " sum(CASE WHEN repair_id IS NOT NULL THEN cost_microusd ELSE 0 END)"
-            " FROM (SELECT app_id, cost_microusd, called_at, repair_id FROM model_calls"
-            " UNION ALL SELECT app_id, cost_microusd, called_at, repair_id FROM reservations)"
+            " sum(CASE WHEN repair_id IS NULL AND idea_id IS NULL THEN cost_microusd ELSE 0 END),"
+            " sum(CASE WHEN repair_id IS NOT NULL THEN cost_microusd ELSE 0 END),"
+            " sum(CASE WHEN idea_id IS NOT NULL THEN cost_microusd ELSE 0 END)"
+            " FROM (SELECT app_id, cost_microusd, called_at, repair_id, idea_id FROM model_calls"
+            " UNION ALL SELECT app_id, cost_microusd, called_at, repair_id, idea_id FROM reservations)"
             " WHERE app_id = ? GROUP BY month ORDER BY month DESC LIMIT ?",
             (app_id, _MONTHS),
         )
-        return [Month(month, diagnosis / 1_000_000, workshop / 1_000_000) for month, diagnosis, workshop in rows]
+        return [Month(month, diagnosis / 1_000_000, workshop / 1_000_000, ideas / 1_000_000)
+                for month, diagnosis, workshop, ideas in rows]
+
+    def sees_paths(self, app_id: str, today: date) -> bool:
+        """Whether the application has counted its steps and buttons lately."""
+        return bool(SqliteObservations(self._conn).covered(app_id, today - _PATHS_SEEN, today, source="app"))
 
     def new_versions(self, app_id: str, first: date, last: date) -> list[tuple[str, date]]:
         """The versions of the application that were downloaded for the first time on these days."""
@@ -247,4 +257,16 @@ def _download(row: sqlite3.Row) -> Download:
         row["row_count"],
         sum(rejected.values()) if isinstance(rejected, dict) else len(rejected),
         row["error"],
+        _refused(row["observations_refused"]),
     )
+
+
+def _refused(written: str | None) -> dict[str, int]:
+    """Nothing when the note cannot be read: it must never take the page of a project away."""
+    try:
+        found = json.loads(written or "{}")
+    except ValueError:
+        return {}
+    if not isinstance(found, dict):
+        return {}
+    return {str(code): count for code, count in found.items() if type(count) is int and count > 0}

@@ -6,6 +6,7 @@ An area of the panel that needs something of its own keeps it in its module of `
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -158,10 +159,34 @@ class Panel:
 
     def app_ids(self, every: list[Card]) -> list[str]:
         """The applications of the settings, then those that left them: their cards must stay reachable."""
-        configured = [app.id for app in self.projects.settings.apps]
+        # The parts of one project stand together, where its first part is in the settings.
+        parts: dict[str, list[str]] = {}
+        for app in self.projects.settings.apps:
+            parts.setdefault(app.project_id, []).append(app.id)
+        configured = [app_id for found in parts.values() for app_id in found]
         used = {card.app_id for card in every}
         used |= {idea.app_id for idea in self.ideas.list()} if self.ideas else set()
         return configured + sorted(used - set(configured))
+
+    def project_name(self, project_id: str) -> str:
+        profile = self.projects.settings.profiles.get(project_id)
+        return profile.name if profile else project_id
+
+    def groups_of(self, app_ids: list[str]) -> dict[str, dict[str, object]]:
+        """What the home page says before a part: the name of its project, only where there are several."""
+        projects = [(found, app.project_id if (app := self.projects.app(found)) else found) for found in app_ids]
+        parts = Counter(project for _, project in projects)
+        marks, previous = {}, None
+        for app_id, project in projects:
+            several = parts[project] > 1
+            marks[app_id] = {
+                "heading": self.project_name(project) if several and project != previous else None,
+                "part": several,
+                # A part of its own right after a group would otherwise read as one more of it.
+                "after_group": not several and previous is not None and parts[previous] > 1,
+            }
+            previous = project
+        return marks
 
     def app_name(self, app_id: str) -> str:
         settings = self.projects.app(app_id)
@@ -172,6 +197,8 @@ class Panel:
             return "gone"
         if self.projects.pause(app_id):
             return "paused"
+        if not self.projects.app(app_id).watched:
+            return "unwatched"
         data = self.projects.data(app_id)
         return "failed" if data.failed else "good" if data.good else "empty"
 
@@ -328,6 +355,16 @@ class Panel:
         name = "exit" if code.startswith("exit_") else code if code in _FETCH_ERRORS else "other"
         return f"{text(language, f'fetch.{name}')} ({code})"
 
+    def refused_lines(self, language: str, refused: dict[str, int]) -> list[str]:
+        """Why some counts of steps and buttons of a download were not kept."""
+        known = ("unknown_name", "no_profile", "too_many_observations")
+        lines = [text(language, f"project.refused_{code}", count=refused[code]) for code in known if code in refused]
+        # Every other reason is a broken row, after which no counts of that download are kept.
+        if broken := {code: count for code, count in refused.items() if code not in known}:
+            lines.append(text(language, "project.refused_broken", count=sum(broken.values()),
+                              codes=", ".join(sorted(broken))))
+        return lines
+
     def project_of(self, language: str, app_id: str, every: list[Card], now: datetime) -> dict[str, object]:
         """What the home page and the head of the project page say about one application."""
         settings = self.projects.app(app_id)
@@ -338,6 +375,9 @@ class Panel:
             "id": app_id,
             "name": self.app_name(app_id),
             "settings": settings,
+            # A part without an export is never downloaded, so it does not wait for data.
+            "watched": settings is None or settings.watched,
+            "refused": self.refused_lines(language, data.good.refused) if data.good else [],
             "good": data.good,
             "good_at": data.good and self.moment_of(language, data.good.at),
             "failed_at": data.failed and self.moment_of(language, data.failed.at),

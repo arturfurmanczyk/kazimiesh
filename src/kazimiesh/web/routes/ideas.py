@@ -162,19 +162,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         expected = idea.draft.expected
         if expected is None:
             return [text(language, "idea.expect.none")]
-        measure = expected.measure
-        key = f"idea.expect.{measure.kind}"
-        if measure.kind == MeasureKind.METRIC:
-            profile = profile_of(idea)
-            metric = next((m for m in (profile.metrics if profile else ())
-                           if (m.id, m.app_id) == (measure.name, idea.app_id)), None)
-            if metric is not None:
-                key += f"_{metric.better}"
-        return [
-            text(language, key, value=_shown_value(language, measure.kind, expected.target), name=measure.name,
-                 first=measure.first, last=measure.last),
-            text(language, "idea.expect.when", days=expected.days),
-        ]
+        return [expectation(language, expected, idea.app_id, profile_of(idea)),
+                text(language, "idea.expect.when", days=expected.days)]
 
     def form_values(language: str, idea: Idea) -> dict[str, str]:
         draft = idea.draft
@@ -453,6 +442,19 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         except NotAllowed:
             return stale(request, idea.id)
         return done(session, idea, "idea.again_done")
+
+
+def expectation(language: str, expected: Expected, app_id: str, profile: Profile | None) -> str:
+    """The target of a measure as a plain sentence."""
+    measure = expected.measure
+    key = f"idea.expect.{measure.kind}"
+    if measure.kind == MeasureKind.METRIC:
+        metric = next((m for m in (profile.metrics if profile else ())
+                       if (m.id, m.app_id) == (measure.name, app_id)), None)
+        if metric is not None:
+            key += f"_{metric.better}"
+    return text(language, key, value=_shown_value(language, measure.kind, expected.target), name=measure.name,
+                first=measure.first, last=measure.last)
 
 
 def _measure_id(measure: Measure) -> str:
