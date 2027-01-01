@@ -22,8 +22,9 @@ def side(page):
     return page[page.index('<aside class="side"'):page.index("</aside>")]
 
 
-def tabs(page):
-    return page[page.index('<nav class="tabbar"'):]
+def top(page):
+    """The bar of a narrow screen, with the same menu inside."""
+    return page[page.index('<header class="top"'):page.index("</header>")]
 
 
 def entry(page, app_id):
@@ -35,22 +36,33 @@ def test_the_menu_leads_everywhere(screen):
     card = screen.card()
     for path in ("/", "/history", "/projects/demo-shop", f"/cards/{card.id}"):
         page = screen.page(path)
-        for address in ("/", "/history", "/projects/demo-shop", "/projects/my-app", "/projects/new-app"):
-            assert f'<a href="{address}"' in side(page), (path, address)
-        for address in ("/", "/#projects", "/history"):
-            assert f'<a href="{address}"' in tabs(page), (path, address)
-        for part in (side(page), page[page.index("</main>"):]):  # on a computer, on a phone
+        for part in (side(page), top(page)):  # on a computer, on a phone
+            for address in ("/", "/history", "/projects/demo-shop", "/projects/my-app", "/projects/new-app"):
+                assert f'<a href="{address}"' in part, (path, address)
             assert 'action="/language"' in part and 'action="/logout"' in part
 
 
 def test_the_menu_shows_where_you_are(screen):
     card = screen.card("my-app")
     marked = lambda part: re.findall(r'<a href="([^"]+)"[^>]* aria-current="(\w+)"', part)
-    assert marked(side(screen.page("/"))) == [("/", "page")] == marked(tabs(screen.page("/")))
-    assert marked(side(screen.page("/history"))) == [("/history", "page")] == marked(tabs(screen.page("/history")))
-    assert marked(side(screen.page("/projects/my-app"))) == [("/projects/my-app", "page")]
-    assert marked(side(screen.page(f"/cards/{card.id}"))) == [("/projects/my-app", "true")]
-    assert marked(tabs(screen.page(f"/cards/{card.id}"))) == [("/#projects", "true")]
+    assert marked(side(screen.page("/"))) == [("/", "page")] == marked(top(screen.page("/")))
+    assert marked(side(screen.page("/history"))) == [("/history", "page")] == marked(top(screen.page("/history")))
+    for part in (side, top):
+        assert marked(part(screen.page("/projects/my-app"))) == [("/projects/my-app", "page")]
+        assert marked(part(screen.page(f"/cards/{card.id}"))) == [("/projects/my-app", "true")]
+
+
+def test_the_bar_says_what_waits_while_its_menu_is_closed(screen):
+    screen.card()
+    summary = re.search(r"<summary>.*?</summary>", top(screen.page("/history")), re.S).group()
+    assert "Menu" in summary and re.search(r'class="number">1 ', summary)
+    assert "<details open" not in top(screen.page("/history"))
+
+
+def test_no_name_on_a_page_is_given_twice(screen):
+    for path in ("/", "/history", "/projects/demo-shop"):
+        ids = re.findall(r'\sid="([^"]+)"', screen.page(path))
+        assert len(ids) == len(set(ids)), path
 
 
 def test_the_menu_counts_what_waits_for_the_owner(screen):
@@ -63,7 +75,7 @@ def test_the_menu_counts_what_waits_for_the_owner(screen):
     assert re.search(r'class="number">1 ', entry(page, "my-app"))
     assert 'class="number"' not in entry(page, "new-app")
     assert re.search(r'<a href="/"[^>]*>Today <span class="number">2 ', side(page))
-    assert re.search(r'<a href="/"[^>]*>Today <span class="number">2 ', tabs(page))
+    assert re.search(r'<a href="/"[^>]*>Today <span class="number">2 ', top(page))
 
 
 def test_the_dot_of_an_application_is_said_in_words_too(screen):
@@ -104,12 +116,12 @@ def test_a_name_in_the_menu_is_only_text(tmp_path):
 def test_a_visitor_sees_no_menu(anonymous):
     for path in ("/login", "/nope"):
         page = anonymous.client.get(path).text
-        assert 'class="side"' not in page and 'class="tabbar"' not in page and "/history" not in page
+        assert 'class="side"' not in page and 'class="top"' not in page and "/history" not in page
 
 
 def test_a_panel_of_cards_only_has_a_menu_without_applications(panel):
     page = panel.client.get("/").text
-    assert "/#projects" not in page and "<progress" not in page
+    assert "/projects/" not in page and "<progress" not in page
     assert re.search(r'<a href="/"[^>]*>Today <span class="number">2 ', side(page))
 
 

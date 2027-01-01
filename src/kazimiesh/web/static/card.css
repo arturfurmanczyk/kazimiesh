@@ -18,7 +18,7 @@
 
 .area-card .beside { grid-column: 2; grid-row: 1; display: grid; gap: 1rem; }
 /* A decision stays in sight while the story is read. What does not fit the screen scrolls on its own. */
-.area-card .beside:has(.acts) { position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); border-radius: 14px; overflow-y: auto; scrollbar-width: thin; }
+.area-card .beside:has(.acts) { position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); border-radius: 6px; overflow-y: auto; scrollbar-width: thin; }
 .area-card .beside h2 { margin: 0 0 .5rem; }
 .area-card .beside small { margin: .35rem 0; }
 .area-card .beside form { margin: 0; }
@@ -46,7 +46,7 @@
   .area-card .beside, .area-card .sheet:has(> .acts) { display: contents; }
   .area-card .sheet { padding: 1.25rem; }
   .area-card .beside > .sheet, .area-card .asked { margin-top: 1rem; }
-  .area-card .sheet > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 14px 14px 0 0; background: var(--paper); }
+  .area-card .sheet > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 6px 6px 0 0; background: var(--paper); }
   .area-card .sheet > .acts {
     position: sticky;
     bottom: 0;
@@ -80,7 +80,7 @@
   .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); scroll-margin-bottom: calc(100dvh - 19rem); }
 }
 @media (max-width: 56rem) {
-  .area-card .sheet > .acts { bottom: calc(3.8rem + env(safe-area-inset-bottom)); /* just above the menu */ margin: 0 -1rem; padding: .75rem 1rem; }
+  .area-card .sheet > .acts { margin: 0 -1rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); }
   .area-card .acts > :first-child { flex: 1 0 auto; }
   .area-card .acts button, .area-card .acts .button { width: 100%; min-width: 0; }
 }

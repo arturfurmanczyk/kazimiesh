@@ -25,6 +25,23 @@
 {% endmacro %}
 {% macro number(count) %}{% if count %}<span class="number">{{ count }} <span class="unseen">{{ t("nav.waiting") }}</span></span>{% endif %}{% endmacro %}
 {% macro mark(name) %}{% if area == name %} aria-current="page"{% endif %}{% endmacro %}
+{# Twice on a page: beside it on a wide screen, in the bar on a narrow one. #}
+{% macro menu(place) %}
+  <nav class="nav" aria-label="{{ t("nav.main") }}">
+    <a href="/"{{ mark("today") }}>{{ t("nav.today") }} {{ number(frame.waiting) }}</a>
+    <a href="/history"{{ mark("history") }}>{{ t("nav.history") }}</a>
+    {% if frame.has_score %}<a href="/analytics"{{ mark("score") }}>{{ t("nav.score") }}</a>{% endif %}
+  </nav>
+  {% if frame.projects %}
+  <nav class="nav" aria-labelledby="nav-projects-{{ place }}">
+    <h2 id="nav-projects-{{ place }}">{{ t("nav.projects") }}</h2>
+    {% for project in frame.projects %}
+    <a href="/projects/{{ project.id }}"{% if project.id == frame.app_id %} aria-current="{{ "page" if area == "project" else "true" }}"{% endif %}><span class="dot{{ {"good": " good", "failed": " bad"}.get(project.state, "") }}"></span><span>{{ project.name }}<span class="unseen">, {{ t("nav.state." ~ project.state) }}</span></span> {{ number(project.waiting) }}</a>
+    {% endfor %}
+  </nav>
+  {% endif %}
+  <div class="foot">{{ foot() }}</div>
+{% endmacro %}
 {% macro brand() %}<a class="brand" href="/"><svg viewBox="0 0 32 24" aria-hidden="true" fill="currentColor"><rect width="19" height="7" rx="1.5"/><rect x="21" width="11" height="7" rx="1.5"/><rect y="8.5" width="11" height="7" rx="1.5"/><rect class="stone" x="13" y="8.5" width="19" height="7" rx="1.5"/><rect y="17" width="19" height="7" rx="1.5"/><rect x="21" y="17" width="11" height="7" rx="1.5"/></svg>Kazimiesh</a>{% endmacro %}
 <!doctype html>
 <html lang="{{ language }}">
@@ -39,23 +56,16 @@
 {% if demo %}<p class="demo" role="note">{{ t("demo.banner") }}</p>{% endif %}
 {% if frame %}
 <div class="shell">
-<aside class="side">
+<aside class="side"><div class="side-in">
   {{ brand() }}
-  <nav class="nav" aria-label="{{ t("nav.main") }}">
-    <a href="/"{{ mark("today") }}>{{ t("nav.today") }} {{ number(frame.waiting) }}</a>
-    <a href="/history"{{ mark("history") }}>{{ t("nav.history") }}</a>
-    {% if frame.has_score %}<a href="/analytics"{{ mark("score") }}>{{ t("nav.score") }}</a>{% endif %}
-  </nav>
-  {% if frame.projects %}
-  <nav class="nav" aria-labelledby="nav-projects">
-    <h2 id="nav-projects">{{ t("nav.projects") }}</h2>
-    {% for project in frame.projects %}
-    <a href="/projects/{{ project.id }}"{% if project.id == frame.app_id %} aria-current="{{ "page" if area == "project" else "true" }}"{% endif %}><span class="dot{{ {"good": " good", "failed": " bad"}.get(project.state, "") }}"></span><span>{{ project.name }}<span class="unseen">, {{ t("nav.state." ~ project.state) }}</span></span> {{ number(project.waiting) }}</a>
-    {% endfor %}
-  </nav>
-  {% endif %}
-  <div class="foot">{{ foot() }}</div>
-</aside>
+  {{ menu("side") }}
+</div></aside>
+<header class="top">
+  {{ brand() }}
+  <details><summary>{{ t("nav.menu") }} {{ number(frame.waiting) }}</summary><div class="drop">
+  {{ menu("top") }}
+  </div></details>
+</header>
 {% else %}
 <header class="plain">{{ brand() }}{{ forms() }}</header>
 {% endif %}
@@ -64,13 +74,6 @@
 {% block content %}{% endblock %}
 </main>
 {% if frame %}
-<div class="foot below">{{ foot() }}</div>
-<nav class="tabbar" aria-label="{{ t("nav.main") }}">
-  <a href="/"{{ mark("today") }}>{{ t("nav.today") }} {{ number(frame.waiting) }}</a>
-  {% if frame.projects %}<a href="/#projects"{% if frame.app_id %} aria-current="true"{% endif %}>{{ t("nav.projects") }}</a>{% endif %}
-  <a href="/history"{{ mark("history") }}>{{ t("nav.history") }}</a>
-  {% if frame.has_score %}<a href="/analytics"{{ mark("score") }}>{{ t("nav.score") }}</a>{% endif %}
-</nav>
 </div>
 {% endif %}
 </body>

@@ -1,8 +1,5 @@
 /* A finished change and its diff. */
 .area-change { --added: #dff3e4; --removed: #fbe3e3; }
-@media (prefers-color-scheme: dark) {
-  .area-change { --added: #143822; --removed: #47201f; }
-}
 .area-change .step-failed strong, .area-change .step-rolled_back strong { color: var(--bad); }
 .area-change .files { grid-column: 1 / -1; }
 .area-change .file { margin-bottom: 1rem; }
@@ -11,7 +8,7 @@
 .area-change .diff {
   margin: 0;
   padding: .5rem 0;
-  border-radius: 9px;
+  border-radius: 4px;
   background: var(--paper);
   font: .8125rem/1.5 ui-monospace, Consolas, Menlo, monospace;
   white-space: pre-wrap;

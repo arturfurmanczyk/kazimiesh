@@ -98,6 +98,7 @@
   "repair.checks_fail": "Poprawka nie przeszła kontroli stylu, formatu lub typów.",
   "repair.base_checks_fail": "Kontrole nie przechodzą w tych plikach nawet bez zmiany. Najpierw trzeba to naprawić.",
   "nav.skip": "Przejdź do treści",
+  "nav.menu": "Menu",
   "nav.main": "Główne",
   "nav.today": "Dziś",
   "nav.history": "Historia",

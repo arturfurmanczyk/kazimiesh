@@ -98,6 +98,7 @@
   "repair.checks_fail": "The fix did not pass the style, format or type checks.",
   "repair.base_checks_fail": "The checks fail in these files even without the change. Repair that first.",
   "nav.skip": "Skip to the content",
+  "nav.menu": "Menu",
   "nav.main": "Main",
   "nav.today": "Today",
   "nav.history": "History",
