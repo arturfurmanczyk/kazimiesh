@@ -5,7 +5,7 @@ import subprocess
 
 import pytest
 
-from kazimiesh.source import CopyError, marked_cards, reference, update
+from kazimiesh.source import CopyError, idea_mark, marked_cards, marked_ideas, reference, update
 
 
 def git(folder, *words):
@@ -178,3 +178,14 @@ def test_on_a_branch_the_commit_that_runs_decides(remote, tmp_path):
     assert set(marked_cards(copy, "demo-shop", None)) == {3}  # it reports no commit: the branch is all there is
     with pytest.raises(CopyError):
         marked_cards(copy, "demo-shop", "a" * 40)  # not in the copy
+
+
+def test_a_mark_of_a_card_is_not_one_of_an_idea(remote, tmp_path):
+    assert idea_mark("demo-shop", 7) == "Kazimiesh-Idea: demo-shop/7"
+    mark(remote, "Kazimiesh-Card: demo-shop/3", idea_mark("demo-shop", 7), "Kazimiesh-Idea: other-app/8",
+         "See Kazimiesh-Idea: demo-shop/9")
+    git(remote, "tag", "v1.2")
+    copy = tmp_path / "copy"
+    update(copy, str(remote), "1.2", "v{version}")
+    assert set(marked_cards(copy, "demo-shop", "1.2")) == {3}
+    assert set(marked_ideas(copy, "demo-shop", "1.2")) == {7}

@@ -140,13 +140,14 @@ def _verdicts(cards: list[sqlite3.Row]) -> dict | None:
 
 def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> dict | None:
     """Money spent in the period, with the calls that never came back."""
-    calls = _rows(conn, "SELECT app_id, called_at, cost_microusd, diagnosis_id,"
+    calls = _rows(conn, "SELECT app_id, called_at, cost_microusd, diagnosis_id, idea_id,"
                         # The workshop's money goes with the card, so with the version that made it.
                         " coalesce((SELECT engine_version FROM diagnoses WHERE id = diagnosis_id),"
                         "          (SELECT d.engine_version FROM repairs r JOIN diagnoses d ON d.card_id = r.card_id"
                         "           WHERE r.id = repair_id ORDER BY d.id LIMIT 1)) AS engine_version"
-                        " FROM (SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id FROM model_calls"
-                        " UNION ALL SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id"
+                        " FROM (SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id, idea_id"
+                        " FROM model_calls"
+                        " UNION ALL SELECT app_id, called_at, cost_microusd, diagnosis_id, repair_id, idea_id"
                         " FROM reservations)")
     calls = [c for c in calls
              if c["called_at"] >= since
@@ -155,6 +156,7 @@ def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> 
     if not calls:
         return None
     total = sum(c["cost_microusd"] for c in calls)
+    ideas = sum(c["cost_microusd"] for c in calls if c["idea_id"] is not None)
     ids = {d["id"] for d in diagnoses}
     linked = [c for c in calls if c["diagnosis_id"] in ids]
     diagnosed = sum(c["cost_microusd"] for c in linked)
@@ -169,9 +171,11 @@ def _costs(conn, filters: Filters, since: str, cards: list, diagnoses: list) -> 
 
     return {
         "total_usd": usd(total),
+        "ideas_usd": usd(ideas) if any(c["idea_id"] is not None for c in calls) else None,
         "diagnosis_usd": usd(diagnosed, paid) if diagnosed else None,
         "card_usd": usd(diagnosed, made) if diagnosed else None,
-        "helped_usd": usd(total, helped),
+        # Money for ideas bought no fix.
+        "helped_usd": usd(total - ideas, helped) if total > ideas else None,
     }
 
 

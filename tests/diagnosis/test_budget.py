@@ -4,8 +4,11 @@ from decimal import Decimal
 import pytest
 
 from kazimiesh.core.db import SCHEMA_VERSION, connect, transaction
+from kazimiesh.core.profiles import with_profiles
+from kazimiesh.core.settings import load_settings
 from kazimiesh.diagnosis.budget import Budget, BudgetReached
 from kazimiesh.diagnosis.model import ModelError, Price, Reply, Request, Usage
+from kazimiesh.growth.store import SqliteIdeas
 
 NOW = datetime(2026, 1, 31, 2, tzinfo=UTC)
 REQUEST = Request("s", (), [], 100)  # at most 1000 for output; 1000 prompt tokens cost at most 2500
@@ -257,3 +260,106 @@ def test_its_costs_count_in_the_limit_of_all(conn):
     for one in (call, own_call):
         with pytest.raises(BudgetReached, match="^budget_reached$"):
             one(own_budget(conn, "1.9"), Fake(reply()))
+
+
+PROJECTS = with_profiles(load_settings("""\
+apps:
+  - id: demo-shop
+    name: Demo shop
+    project: demo
+    source: {host: demo.example, user: kazimiesh}
+    code_path: code
+  - id: other-shop
+    name: Other shop
+    source: {host: demo.example, user: kazimiesh}
+    code_path: code
+"""), {"demo": "name: Demo\ngoal: Orders.\nmonthly_limit_usd: 2\n"})
+
+
+def idea(conn, app_id="demo-shop"):
+    return SqliteIdeas(conn, PROJECTS).create(app_id, "Words.", NOW)
+
+
+def spend_on(conn, usd, *, idea_id=None, repair_id=None, table="model_calls"):
+    found = conn.execute("SELECT app_id FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+    values = {"app_id": found[0] if found else "demo-shop", "cost_microusd": int(Decimal(usd) * 1_000_000),
+              "called_at": "2026-01-02T00:00:00Z", "idea_id": idea_id, "repair_id": repair_id}
+    if table == "model_calls":
+        values |= {"model": "m", "input_tokens": 1, "output_tokens": 1}
+    names, marks = ", ".join(values), ", ".join("?" for _ in values)
+    conn.execute(f"INSERT INTO {table} ({names}) VALUES ({marks})", tuple(values.values()))
+
+
+def ask(conn, idea):
+    model = Fake(reply())
+    Budget.of(conn, PROJECTS, idea=idea).call(
+        model, REQUEST, prompt_tokens=1000, app_id=idea.app_id, problem_id=None, now=NOW)
+
+
+def test_ideas_have_a_limit_of_their_own(conn):
+    other = idea(conn, "other-shop")
+    spend_on(conn, "2.999", idea_id=other.id)
+    spend_on(conn, "4", repair_id=1)
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, other)
+    call(Budget.of(conn, PROJECTS), Fake(reply()))  # a diagnosis still goes on
+
+
+def test_all_ideas_together_stay_within_the_limit(conn):
+    demo, other = idea(conn), idea(conn, "other-shop")
+    spend_on(conn, "1.5", idea_id=demo.id)
+    spend_on(conn, "1.499", idea_id=other.id)
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, other)
+
+
+def test_a_profile_can_lower_the_limit_of_its_project(conn):
+    demo, other = idea(conn), idea(conn, "other-shop")
+    spend_on(conn, "1.999", idea_id=demo.id)
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, demo)
+    ask(conn, other)  # the other project has its own
+
+
+def test_reservations_count_against_the_limit_of_ideas(conn):
+    demo = idea(conn)
+    spend_on(conn, "1.999", idea_id=demo.id, table="reservations")
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, demo)
+
+
+def test_the_shared_limit_holds_for_ideas_too(conn):
+    demo = idea(conn)
+    spend_on(conn, "9.999", repair_id=1)
+    with pytest.raises(BudgetReached, match="^budget_reached$"):
+        ask(conn, demo)
+
+
+def test_the_call_of_an_idea_is_written_with_it(conn):
+    demo = idea(conn)
+    ask(conn, demo)
+    assert conn.execute("SELECT idea_id, problem_id FROM model_calls").fetchone()[:2] == (demo.id, None)
+    assert conn.execute("SELECT count(*) FROM reservations").fetchone()[0] == 0
+
+
+def test_an_unanswered_call_of_an_idea_stays_counted_with_it(conn):
+    demo = idea(conn)
+    with pytest.raises(ModelError):
+        Budget.of(conn, PROJECTS, idea=demo).call(
+            Fake(ModelError("timeout", maybe_billed=True)), REQUEST, prompt_tokens=1000, app_id="demo-shop",
+            problem_id=None, now=NOW)
+    assert conn.execute("SELECT idea_id FROM model_calls").fetchone()[0] == demo.id
+
+
+def test_the_limit_of_a_project_follows_its_parts_as_they_are_now(conn):
+    alone = with_profiles(load_settings("""\
+apps:
+  - id: demo-shop
+    name: Demo shop
+    source: {host: demo.example, user: kazimiesh}
+    code_path: code
+"""), {})
+    earlier = SqliteIdeas(conn, alone).create("demo-shop", "Words.", NOW)  # before it had a project
+    spend_on(conn, "1.999", idea_id=earlier.id)
+    with pytest.raises(BudgetReached, match="growth_budget_reached"):
+        ask(conn, earlier)
