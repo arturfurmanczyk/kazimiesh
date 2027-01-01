@@ -256,7 +256,7 @@ def _orders(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
 
 
 def _steps(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
-    where, values = only.where("c.app_id", "c.card_id")
+    where, values = only.where("c.app_id", "c.card_id", "c.card_id IS NOT NULL")
     rows = conn.execute(
         "SELECT s.id, s.change_id, s.step, s.recorded_at, c.app_id, c.card_id, c.commit_id"
         f" FROM release_steps s JOIN changes c ON c.id = s.change_id{where} ORDER BY s.change_id, s.id", values)
@@ -335,8 +335,8 @@ def _went_wrong(conn: sqlite3.Connection, only: _Filter) -> Iterable[_Raw]:
         "SELECT w.id, w.app_id, found.card_id, found.at FROM automation_switches w JOIN ("
         "  SELECT w.id AS switch_id, c.card_id, s.recorded_at AS at FROM automation_switches w"
         "  JOIN changes c ON c.app_id = w.app_id JOIN release_steps s ON s.change_id = c.id AND s.id > w.after_step"
-        "  WHERE s.step = 'failed' OR (s.step IN ('rolling_back', 'rolled_back') AND NOT EXISTS"
-        "   (SELECT 1 FROM orders o WHERE o.change_id = c.id AND o.kind IN ('roll_back', 'reject')))"
+        "  WHERE c.card_id IS NOT NULL AND (s.step = 'failed' OR (s.step IN ('rolling_back', 'rolled_back') AND NOT EXISTS"
+        "   (SELECT 1 FROM orders o WHERE o.change_id = c.id AND o.kind IN ('roll_back', 'reject'))))"
         "  UNION ALL SELECT w.id, v.card_id, v.decided_at FROM automation_switches w"
         "  JOIN verdicts v ON v.id > w.after_verdict AND v.verdict = 'worse'"
         "  WHERE EXISTS (SELECT 1 FROM changes c JOIN release_steps s ON s.change_id = c.id"

@@ -7,6 +7,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
+from kazimiesh.core.changes import Subject
 from kazimiesh.core.db import transaction, utc_text
 
 READY = "change_ready"
@@ -14,6 +15,7 @@ NOT_REPAIRED = "not_repaired"
 ROLLBACK_PROPOSED = "rollback_proposed"
 CARD_PASSED = "card_passed"  # by the fixed rules, without the owner
 AUTOMATION_OFF = "automation_off"
+NOT_BUILT = "not_built"  # an idea
 
 
 class Messenger(Protocol):
@@ -27,27 +29,28 @@ class Messages:
         self._conn = conn
         self._clock = clock
 
-    def write(self, topic: str, card_id: int, event: str, code: str | None = None) -> None:
+    def write(self, topic: str, subject: Subject | int, event: str, code: str | None = None) -> None:
         """Store a message. The same topic, event and code come only once, however often written."""
         with transaction(self._conn):
-            self.add(topic, card_id, event, code)
+            self.add(topic, subject, event, code)
 
-    def add(self, topic: str, card_id: int, event: str, code: str | None = None) -> None:
+    def add(self, topic: str, subject: Subject | int, event: str, code: str | None = None) -> None:
         """The same within a transaction of the caller, so that the message comes with what it tells."""
+        subject = Subject.of(subject)
         self._conn.execute(
-            "INSERT INTO messages (topic, card_id, event, code, written_at) VALUES (?, ?, ?, ?, ?)"
+            f"INSERT INTO messages (topic, {subject.kind}_id, event, code, written_at) VALUES (?, ?, ?, ?, ?)"
             " ON CONFLICT (topic) DO NOTHING",
-            (f"{topic} {event} {code or ''}", card_id, event, code, utc_text(self._clock())))
+            (f"{topic} {event} {code or ''}", subject.id, event, code, utc_text(self._clock())))
 
     def send(self, messenger: Messenger | None, panel_url: str) -> bool:
         """Send what waits, the oldest first; False when something could not be sent.
 
         Without a messenger the panel is the only place to look, and nothing is kept for later."""
         waiting = self._conn.execute(
-            "SELECT id, card_id, event FROM messages WHERE sent_at IS NULL ORDER BY id").fetchall()
+            "SELECT id, card_id, idea_id, event FROM messages WHERE sent_at IS NULL ORDER BY id").fetchall()
         for row in waiting:
-            if messenger is not None and not messenger.event(
-                    row["event"], f"{panel_url.rstrip('/')}/cards/{row['card_id']}"):
+            page = f"cards/{row['card_id']}" if row["idea_id"] is None else f"ideas/{row['idea_id']}"
+            if messenger is not None and not messenger.event(row["event"], f"{panel_url.rstrip('/')}/{page}"):
                 return False
             with transaction(self._conn):
                 self._conn.execute(
@@ -62,6 +65,6 @@ class ChangeOwner:
         self._messages = messages
         self._change_id = change_id
 
-    def tell(self, app_id: str, card_id: int, event: str, code: str | None) -> bool:
-        self._messages.write(f"change {self._change_id}", card_id, str(event), None if code is None else str(code))
+    def tell(self, app_id: str, subject: Subject | int, event: str, code: str | None) -> bool:
+        self._messages.write(f"change {self._change_id}", subject, str(event), None if code is None else str(code))
         return True

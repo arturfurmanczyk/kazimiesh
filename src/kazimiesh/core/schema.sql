@@ -1,4 +1,4 @@
--- Schema version 6. A change here needs a script migrate_N_M.sql as well.
+-- Schema version 7. A change here needs a script migrate_N_M.sql as well.
 -- Days are ISO text, times are UTC ISO text ending in Z.
 -- The CHECK lists repeat the values of the enums in types.py.
 
@@ -185,7 +185,8 @@ CREATE TABLE changes (
     app_id TEXT NOT NULL,
     commit_id TEXT NOT NULL CHECK (length(commit_id) = 40),
     base_commit TEXT NOT NULL CHECK (length(base_commit) = 40),
-    card_id INTEGER NOT NULL REFERENCES cards (id),
+    card_id INTEGER REFERENCES cards (id),
+    idea_id INTEGER REFERENCES ideas (id), -- a row belongs to a card or to an idea, never to both
     files TEXT NOT NULL, -- JSON
     tests_passed INTEGER NOT NULL CHECK (tests_passed IN (0, 1)),
     review_passed INTEGER NOT NULL CHECK (review_passed IN (0, 1)),
@@ -197,20 +198,24 @@ CREATE TABLE changes (
     diff TEXT NOT NULL,
     review TEXT NOT NULL,
     saved_at TEXT NOT NULL CHECK (saved_at GLOB '????-??-??T??:??:??*Z' AND datetime(saved_at) IS NOT NULL),
-    UNIQUE (app_id, commit_id)
+    UNIQUE (app_id, commit_id),
+    CHECK ((card_id IS NULL) <> (idea_id IS NULL))
 ) STRICT;
 
 CREATE INDEX changes_card ON changes (card_id);
+CREATE INDEX changes_idea ON changes (idea_id);
 
 -- What the owner said after the first yes: about one commit, or (again) that the workshop is to
 -- write another fix for the card.
 CREATE TABLE orders (
     id INTEGER PRIMARY KEY,
-    card_id INTEGER NOT NULL REFERENCES cards (id),
+    card_id INTEGER REFERENCES cards (id),
+    idea_id INTEGER REFERENCES ideas (id),
     change_id INTEGER REFERENCES changes (id),
     kind TEXT NOT NULL CHECK (kind IN ('approve', 'reject', 'roll_back', 'again')),
     ordered_at TEXT NOT NULL CHECK (ordered_at GLOB '????-??-??T??:??:??*Z' AND datetime(ordered_at) IS NOT NULL),
-    CHECK ((change_id IS NULL) = (kind = 'again'))
+    CHECK ((change_id IS NULL) = (kind = 'again')),
+    CHECK ((card_id IS NULL) <> (idea_id IS NULL))
 ) STRICT;
 
 CREATE TABLE release_steps (
@@ -234,7 +239,8 @@ CREATE TABLE release_tries (
 -- The runs of the workshop. finished_at stays empty when the process died.
 CREATE TABLE repairs (
     id INTEGER PRIMARY KEY,
-    card_id INTEGER NOT NULL REFERENCES cards (id),
+    card_id INTEGER REFERENCES cards (id),
+    idea_id INTEGER REFERENCES ideas (id),
     order_id INTEGER NOT NULL, -- the order "again" that it follows, or 0
     started_at TEXT NOT NULL CHECK (started_at GLOB '????-??-??T??:??:??*Z' AND datetime(started_at) IS NOT NULL),
     finished_at TEXT CHECK (finished_at IS NULL OR (finished_at GLOB '????-??-??T??:??:??*Z' AND datetime(finished_at) IS NOT NULL)),
@@ -244,18 +250,21 @@ CREATE TABLE repairs (
     prompt_version TEXT,
     model TEXT,
     reviewer_model TEXT,
-    review_rejections INTEGER
+    review_rejections INTEGER,
+    CHECK ((card_id IS NULL) <> (idea_id IS NULL))
 ) STRICT;
 
 -- Messages to the owner, each written down before it is sent and sent until it arrives.
 CREATE TABLE messages (
     id INTEGER PRIMARY KEY,
     topic TEXT NOT NULL UNIQUE, -- the same message comes once
-    card_id INTEGER NOT NULL,
+    card_id INTEGER,
+    idea_id INTEGER REFERENCES ideas (id),
     event TEXT NOT NULL,
     code TEXT,
     written_at TEXT NOT NULL CHECK (written_at GLOB '????-??-??T??:??:??*Z' AND datetime(written_at) IS NOT NULL),
-    sent_at TEXT CHECK (sent_at IS NULL OR (sent_at GLOB '????-??-??T??:??:??*Z' AND datetime(sent_at) IS NOT NULL))
+    sent_at TEXT CHECK (sent_at IS NULL OR (sent_at GLOB '????-??-??T??:??:??*Z' AND datetime(sent_at) IS NOT NULL)),
+    CHECK ((card_id IS NULL) <> (idea_id IS NULL))
 ) STRICT;
 
 CREATE TRIGGER decisions_no_update BEFORE UPDATE ON decisions
@@ -314,19 +323,22 @@ CREATE TABLE automation_switches (
     switched_at TEXT NOT NULL CHECK (switched_at GLOB '????-??-??T??:??:??*Z' AND datetime(switched_at) IS NOT NULL)
 ) STRICT;
 
--- What the fixed rules said of a card (no change_id) or of a finished change.
+-- What the fixed rules said of a card or an idea (no change_id), or of a finished change.
 CREATE TABLE automatic_decisions (
     id INTEGER PRIMARY KEY,
     app_id TEXT NOT NULL,
-    card_id INTEGER NOT NULL REFERENCES cards (id),
+    card_id INTEGER REFERENCES cards (id),
+    idea_id INTEGER REFERENCES ideas (id),
     change_id INTEGER REFERENCES changes (id),
     result TEXT NOT NULL CHECK (result IN ('passed', 'asked')),
     rules TEXT NOT NULL, -- JSON: the name of every rule, and whether it was met
     engine_version TEXT NOT NULL,
-    decided_at TEXT NOT NULL CHECK (decided_at GLOB '????-??-??T??:??:??*Z' AND datetime(decided_at) IS NOT NULL)
+    decided_at TEXT NOT NULL CHECK (decided_at GLOB '????-??-??T??:??:??*Z' AND datetime(decided_at) IS NOT NULL),
+    CHECK ((card_id IS NULL) <> (idea_id IS NULL))
 ) STRICT;
 
 CREATE INDEX automatic_decisions_card ON automatic_decisions (card_id);
+CREATE INDEX automatic_decisions_idea ON automatic_decisions (idea_id);
 
 CREATE TRIGGER app_pauses_no_update BEFORE UPDATE ON app_pauses
 BEGIN SELECT RAISE (ABORT, 'history is append-only'); END;

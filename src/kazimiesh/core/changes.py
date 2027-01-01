@@ -9,7 +9,7 @@ from datetime import datetime
 from enum import StrEnum
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from kazimiesh.core.types import Risk
 
@@ -43,10 +43,23 @@ UNFINISHED = frozenset(
 
 
 @dataclass(frozen=True)
+class Subject:
+    """What a change, a run of the workshop or a message is about. Cards and ideas are both numbered from 1."""
+
+    kind: Literal["card", "idea"]
+    id: int
+
+    @classmethod
+    def of(cls, value: Subject | int) -> Subject:
+        """A bare number is a card: that is what all rows were before ideas were built."""
+        return value if isinstance(value, Subject) else cls("card", value)
+
+
+@dataclass(frozen=True)
 class ReadyChange:
     """A fix as it was tested and reviewed. Any other commit is a different change."""
 
-    card_id: int
+    card_id: int | None  # exactly one of this and `idea_id`
     app_id: str
     base_commit: str  # the commit the fix was written on
     commit: str  # the commit that was tested and reviewed
@@ -58,7 +71,15 @@ class ReadyChange:
     has_migration: bool  # such a change is never rolled back automatically
     risk: Risk = Risk.HIGH  # of the card, raised by code for sensitive files; only low goes out unasked
 
+    idea_id: int | None = None
+
+    @property
+    def subject(self) -> Subject:
+        return Subject("card", self.card_id) if self.idea_id is None else Subject("idea", self.idea_id)
+
     def __post_init__(self) -> None:
+        if (self.card_id is None) == (self.idea_id is None):
+            raise ValueError("a change is for a card or for an idea")
         for commit in (self.base_commit, self.commit):
             if not _COMMIT.fullmatch(commit):
                 raise ValueError("a change needs full commit ids")

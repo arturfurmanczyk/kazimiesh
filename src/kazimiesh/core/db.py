@@ -12,8 +12,8 @@ from datetime import UTC, datetime
 from importlib import resources
 from pathlib import Path
 
-SCHEMA_VERSION = 6
-CONVERTIBLE = (3, 4, 5)  # older versions that can be brought to this one
+SCHEMA_VERSION = 7
+CONVERTIBLE = (3, 4, 5, 6)  # older versions that can be brought to this one
 
 
 class DatabaseError(RuntimeError):
@@ -26,7 +26,8 @@ def connect(path: str | Path) -> sqlite3.Connection:
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA busy_timeout = 5000")
-        conn.execute("PRAGMA foreign_keys = ON")
+        # Off while a conversion builds tables anew; it cannot be switched inside the transaction.
+        conn.execute("PRAGMA foreign_keys = OFF")
         # Without this, INSERT OR REPLACE deletes a history row without firing its trigger.
         conn.execute("PRAGMA recursive_triggers = ON")
         # Checked before the journal mode is set, so that a refused file is not changed.
@@ -39,6 +40,7 @@ def connect(path: str | Path) -> sqlite3.Connection:
                 _create_schema(conn)
             elif found != SCHEMA_VERSION:
                 _convert(conn, Path(path), found)
+        conn.execute("PRAGMA foreign_keys = ON")
     except BaseException:
         conn.close()
         raise
@@ -98,6 +100,8 @@ def _convert(conn: sqlite3.Connection, path: Path, found: int) -> None:
         ) from None
     for version in range(found, SCHEMA_VERSION):
         _run_script(conn, _read_sql(f"migrate_{version}_{version + 1}.sql"))
+    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+        raise DatabaseError("the database cannot be converted: a link between its rows is broken")
     conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
 

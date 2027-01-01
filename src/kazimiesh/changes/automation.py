@@ -245,7 +245,7 @@ class Automation:
         rows = self._conn.execute(
             "SELECT s.step, s.recorded_at, EXISTS (SELECT 1 FROM verdicts v WHERE v.card_id = c.card_id AND v.verdict = 'worse') AS worse"
             " FROM changes c JOIN release_steps s ON s.id = (SELECT max(id) FROM release_steps WHERE change_id = c.id)"
-            " WHERE c.app_id = ? ORDER BY s.id DESC", (self._app.id,))
+            " WHERE c.app_id = ? AND c.card_id IS NOT NULL ORDER BY s.id DESC", (self._app.id,))
         count = 0
         for row in rows.fetchall():
             if row["step"] in UNFINISHED:
@@ -260,7 +260,7 @@ class Automation:
         owner's word, or made the numbers worse."""
         step = self._conn.execute(
             "SELECT c.card_id FROM release_steps s JOIN changes c ON c.id = s.change_id"
-            " WHERE c.app_id = ? AND s.id > ? AND (s.step = 'failed' OR (s.step IN ('rolling_back', 'rolled_back')"
+            " WHERE c.app_id = ? AND c.card_id IS NOT NULL AND s.id > ? AND (s.step = 'failed' OR (s.step IN ('rolling_back', 'rolled_back')"
             "  AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.change_id = c.id AND o.kind IN ('roll_back', 'reject'))))"
             " ORDER BY s.id LIMIT 1", (self._app.id, switch["after_step"])).fetchone()
         verdict = self._conn.execute(
@@ -275,6 +275,7 @@ class Automation:
         start, end = self._today()
         return self._conn.execute(
             "SELECT 1 FROM automatic_decisions d WHERE d.app_id = ?1 AND d.change_id != ?2 AND d.result = 'passed'"
+            " AND d.card_id IS NOT NULL"
             " AND (d.decided_at BETWEEN ?3 AND ?4 OR EXISTS (SELECT 1 FROM release_steps s WHERE s.change_id = d.change_id"
             "  AND s.step = 'deployed' AND s.recorded_at BETWEEN ?3 AND ?4))",
             (self._app.id, change_id, start, end)).fetchone() is not None
@@ -310,7 +311,8 @@ class Automation:
 
     def _newest(self) -> tuple[int, int]:
         return tuple(self._conn.execute(
-            "SELECT (SELECT coalesce(max(id), 0) FROM release_steps), (SELECT coalesce(max(id), 0) FROM verdicts)"
+            "SELECT (SELECT coalesce(max(s.id), 0) FROM release_steps s JOIN changes c ON c.id = s.change_id"
+            " WHERE c.card_id IS NOT NULL), (SELECT coalesce(max(id), 0) FROM verdicts)"
         ).fetchone())
 
     def _write_switch(self, on: bool, by: str, after_step: int, after_verdict: int, now: datetime | None = None) -> None:

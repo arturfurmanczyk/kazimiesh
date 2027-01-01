@@ -241,7 +241,7 @@ def _rollbacks(conn, every_card: list, wanted) -> int:
     """Releases taken back in the period, of cards of the chosen application and version."""
     cards = {c["id"]: c for c in every_card}
     steps = _rows(conn, "SELECT c.card_id, s.change_id, s.recorded_at FROM release_steps s"
-                        " JOIN changes c ON c.id = s.change_id WHERE s.step = 'rolled_back'")
+                        " JOIN changes c ON c.id = s.change_id WHERE s.step = 'rolled_back' AND c.card_id IS NOT NULL")
     return len({
         s["change_id"] for s in steps
         if wanted({**dict(cards[s["card_id"]]), "recorded_at": s["recorded_at"]}, "recorded_at")

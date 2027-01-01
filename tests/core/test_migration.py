@@ -7,7 +7,7 @@ from kazimiesh.core import db
 from kazimiesh.core.db import DatabaseError, connect
 
 OLD = {version: (Path(__file__).parent / "fixtures" / f"schema_v{version}.sql").read_text(encoding="utf-8")
-       for version in (3, 4, 5)}
+       for version in (3, 4, 5, 6)}
 both = pytest.mark.parametrize("version", OLD)
 TIME = "2026-01-31T02:00:00Z"
 IDEA_TABLES = ("observed_days", "observations", "ideas", "idea_decisions", "idea_verdicts")
@@ -37,7 +37,7 @@ def columns(conn):
 def test_an_old_database_is_converted_and_keeps_its_cards(tmp_path, version):
     old_database(tmp_path / "p.db", version)
     conn = connect(tmp_path / "p.db")
-    assert conn.execute("PRAGMA user_version").fetchone()[0] == 6
+    assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
     assert conn.execute("SELECT decision, note FROM decisions").fetchone()[:] == ("yes", None)
     conn.close()
 
@@ -86,7 +86,7 @@ def test_what_was_decided_cannot_be_changed(tmp_path, table):
     conn = connect(tmp_path / "p.db")
     conn.execute("INSERT INTO app_pauses VALUES (1, 'demo-shop', 1, 'owner', ?)", (TIME,))
     conn.execute("INSERT INTO automation_switches VALUES (1, 'demo-shop', 1, 'owner', 0, 0, ?)", (TIME,))
-    conn.execute("INSERT INTO automatic_decisions VALUES (1, 'demo-shop', 1, NULL, 'asked', '{}', 'v', ?)", (TIME,))
+    conn.execute("INSERT INTO automatic_decisions VALUES (1, 'demo-shop', 1, NULL, NULL, 'asked', '{}', 'v', ?)", (TIME,))
     for words in (f"UPDATE {table} SET app_id = 'x'", f"DELETE FROM {table}"):
         with pytest.raises(sqlite3.IntegrityError, match="append-only"):
             conn.execute(words)
@@ -96,7 +96,7 @@ def test_what_was_decided_cannot_be_changed(tmp_path, table):
 def test_a_copy_of_the_old_database_is_made_first(tmp_path):
     old_database(tmp_path / "p.db")
     connect(tmp_path / "p.db").close()
-    kept = tmp_path / "p.db.before-v6"
+    kept = tmp_path / "p.db.before-v7"
     copy = sqlite3.connect(kept)
     assert copy.execute("PRAGMA user_version").fetchone()[0] == 3
     assert copy.execute("SELECT count(*) FROM cards").fetchone()[0] == 1
@@ -105,10 +105,10 @@ def test_a_copy_of_the_old_database_is_made_first(tmp_path):
 
 def test_an_older_copy_is_never_overwritten(tmp_path):
     old_database(tmp_path / "p.db")
-    (tmp_path / "p.db.before-v6").write_bytes(b"precious")
+    (tmp_path / "p.db.before-v7").write_bytes(b"precious")
     connect(tmp_path / "p.db").close()
-    assert (tmp_path / "p.db.before-v6").read_bytes() == b"precious"
-    assert (tmp_path / "p.db.before-v6-2").is_file()
+    assert (tmp_path / "p.db.before-v7").read_bytes() == b"precious"
+    assert (tmp_path / "p.db.before-v7-2").is_file()
 
 
 def test_nothing_changes_when_the_copy_cannot_be_made(tmp_path, monkeypatch):

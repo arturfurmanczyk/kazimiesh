@@ -14,7 +14,7 @@ from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
 
-from kazimiesh.core.changes import UNFINISHED, Material, ReadyChange, ReleaseStep
+from kazimiesh.core.changes import UNFINISHED, Material, ReadyChange, ReleaseStep, Subject
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.types import NotAllowed, Risk
 
@@ -38,7 +38,7 @@ class ChangeView:
     change: ReadyChange
     material: Material
     saved_at: datetime
-    newest: bool  # of its card; a yes to an older one does not hold
+    newest: bool  # of its card or idea; a yes to an older one does not hold
     answer: Order | None  # the newest of approve and reject
     steps: tuple[tuple[ReleaseStep, datetime], ...]
     code: str | None  # why the last try of the release part changed nothing, or how it ended
@@ -85,7 +85,7 @@ class ChangeView:
 
     @property
     def over(self) -> bool:
-        """Whether this change can no longer solve its card, so that another may be written."""
+        """Whether this change can no longer solve its card or build its idea, so that another may be written."""
         return (not self.change.releasable or self.outdated or self.last_step == ReleaseStep.ROLLED_BACK
                 or (not self.steps and self.answer == Order.REJECT))
 
@@ -97,22 +97,23 @@ class SqliteChanges:
         self._conn = conn
 
     def save(self, change: ReadyChange, now: datetime, material: Material) -> None:
+        subject = change.subject
         values = (
-            change.app_id, change.commit, change.base_commit, change.card_id, json.dumps(change.files),
+            change.app_id, change.commit, change.base_commit, change.card_id, change.idea_id, json.dumps(change.files),
             change.tests_passed, change.review_passed, change.author_model, change.reviewer_model,
             change.has_migration, change.risk, str(material.path), material.diff, material.review,
         )
         with transaction(self._conn):
-            card = self._conn.execute("SELECT app_id FROM cards WHERE id = ?", (change.card_id,)).fetchone()
-            if card is None or card["app_id"] != change.app_id:
-                raise ValueError("the card is of another application")
-            # Two changes of one card under way would each undo the other.
-            if any(view.last_step in UNFINISHED for view in self.of_card(change.card_id)):
-                raise NotAllowed("a change of this card is going out")
+            row = self._subject_row(subject)
+            if row is None or row["app_id"] != change.app_id:
+                raise ValueError(f"the {subject.kind} is of another application")
+            # Two changes of one subject under way would each undo the other.
+            if any(view.last_step in UNFINISHED for view in self.of_subject(subject)):
+                raise NotAllowed(f"a change of this {subject.kind} is going out")
             self._conn.execute(
-                "INSERT INTO changes (app_id, commit_id, base_commit, card_id, files, tests_passed,"
+                "INSERT INTO changes (app_id, commit_id, base_commit, card_id, idea_id, files, tests_passed,"
                 " review_passed, author_model, reviewer_model, has_migration, risk, path, diff, review,"
-                " saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, utc_text(now)),
             )
 
@@ -126,14 +127,26 @@ class SqliteChanges:
 
     def of_card(self, card_id: int) -> list[ChangeView]:
         """Give the changes of a card, the newest first."""
-        rows = self._conn.execute("SELECT * FROM changes WHERE card_id = ? ORDER BY id DESC", (card_id,))
+        return self.of_subject(Subject("card", card_id))
+
+    def of_subject(self, subject: Subject) -> list[ChangeView]:
+        """Give the changes of a card or an idea, the newest first."""
+        rows = self._conn.execute(
+            f"SELECT * FROM changes WHERE {subject.kind}_id = ? ORDER BY id DESC", (subject.id,))
         return [self._view(row) for row in rows.fetchall()]
 
     def newest_of_cards(self, app_id: str) -> list[ChangeView]:
         """Give the newest change of every card of an application, the oldest card first."""
+        return self._newest_of(app_id, "card_id")
+
+    def newest_of_ideas(self, app_id: str) -> list[ChangeView]:
+        """The same for ideas."""
+        return self._newest_of(app_id, "idea_id")
+
+    def _newest_of(self, app_id: str, column: str) -> list[ChangeView]:
         rows = self._conn.execute(
-            "SELECT * FROM changes WHERE id IN (SELECT max(id) FROM changes WHERE app_id = ? GROUP BY card_id)"
-            " ORDER BY card_id", (app_id,))
+            f"SELECT * FROM changes WHERE id IN (SELECT max(id) FROM changes WHERE app_id = ? AND {column} IS NOT NULL"
+            f" GROUP BY {column}) ORDER BY {column}", (app_id,))
         return [self._view(row) for row in rows.fetchall()]
 
     def approve(self, app_id: str, commit: str, now: datetime) -> None:
@@ -149,38 +162,54 @@ class SqliteChanges:
 
     def rejected(self, app_id: str, commit: str) -> bool:
         view = self.view(app_id, commit)
-        return view is not None and view.answer == Order.REJECT
+        if view is None:
+            return False
+        # A no to an idea holds also for a change that the workshop saved after it.
+        return view.answer == Order.REJECT or self._refused(view.change.subject)
 
     def ask_rollback(self, app_id: str, commit: str, now: datetime) -> None:
         with transaction(self._conn):
             view = self.view(app_id, commit)
             if view is None or not view.can_roll_back:
                 raise NotAllowed("this change is not released")
-            self._order(view.change.card_id, view.id, Order.ROLL_BACK, now)
+            self._order(view.change.subject, view.id, Order.ROLL_BACK, now)
 
-    def ask_again(self, card_id: int, now: datetime) -> None:
-        """Let the workshop write another fix for a card."""
+    def ask_again(self, subject: Subject | int, now: datetime) -> None:
+        """Let the workshop write another change for a card or an idea."""
+        subject = Subject.of(subject)
         with transaction(self._conn):
-            card = self._conn.execute("SELECT * FROM cards WHERE id = ?", (card_id,)).fetchone()
-            if card is None or not _open_for_repair(card):
-                raise NotAllowed("this card is not in repair")
-            newest = next(iter(self.of_card(card_id)), None)
-            last = self.last_repair(card_id)
-            if last is None or last["finished_at"] is None or last["order_id"] != self.last_again(card_id):
+            if not self._takes_change(subject):
+                raise NotAllowed("this card is not in repair" if subject.kind == "card" else "this idea is not built")
+            newest = next(iter(self.of_subject(subject)), None)
+            last = self.last_repair(subject)
+            if last is None or last["finished_at"] is None or last["order_id"] != self.last_again(subject):
                 raise NotAllowed("the workshop has not finished")
             if newest is not None and not newest.over and last["reason"] == "ready":
                 raise NotAllowed("the last change is still open")
-            self._order(card_id, None, Order.AGAIN, now)
+            self._order(subject, None, Order.AGAIN, now)
 
-    def last_again(self, card_id: int) -> int:
+    def last_again(self, subject: Subject | int) -> int:
         """The number of the newest order for another fix, or 0."""
+        subject = Subject.of(subject)
         return self._conn.execute(
-            "SELECT coalesce(max(id), 0) FROM orders WHERE card_id = ? AND kind = 'again'", (card_id,)
+            f"SELECT coalesce(max(id), 0) FROM orders WHERE {subject.kind}_id = ? AND kind = 'again'", (subject.id,)
         ).fetchone()[0]
 
-    def last_repair(self, card_id: int) -> sqlite3.Row | None:
+    def last_repair(self, subject: Subject | int) -> sqlite3.Row | None:
+        subject = Subject.of(subject)
         return self._conn.execute(
-            "SELECT * FROM repairs WHERE card_id = ? ORDER BY id DESC LIMIT 1", (card_id,)).fetchone()
+            f"SELECT * FROM repairs WHERE {subject.kind}_id = ? ORDER BY id DESC LIMIT 1", (subject.id,)).fetchone()
+
+    def refuse(self, subject: Subject, now: datetime) -> None:
+        """Take the owner's no to an idea to its newest change. Within a transaction of the caller, so that
+        the idea and the change do not disagree."""
+        views = self.of_subject(subject)
+        # From the deploy on only taking back helps.
+        if any(view.last_step in (ReleaseStep.DEPLOYED, ReleaseStep.HEALTHY, ReleaseStep.ROLLING_BACK)
+               for view in views):
+            raise NotAllowed("this change is released: take it back instead")
+        if views and views[0].answer != Order.REJECT and (not views[0].steps or views[0].under_way):
+            self._order(subject, views[0].id, Order.REJECT, now)
 
     def record_step(self, app_id: str, commit: str, step: ReleaseStep, now: datetime) -> None:
         with transaction(self._conn):
@@ -189,7 +218,7 @@ class SqliteChanges:
                 raise ValueError("this change is not known")
             # Asked again under the lock: the owner may have said no since the release was judged.
             if ((not view.steps or step == ReleaseStep.DEPLOYED)
-                    and (view.answer == Order.REJECT or not view.newest)):
+                    and (self.rejected(app_id, commit) or not view.newest)):
                 raise NotAllowed("this change is no longer wanted")
             self._conn.execute("INSERT INTO release_steps (change_id, step, recorded_at) VALUES (?, ?, ?)",
                                (view.id, step, utc_text(now)))
@@ -231,14 +260,27 @@ class SqliteChanges:
             view = self.view(app_id, commit)
             if view is None or not view.decidable or view.answer == Order.REJECT:
                 raise NotAllowed("this change takes no decision")
-            card = self._conn.execute("SELECT * FROM cards WHERE id = ?", (view.change.card_id,)).fetchone()
-            if not _open_for_repair(card):
-                raise NotAllowed("this card is not in repair")
-            self._order(view.change.card_id, view.id, order, now)
+            subject = view.change.subject
+            if not self._takes_change(subject):
+                raise NotAllowed("this card is not in repair" if subject.kind == "card" else "this idea is not built")
+            self._order(subject, view.id, order, now)
 
-    def _order(self, card_id: int, change_id: int | None, order: Order, now: datetime) -> None:
-        self._conn.execute("INSERT INTO orders (card_id, change_id, kind, ordered_at) VALUES (?, ?, ?, ?)",
-                           (card_id, change_id, order, utc_text(now)))
+    def _order(self, subject: Subject, change_id: int | None, order: Order, now: datetime) -> None:
+        self._conn.execute(f"INSERT INTO orders ({subject.kind}_id, change_id, kind, ordered_at) VALUES (?, ?, ?, ?)",
+                           (subject.id, change_id, order, utc_text(now)))
+
+    def _subject_row(self, subject: Subject) -> sqlite3.Row | None:
+        return self._conn.execute(f"SELECT * FROM {subject.kind}s WHERE id = ?", (subject.id,)).fetchone()
+
+    def _takes_change(self, subject: Subject) -> bool:
+        """Whether the card or idea waits for its change, and none was released by hand."""
+        row = self._subject_row(subject)
+        wanted = "in_repair" if subject.kind == "card" else "building"
+        return (row is not None and row["status"] == wanted and row["release_version"] is None
+                and row["release_day"] is None)
+
+    def _refused(self, subject: Subject) -> bool:
+        return subject.kind == "idea" and self._subject_row(subject)["status"] == "rejected"
 
     def _row(self, app_id: str, commit: str) -> sqlite3.Row | None:
         return self._conn.execute(
@@ -251,8 +293,9 @@ class SqliteChanges:
             "SELECT id, kind FROM orders WHERE change_id = ? ORDER BY id", (row["id"],)).fetchall()
         tried = self._conn.execute(
             "SELECT code, last_order FROM release_tries WHERE change_id = ?", (row["id"],)).fetchone()
+        column = "card_id" if row["idea_id"] is None else "idea_id"
         newest = self._conn.execute(
-            "SELECT max(id) FROM changes WHERE card_id = ?", (row["card_id"],)).fetchone()[0]
+            f"SELECT max(id) FROM changes WHERE {column} = ?", (row[column],)).fetchone()[0]
         answers = [order["kind"] for order in orders if order["kind"] in (Order.APPROVE, Order.REJECT)]
         asked = [order["id"] for order in orders if order["kind"] == Order.ROLL_BACK]
         return ChangeView(
@@ -268,14 +311,9 @@ class SqliteChanges:
         )
 
 
-def _open_for_repair(card: sqlite3.Row) -> bool:
-    """Whether the card waits for a fix, and none was released by hand."""
-    return card["status"] == "in_repair" and card["release_version"] is None and card["release_day"] is None
-
-
 def _change(row: sqlite3.Row) -> ReadyChange:
     return ReadyChange(
-        card_id=row["card_id"], app_id=row["app_id"], base_commit=row["base_commit"], commit=row["commit_id"],
+        card_id=row["card_id"], idea_id=row["idea_id"], app_id=row["app_id"], base_commit=row["base_commit"], commit=row["commit_id"],
         files=tuple(json.loads(row["files"])), tests_passed=bool(row["tests_passed"]),
         review_passed=bool(row["review_passed"]), author_model=row["author_model"],
         reviewer_model=row["reviewer_model"], has_migration=bool(row["has_migration"]), risk=Risk(row["risk"]),

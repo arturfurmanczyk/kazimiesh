@@ -16,7 +16,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Protocol
 
-from kazimiesh.core.changes import ChangeStore, ReadyChange, ReleaseStep as Step
+from kazimiesh.core.changes import ChangeStore, ReadyChange, ReleaseStep as Step, Subject
 from kazimiesh.core.settings import AppSettings
 from kazimiesh.core.types import Verdict
 from kazimiesh.release.connector import ConnectorError, Health, NotNow
@@ -53,7 +53,7 @@ class Event(StrEnum):  # the texts are in notify/telegram.py
 
 
 class Owner(Protocol):
-    def tell(self, app_id: str, card_id: int, event: Event, code: Code | None) -> bool:
+    def tell(self, app_id: str, subject: Subject, event: Event, code: Code | None) -> bool:
         """Store the message, to be sent until it arrives, and say whether it was stored.
 
         Nobody asks again later, so sending it directly is not enough. The same message may come
@@ -365,7 +365,7 @@ class Releases:
     def _tell(self, change: ReadyChange, event: Event, code: Code | None) -> bool:
         log.warning("release_event app=%s event=%s code=%s", change.app_id, event, code)
         try:
-            return self._owner.tell(change.app_id, change.card_id, event, code)
+            return self._owner.tell(change.app_id, change.subject, event, code)
         except Exception as error:  # a message must not stop a rollback
             log.warning("owner_not_told code=%s", type(error).__name__)
             return False
