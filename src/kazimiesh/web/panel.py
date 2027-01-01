@@ -357,7 +357,7 @@ class Panel:
 
     def refused_lines(self, language: str, refused: dict[str, int]) -> list[str]:
         """Why some counts of steps and buttons of a download were not kept."""
-        known = ("unknown_name", "no_profile", "too_many_observations")
+        known = ("unknown_name", "no_profile", "too_many_observations", "not_kept_yet")
         lines = [text(language, f"project.refused_{code}", count=refused[code]) for code in known if code in refused]
         # The same two as in signals/collect.py: they take nothing away from the days of the export.
         if skipped := sum(refused.get(code, 0) for code in _SKIPPED):

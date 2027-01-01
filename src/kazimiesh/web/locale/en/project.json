@@ -145,6 +145,7 @@
   "project.col_attempts": "Fix attempts",
   "project.not_collected": "This part has no export, so nothing is downloaded from it.",
   "project.refused_unknown_name": "Some step and button counts were not kept ({count}): the profile does not know their names. A renamed button or step can look unused until the profile is corrected.",
+  "project.refused_not_kept_yet": "Results of automatic checks were not kept ({count}): Kazimiesh does not keep them yet.",
   "project.refused_no_profile": "Counts of steps and buttons were not kept ({count}): this project has no profile.",
   "project.refused_too_many_observations": "Too many step and button counts ({count}), so none of this download were kept.",
   "project.refused_skipped": "Some rows of steps and buttons were skipped ({count}): they were repeated or from outside the period.",

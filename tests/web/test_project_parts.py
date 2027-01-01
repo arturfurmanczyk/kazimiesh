@@ -126,6 +126,7 @@ def test_observations_older_than_four_weeks_are_not_seen(tmp_path):
     ('{"too_many_observations": 6000}', ["6000", "Too many"]),
     ('{"bad_value": 1, "duplicate": 2}', ["broken (1, bad_value)", "skipped (2)"]),
     ('{"a_code_of_tomorrow": 4}', ["4", "a_code_of_tomorrow"]),
+    ('{"not_kept_yet": 3}', ["3", "does not keep them yet"]),
 ])
 def test_refused_observations_are_told_with_their_reason(tmp_path, value, words):
     screen = shop(tmp_path)

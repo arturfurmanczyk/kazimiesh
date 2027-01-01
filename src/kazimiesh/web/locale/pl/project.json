@@ -145,6 +145,7 @@
   "project.col_attempts": "Próby poprawki",
   "project.not_collected": "Ta część nie ma eksportu, więc niczego się z niej nie pobiera.",
   "project.refused_unknown_name": "Część liczników kroków i przycisków nie została zapisana ({count}): profil nie zna ich nazw. Przycisk albo krok po zmianie nazwy może wyglądać na nieużywany, dopóki profil nie zostanie poprawiony.",
+  "project.refused_not_kept_yet": "Wyniki automatycznych sprawdzeń nie zostały zapisane ({count}): Kazimiesh jeszcze ich nie przechowuje.",
   "project.refused_no_profile": "Liczniki kroków i przycisków nie zostały zapisane ({count}): ten projekt nie ma profilu.",
   "project.refused_too_many_observations": "Za dużo liczników kroków i przycisków ({count}), więc z tego pobrania nie zapisano żadnego.",
   "project.refused_skipped": "Część wierszy o krokach i przyciskach została pominięta ({count}): powtarzały się albo były spoza okresu.",

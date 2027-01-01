@@ -46,10 +46,14 @@ def test_names_outside_the_profile_are_refused_and_counted():
 @pytest.mark.parametrize("row", [
     step("read", "home"), action("subscribe"), action("buy-now"), metric("other"), metric("load-time", "cart"),
     Observation(ObservationKind.FEEDBACK_COUNT, D1, "complaint", count=1),
-    CHECK,  # no profile names the checks of a robot yet
 ])
 def test_what_belongs_elsewhere_or_nowhere_is_refused(row):
     assert accept("demo-shop", PROFILE, [row]) == ([], {"unknown_name": 1})
+
+
+def test_the_checks_of_a_robot_are_refused_under_a_reason_of_their_own():
+    # No profile names them yet, and that says nothing about a renamed button or step.
+    assert accept("demo-shop", PROFILE, [CHECK]) == ([], {"not_kept_yet": 1})
 
 
 def test_without_a_profile_nothing_is_kept():

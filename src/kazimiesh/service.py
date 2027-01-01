@@ -96,6 +96,28 @@ def database_path(env: Mapping[str, str]) -> Path:
     return Path(env.get("KAZIMIESH_DATABASE") or "/data/kazimiesh.db")
 
 
+def _profiles(folder: Path) -> dict[str, str]:
+    """The text of each profile, by the id of its project.
+
+    A profile can only make the rules stricter, so one that is passed over in silence loses them:
+    only a folder that is not there means that there are none."""
+    unread = ConfigError("KAZIMIESH_SETTINGS: a profile beside the settings file cannot be read")
+    try:
+        names = sorted(os.listdir(folder))
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        raise unread from None
+    misnamed = next((name for name in names if name.lower().endswith(".yml")), None)
+    if misnamed is not None:
+        raise ConfigError(f"KAZIMIESH_SETTINGS: profiles/{misnamed}: the name of a profile has to end in .yaml")
+    try:
+        return {name.removesuffix(".yaml"): (folder / name).read_text(encoding="utf-8")
+                for name in names if name.endswith(".yaml")}
+    except (OSError, UnicodeDecodeError):
+        raise unread from None
+
+
 def load_config(env: Mapping[str, str]) -> Config:
     """Read the settings file and the profiles beside it, and make the code paths absolute."""
     path = Path(env.get("KAZIMIESH_SETTINGS") or "/config/settings.yaml").absolute()
@@ -103,12 +125,7 @@ def load_config(env: Mapping[str, str]) -> Config:
         settings = load_settings(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         raise ConfigError("KAZIMIESH_SETTINGS: the settings file cannot be read") from None
-    try:  # no folder gives no files
-        profiles = {file.stem: file.read_text(encoding="utf-8")
-                    for file in sorted((path.parent / "profiles").glob("*.yaml"))}
-    except (OSError, UnicodeDecodeError):
-        raise ConfigError("KAZIMIESH_SETTINGS: a profile beside the settings file cannot be read") from None
-    settings = with_profiles(settings, profiles)
+    settings = with_profiles(settings, _profiles(path.parent / "profiles"))
     apps = tuple(
         replace(app, code_path=str(
             code_folder() if app.own else database_path(env).absolute().parent / "code" / app.id if app.code_remote
