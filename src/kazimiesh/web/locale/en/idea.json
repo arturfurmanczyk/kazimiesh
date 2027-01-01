@@ -105,6 +105,7 @@
   "idea.hidden_until": "Set aside until {day}.",
   "idea.decided": "Saved your decision.",
   "idea.stale": "This page was old: the idea has changed since it was opened. Nothing was changed.",
+  "idea.card_arrived": "The model has written a card meanwhile. It is shown above, and what you typed is still in the form. Saving again replaces the card of the model with what the form holds.",
   "idea.file": "The file for Claude Code",
   "idea.file_talk": "Open it in Claude Code in the folder of the project and talk the idea over.",
   "idea.file_build": "Give it to Claude Code in the folder of the project. It orders the change.",

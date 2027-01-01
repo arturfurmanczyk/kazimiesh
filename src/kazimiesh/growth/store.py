@@ -91,17 +91,22 @@ class SqliteIdeas:
         """Keep the card the model wrote; the owner has not looked at it yet."""
         return self._card(idea_id, draft, IdeaStatus.DRAFT, (IdeaStatus.WAITING,))
 
-    def publish(self, idea_id: int, draft: IdeaDraft) -> Idea:
-        """Keep the card as the owner has it, whether the model wrote one or not."""
-        return self._card(idea_id, draft, IdeaStatus.OPEN, (IdeaStatus.WAITING, IdeaStatus.DRAFT))
+    def publish(self, idea_id: int, draft: IdeaDraft, *, shown: IdeaStatus | None = None) -> Idea:
+        """Keep the card as the owner has it, whether the model wrote one or not. `shown` as in `decide`."""
+        return self._card(idea_id, draft, IdeaStatus.OPEN, (IdeaStatus.WAITING, IdeaStatus.DRAFT), shown)
 
-    def _card(self, idea_id: int, draft: IdeaDraft, target: IdeaStatus, sources: tuple[IdeaStatus, ...]) -> Idea:
+    def _card(
+        self, idea_id: int, draft: IdeaDraft, target: IdeaStatus, sources: tuple[IdeaStatus, ...],
+        shown: IdeaStatus | None = None,
+    ) -> Idea:
         with transaction(self._conn):
             idea = self._idea(idea_id)
             status = idea.status
             # The table of moves also leads from `later` to `open`, and that is not a new card.
             if status not in sources:
                 raise NotAllowed("this idea has its card")
+            if shown is not None and shown != status:
+                raise NotAllowed("the idea has changed since the form was drawn")
             # Another process may have drafted since the caller read the idea. What it found stays.
             if idea.draft is not None:
                 draft = replace(draft, risk=max(draft.risk, idea.draft.risk, key=_RISKS.index),

@@ -1,4 +1,6 @@
+import html
 import re
+from dataclasses import replace
 from datetime import UTC, datetime, time, timedelta
 
 import pytest
@@ -8,6 +10,7 @@ from projects_helpers import Screen
 from web_helpers import BASE
 
 from kazimiesh.core.types import Risk, Verdict
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import ChangeKind, IdeaDecision, MeasureKind, Size
 
 
@@ -588,3 +591,53 @@ def test_a_release_given_by_day_does_not_name_its_own_version_as_another(panel):
     part = panel.text(f"/ideas/{idea_id}")
     part = part[part.index("Other releases of that time"):]
     assert "2.1.0" in part and "2.0.0" not in part
+
+
+def test_a_card_that_arrived_while_the_owner_typed_is_shown_before_theirs_is_saved(panel):
+    idea_id = panel.waiting()
+    assert 'name="shown" value="waiting"' in panel.page(f"/ideas/{idea_id}")
+    panel.ideas.save_draft(idea_id, draft(proposal="The proposal of the model."))
+    typed = panel.card_fields(proposal="What I typed.", seen="", shown="waiting")
+    answer = panel.post(f"/ideas/{idea_id}/publish", **typed)
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert panel.ideas.get(idea_id).draft.proposal == "The proposal of the model."
+    page = html.unescape(answer.text)
+    assert "The proposal of the model." in page and "What I typed." in page
+    assert 'name="shown" value="draft"' in answer.text
+    # Only what was typed is kept: a field left empty must not wipe what the model has just written.
+    assert re.search(r'<textarea id="f-seen"[^>]*>\n(.*?)</textarea>', answer.text, re.S).group(1) == draft().seen
+    assert re.search(r'<option value="step_share:buy:product:order" selected', answer.text)
+    assert panel.post(f"/ideas/{idea_id}/publish", **{**typed, "shown": "draft"}).status_code == 303
+    assert panel.ideas.get(idea_id).draft.proposal == "What I typed."
+
+
+def test_a_draft_that_lands_while_the_card_is_being_saved_is_not_overwritten(panel, monkeypatch):
+    idea_id = panel.waiting()
+    real = SqliteIdeas.publish
+
+    def publish(self, number, card, **kwargs):
+        self.save_draft(number, draft(proposal="The proposal of the model."))
+        return real(self, number, card, **kwargs)
+
+    monkeypatch.setattr(SqliteIdeas, "publish", publish)
+    answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="What I typed.", shown="waiting"))
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert "What I typed." in answer.text
+
+
+def test_a_card_form_without_the_state_it_was_drawn_from_is_refused(panel):
+    idea_id = panel.waiting()
+    for shown in ("", "nonsense"):
+        answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(shown=shown))
+        assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.WAITING
+
+
+def test_the_file_of_the_panel_names_the_paths_of_the_settings(tmp_path):
+    base = configured()
+    shop = replace(base.apps[0], sensitive_paths=("shop/admin*",), closed_paths=("shop/billing/*",))
+    panel = Screen(tmp_path, replace(base, apps=(shop, *base.apps[1:])), ideas=True).sign_in()
+    idea_id = panel.ideas.create("demo-shop", "Show example searches.", panel.clock()).id
+    panel.ideas.publish(idea_id, draft())
+    panel.ideas.decide(idea_id, IdeaDecision.TALK, panel.clock())
+    brief = panel.page(f"/ideas/{idea_id}/brief.md")
+    assert "shop/admin*" in brief and "shop/billing/*" in brief

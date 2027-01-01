@@ -32,7 +32,7 @@
 
 {% macro card_form() %}
 <form method="post" action="/ideas/{{ idea.id }}/publish">
-  {{ token() }}
+  {{ token() }}{{ drawn_from(idea.status) }}
   {{ field("proposal", t("idea.proposal"), 4) }}
   {{ field("seen", t("idea.seen")) }}
   {{ field("serves", t("idea.serves"), 2) }}

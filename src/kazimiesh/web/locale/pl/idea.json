@@ -105,6 +105,7 @@
   "idea.hidden_until": "Odłożony do {day}.",
   "idea.decided": "Zapisano Twoją decyzję.",
   "idea.stale": "Ta strona była nieaktualna: pomysł zmienił się od jej otwarcia. Nic nie zmieniono.",
+  "idea.card_arrived": "W międzyczasie model napisał kartę. Widać ją wyżej, a wpisany tekst został w formularzu. Ponowne zapisanie zastąpi kartę modelu tym, co jest w formularzu.",
   "idea.file": "Plik dla Claude Code",
   "idea.file_talk": "Otwórz go w Claude Code w folderze projektu i omów pomysł.",
   "idea.file_build": "Daj go Claude Code w folderze projektu. To zlecenie budowy.",

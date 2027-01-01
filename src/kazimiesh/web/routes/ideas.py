@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import date, timedelta
 
 from fastapi import FastAPI, Request
@@ -292,7 +293,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         idea = find(idea_id)
         if idea.draft is None or idea.status not in _WITH_FILE:
             raise Refused(404, "idea.no_file")
-        order = render(idea, profile_of(idea), idea.draft.language)
+        order = render(idea, profile_of(idea), idea.draft.language, app=panel.projects.app(idea.app_id))
         if panel.config.demo:
             order = f"> {DEMO_MARK}\n\n{order}"
         return Response(order, media_type="text/markdown",
@@ -343,16 +344,29 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             return answer
         if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
             return stale(request, idea.id)
+        kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
+        if form.get("shown") != idea.status:
+            return overtaken(request, idea.id, form.get("shown"), kept)
         try:
             card = card_of(idea, form, panel.language_of(request))
         except _Wrong as error:
-            kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
             return page(request, idea, 400, wrong=str(error), written=kept)
         try:
-            panel.ideas.publish(idea.id, card)
+            panel.ideas.publish(idea.id, card, shown=idea.status)
         except NotAllowed:
-            return stale(request, idea.id)
+            return overtaken(request, idea.id, form.get("shown"), kept)
         return done(session, idea, "idea.card_saved")
+
+    def overtaken(request: Request, idea_id: int, shown: str | None, kept: Mapping[str, str]) -> Response:
+        """Refuse a card form drawn from a state that has passed, and keep what was typed into it."""
+        idea = panel.ideas.get(idea_id)
+        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
+            return stale(request, idea_id)
+        # Only what was typed: a field left as the empty form had it must not wipe the card of the model.
+        blank = form_values(panel.language_of(request), replace(idea, draft=None))
+        typed = {name: value for name, value in kept.items() if value and value != blank[name]}
+        arrived = shown == IdeaStatus.WAITING and idea.status == IdeaStatus.DRAFT
+        return page(request, idea, 409, wrong="idea.card_arrived" if arrived else "idea.stale", written=typed)
 
     @app.post("/ideas/{idea_id}/decide")
     async def decide(request: Request, idea_id: str):

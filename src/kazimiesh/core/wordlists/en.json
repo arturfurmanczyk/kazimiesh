@@ -78,6 +78,7 @@
   "idea.target.metric.higher": "The measure named below, the middle value of the days: {value} or more, judged {days} days or more after the release.",
   "idea.counter": "A new function has to count its own use: every use, and whether it succeeded, under the name above, in the export of the application.",
   "idea.sensitive": "Sensitive paths: ask the owner before you change them",
+  "idea.closed": "Closed paths: do not change them",
   "idea.questions": "Questions to answer in the talk",
   "idea.question.why": "What makes people stop or ask for this, and how do we know?",
   "idea.question.cheaper": "Is there a cheaper way to learn whether it helps, before it is built?",

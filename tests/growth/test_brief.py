@@ -128,3 +128,13 @@ def test_there_is_no_file_before_a_yes_or_a_talk(status):
 def test_there_is_no_file_without_a_card():
     with pytest.raises(NotAllowed):
         render(replace(idea(), draft=None), PROFILE, "en")
+
+
+def test_the_file_lists_the_sensitive_and_closed_paths_of_the_settings_too():
+    app = replace(SETTINGS.apps[0], sensitive_paths=("shop/admin*", "shop/coupons.py"), closed_paths=("shop/billing/*",))
+    brief = render(idea(), PROFILE, "en", app=app)
+    assert "shop/admin*" in brief and "shop/billing/*" in brief and brief.count("shop/coupons.py") == 1
+    assert "shop/admin*" not in outside_blocks(brief) and "shop/billing/*" not in outside_blocks(brief)
+    assert "Closed paths" in brief
+    without_profile = render(idea(), None, "pl", app=app)
+    assert "shop/admin*" in without_profile and "shop/billing/*" in without_profile
