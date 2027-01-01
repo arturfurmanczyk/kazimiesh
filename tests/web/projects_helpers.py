@@ -16,6 +16,7 @@ from kazimiesh.core.db import connect, utc_text
 from kazimiesh.core.export import parse_export
 from kazimiesh.core.settings import AppSettings, Settings, Source, WorkshopSettings
 from kazimiesh.core.types import Decision
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.demo.world import calls, export
 from kazimiesh.signals.queue import SqliteQueue
 from kazimiesh.signals.store import SqliteSignals
@@ -43,7 +44,7 @@ def settings(**more):
 
 
 class Screen:
-    def __init__(self, tmp_path, configured=None):
+    def __init__(self, tmp_path, configured=None, *, ideas=False):
         self.settings = configured or settings()
         connect(tmp_path / "p.db").close()  # makes the schema
         # The test client runs the panel in a thread of its own.
@@ -54,10 +55,11 @@ class Screen:
         self.queue = SqliteQueue(self.conn, self.settings)
         self.cards = SqliteCards(self.conn, self.queue, self.settings)
         self.signals = SqliteSignals(self.conn)
+        self.ideas = SqliteIdeas(self.conn, self.settings) if ideas else None
         app = create_app(
             self.cards, WebConfig(password_hash=HASH, public_url=BASE), self.clock,
             problem_of=partial(load_problem, self.conn), desk=ChangeDesk(self.conn, self.settings),
-            projects=Projects(self.conn, self.settings),
+            projects=Projects(self.conn, self.settings), ideas=self.ideas,
         )
         self.client = TestClient(app, base_url=BASE, follow_redirects=False)
 

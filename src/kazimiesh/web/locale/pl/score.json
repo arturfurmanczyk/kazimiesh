@@ -80,5 +80,6 @@
   "score.card_costs": "Karta kosztuje średnio {amount} USD.",
   "score.help_costs": "Poprawka, która pomogła, kosztuje {amount} USD.",
   "score.without_card": "Diagnozy bez karty: {count}.",
-  "score.ready": "Gotowe zmiany"
+  "score.ready": "Gotowe zmiany",
+  "stats.cost_ideas": "W tym wydane na pomysły"
 }

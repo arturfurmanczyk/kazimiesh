@@ -29,7 +29,8 @@ _APP = r"[a-z][a-z0-9-]{0,39}"
 _BEFORE = r"before=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}%3A[0-9]{2}%3A[0-9]{2}Z~[0-9]{2}~[0-9]{1,18}"
 _LOCAL_PATH = re.compile(
     rf"/|/analytics|/history(\?(app={_APP}(&{_BEFORE})?|{_BEFORE}))?|/cards/[0-9]{{1,18}}(/changes/[0-9a-f]{{40}})?"
-    rf"|/projects/{_APP}(/(problems|costs|settings|history(\?{_BEFORE})?))?"
+    rf"|/projects/{_APP}(/(ideas|problems|costs|settings|history(\?{_BEFORE})?))?"
+    r"|/ideas/[0-9]{1,18}"
 )
 
 
@@ -146,12 +147,12 @@ def local_path(path: str | None) -> str:
     return path if path and _LOCAL_PATH.fullmatch(path) else "/"
 
 
-async def checked_form(request: Request, *tokens: str | None) -> dict[str, str]:
+async def checked_form(request: Request, *tokens: str | None, limit: int = MAX_FORM_BYTES) -> dict[str, str]:
     """Read a form of limited size and refuse it unless it carries one of the CSRF `tokens`."""
     body = b""
     async for chunk in request.stream():
         body += chunk
-        if len(body) > MAX_FORM_BYTES:
+        if len(body) > limit:
             raise Refused(413, "error.too_large")
     try:
         fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True, max_num_fields=20)

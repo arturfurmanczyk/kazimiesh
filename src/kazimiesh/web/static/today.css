@@ -30,6 +30,11 @@
 /* A panel without applications keeps the place that the menu leads to, but draws no empty table. */
 .area-today .apps:not(:has(li)) { border: 0; }
 .area-today .trend > small { display: none; }
+/* The parts of one project stand under its name, and the next project begins with a stronger line. */
+.area-today .apps > li.group { display: block; padding-block: .6rem .25rem; background: none; }
+.area-today .apps > li.group h3 { margin: 0; }
+.area-today .apps > li.part { box-shadow: inset .25rem 0 0 var(--line); }
+.area-today .apps > li.after-group { border-top: 2px solid var(--field); }
 .area-today .apps .count { font-size: .875rem; white-space: nowrap; }
 .area-today .apps .failed, .area-today .rows .reminder { color: var(--bad); }
 .area-today .apps .version { white-space: nowrap; }

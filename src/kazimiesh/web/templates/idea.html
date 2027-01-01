@@ -1,0 +1,242 @@
+{% extends "base.html" %}
+{% import "parts.html" as ui with context %}
+{% block title %}{{ heading }}{% endblock %}
+{# The layout of a card, with a few styles of its own. #}
+{% block width %}area-idea{% endblock %}
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro drawn_from(value) %}<input type="hidden" name="shown" value="{{ value }}">{% endmacro %}
+{% macro decision(text, value, main=false) %}<form method="post" action="/ideas/{{ idea.id }}/decide">{{ token() }}{{ drawn_from(idea.status) }}{{ ui.button(text, "decision", value, main=main) }}</form>{% endmacro %}
+{% macro refusal(label, summary) %}
+<details{% if written and written.note is defined %} open{% endif %}>
+  <summary>{{ summary }}</summary>
+  <form method="post" action="/ideas/{{ idea.id }}/decide">
+    {{ token() }}{{ drawn_from(idea.status) }}
+    <fieldset>
+      <legend>{{ t("idea.why_no") }}</legend>
+      {% for reason in reasons %}
+      <label class="choice"><input type="radio" name="reason" value="{{ reason }}" required> {{ t("idea.reason." ~ reason) }}</label>
+      {% endfor %}
+    </fieldset>
+    <label for="no-note">{{ t("note.label") }}</label>
+    <textarea id="no-note" name="note" maxlength="{{ note_limit }}" rows="2">
+{{ written.note if written and written.note is defined }}</textarea>
+    <button class="stop" name="decision" value="no">{{ label }}</button>
+  </form>
+</details>
+{% endmacro %}
+{% macro field(name, label, rows=3) %}
+<label for="f-{{ name }}">{{ label }}</label>
+<textarea id="f-{{ name }}" name="{{ name }}" rows="{{ rows }}" maxlength="{{ field_limit }}">
+{{ values[name] }}</textarea>
+{% endmacro %}
+
+{% macro card_form() %}
+<form method="post" action="/ideas/{{ idea.id }}/publish">
+  {{ token() }}
+  {{ field("proposal", t("idea.proposal"), 4) }}
+  {{ field("seen", t("idea.seen")) }}
+  {{ field("serves", t("idea.serves"), 2) }}
+  {{ field("alternative", t("idea.alternative"), 2) }}
+  {{ field("why_unsure", t("idea.why_unsure"), 2) }}
+  <label for="f-change">{{ t("idea.change") }}</label>
+  <select id="f-change" name="change">
+    {% for change in changes %}<option value="{{ change }}"{% if values.change == change %} selected{% endif %}>{{ t("idea.change." ~ change) }}</option>{% endfor %}
+  </select>
+  <label for="f-confidence">{{ t("idea.confidence") }}</label>
+  <select id="f-confidence" name="confidence">
+    {% for level in confidences %}<option value="{{ level }}"{% if values.confidence == level %} selected{% endif %}>{{ t("confidence." ~ level) }}</option>{% endfor %}
+  </select>
+  <label for="f-measure">{{ t("idea.measure") }}</label>
+  <select id="f-measure" name="measure">
+    <option value="none"{% if values.measure == "none" %} selected{% endif %}>{{ t("idea.option.none") }}</option>
+    {% for id, name in measures %}<option value="{{ id }}"{% if values.measure == id %} selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <label for="f-target">{{ t("idea.target") }}</label>
+  <input id="f-target" name="target" value="{{ values.target }}" inputmode="decimal" autocomplete="off">
+  <small>{{ t("idea.size_note") }}</small>
+  {{ ui.button(t("idea.save_card"), main=true) }}
+</form>
+{% endmacro %}
+
+{% set beside %}
+{% if idea.status == "waiting" %}
+{% call ui.sheet() %}
+  {% if failure %}
+  <p class="alert">{{ t("idea.failed") }} {{ failure }}</p>
+  <form method="post" action="/ideas/{{ idea.id }}/again">{{ token() }}{{ ui.button(t("idea.again")) }}</form>
+  {% else %}
+  <p>{{ t("idea.waits_model") }}</p>
+  {% endif %}
+  {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
+{% endcall %}
+{% elif idea.status == "draft" %}
+{% call ui.sheet() %}
+  {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
+{% endcall %}
+{% elif idea.status == "open" %}
+{% call ui.sheet(turn=true) %}
+  <div class="asked" id="decision">
+    <h2>{{ t("idea.decide") }}</h2>
+    {% if large %}<small>{{ t("idea.large_hint") }}</small>
+    {% else %}<small><strong>{{ t("idea.yes") }}:</strong> {{ t("idea.yes_hint") }}</small>{% endif %}
+    <small><strong>{{ t("idea.talk") }}:</strong> {{ t("idea.talk_hint") }}</small>
+    <small><strong>{{ t("idea.later") }}:</strong> {{ t("idea.later_hint") }}</small>
+  </div>
+  <div class="acts">
+    {% if not large %}{{ decision(t("idea.yes"), "yes", main=true) }}{% endif %}
+    {{ decision(t("idea.talk"), "talk", main=large) }}
+    {{ decision(t("idea.later"), "later") }}
+    {{ refusal(t("idea.confirm_no"), t("idea.no")) }}
+  </div>
+{% endcall %}
+{% endif %}
+
+{% if has_file %}
+{% call ui.sheet(t("idea.file")) %}
+  <p>{{ t("idea.file_talk" if idea.status == "talking" else "idea.file_build") }}</p>
+  <p>{{ ui.link_button(t("idea.download"), "/ideas/" ~ idea.id ~ "/brief.md", main=true) }}</p>
+{% endcall %}
+{% endif %}
+
+{% if idea.status == "talking" %}
+{% call ui.sheet(t("idea.stage")) %}
+  <p>{{ t("idea.stage_now", stage=t("idea.stage." ~ idea.stage)) }}</p>
+  <form method="post" action="/ideas/{{ idea.id }}/stage">
+    {{ token() }}{{ drawn_from(idea.stage) }}
+    <fieldset>
+      <legend>{{ t("idea.stage") }}</legend>
+      {% for stage in stages %}
+      <label class="choice"><input type="radio" name="stage" value="{{ stage }}" required> {{ t("idea.stage." ~ stage) }}</label>
+      {% endfor %}
+    </fieldset>
+    <small>{{ t("idea.stage_hint") }}</small>
+    {{ ui.button(t("idea.stage_save")) }}
+  </form>
+  {{ decision(t("idea.later"), "later") }}
+  {{ refusal(t("idea.confirm_no"), t("idea.no")) }}
+{% endcall %}
+{% endif %}
+
+{% if idea.status == "building" %}
+{% call ui.sheet(t("idea.release")) %}
+  {% if idea.release_version %}<p>{{ t("release.recorded_version", version=idea.release_version) }}</p>{% endif %}
+  {% if idea.release_day %}<p>{{ t("release.recorded_day", day=released) }}</p>{% endif %}
+  {% set by = written.by if written and written.by is defined and written.by in ("version", "day") else release_by %}
+  <form method="post" action="/ideas/{{ idea.id }}/release" class="release" novalidate>
+    {{ token() }}{{ drawn_from(recorded) }}
+    <p><small>{{ t("idea.release_help") }}</small></p>
+    <fieldset>
+      <legend>{{ t("release.which") }}</legend>
+      <label class="choice"><input type="radio" name="by" value="version"{% if by == "version" %} checked{% endif %}> <span id="by-version">{{ t("release.version") }}</span></label>
+      <input class="of-version" name="version" value="{{ written.version if written and written.version is defined }}" maxlength="64" autocomplete="off" aria-labelledby="by-version">
+      <label class="choice"><input type="radio" name="by" value="day"{% if by == "day" %} checked{% endif %}> <span id="by-day">{{ t("release.day") }}</span></label>
+      <input class="of-day" type="date" name="day" value="{{ written.day if written and written.day is defined }}" max="{{ today }}" aria-labelledby="by-day">
+    </fieldset>
+    {{ ui.button(t("release.save")) }}
+  </form>
+  {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
+{% endcall %}
+{% endif %}
+
+{% if judging and tone == "turn" %}
+{% call ui.sheet(turn=true) %}
+  <div class="asked" id="decision">
+    <h2>{{ t("idea.judge") }}</h2>
+    <small>{{ t("idea.judge_hint") }}</small>
+  </div>
+  <div class="acts">
+    {% for verdict in ("helped", "worse", "no_change") %}
+    <form method="post" action="/ideas/{{ idea.id }}/verdict">{{ token() }}{{ ui.button(t("verdict." ~ verdict), "verdict", verdict) }}</form>
+    {% endfor %}
+  </div>
+{% endcall %}
+{% endif %}
+{% endset %}
+
+{% block content %}
+<div class="head">
+  <p class="back"><a href="{{ back }}">{{ t("idea.back", app=app_name) }}</a></p>
+  <div class="head-row">
+    <h1>{{ heading }}</h1>
+    <p class="tags">
+      {{ ui.tag(t("idea.tag")) }}
+      {{ ui.tag(t(state), tone) }}
+      {% if record.verdict %}{{ ui.tag(t("verdict." ~ record.verdict), verdict_tone) }}{% endif %}
+    </p>
+  </div>
+  <small class="code">{{ t("idea.number", id=idea.id) }}</small>
+</div>
+{% if idea.status == "later" %}<p class="notice">{{ t("idea.hidden_until", day=hidden_until) }}</p>{% endif %}
+{% if idea.status == "measuring" %}<p class="notice">{{ t("idea.measuring_since", day=released) }}</p>{% endif %}
+{% if record.reason %}<p>{{ t("idea.rejected_because", reason=t("idea.reason." ~ record.reason)) }}</p>{% endif %}
+{% if record.note %}<p class="text">{{ t("note.yours", note=record.note) }}</p>{% endif %}
+
+<div class="cols">
+<div class="story">
+  {% if idea.status == "closed" %}
+  <section class="sheet">
+    <h2>{{ t("idea.result") }}</h2>
+    {% if record.given_by == "owner" %}
+    <p><strong>{{ t("idea.yours", verdict=t("verdict." ~ record.verdict)) }}</strong></p>
+    <p>{{ t("idea.yours_note") }}</p>
+    {% else %}
+    <p><strong>{{ t("idea.measured", verdict=t("verdict." ~ record.verdict)) }}</strong></p>
+    <p>{{ t("idea.before_after", before=before, after=after) }}</p>
+    {% endif %}
+    {% if unused %}<p>{{ t("idea.unused") }} <a href="{{ back }}">{{ t("idea.unused_next") }}</a></p>{% endif %}
+  </section>
+  {% endif %}
+  {% if idea.status in ("measuring", "closed") %}
+  <section class="sheet">
+    <h2>{{ t("idea.others") }}</h2>
+    {% if others %}<ul>
+      {% for other in others %}<li>{% if other.href %}<a href="{{ other.href }}">{{ other.text }}</a>{% else %}{{ other.text }}{% endif %}</li>{% endfor %}
+    </ul>{% else %}<p>{{ t("idea.others_none") }}</p>{% endif %}
+    <small>{{ t("idea.others_hint") }}</small>
+  </section>
+  {% endif %}
+
+  {% if draft %}
+  <section class="sheet">
+    <h2>{{ t("idea.card") }}</h2>
+    <h3>{{ t("idea.seen") }}</h3>
+    <p class="text">{{ seen }}</p>
+    <small>{{ t("idea.basis") }}</small>
+    <h3>{{ t("idea.proposal") }}</h3>
+    <p class="text">{{ draft.proposal }}</p>
+    {% if draft.serves %}<h3>{{ t("idea.serves") }}</h3><p class="text">{{ draft.serves }}</p>{% endif %}
+    <div class="pair">
+      <div><h3>{{ t("idea.size") }}</h3><p>{{ t("idea.size." ~ draft.size) }}</p></div>
+      <div><h3>{{ t("idea.risk") }}</h3><p class="risk-{{ draft.risk }}">{{ t("level." ~ draft.risk) }}</p></div>
+    </div>
+    <h3>{{ t("idea.expected") }}</h3>
+    <p>{% for line in expected %}<span class="line">{{ line }}</span>{% endfor %}</p>
+    <h3>{{ t("idea.confidence") }}</h3>
+    <p>{{ t("confidence." ~ draft.confidence) }}</p>
+    {% if draft.why_unsure %}<p class="text">{{ draft.why_unsure }}</p>{% endif %}
+    {% if draft.alternative %}<h3>{{ t("idea.alternative") }}</h3><p class="text">{{ draft.alternative }}</p>{% endif %}
+  </section>
+  {% endif %}
+
+  {% if idea.status == "draft" %}
+  <section class="sheet">
+    <h2>{{ t("idea.edit") }}</h2>
+    {{ card_form() }}
+  </section>
+  {% elif idea.status == "waiting" %}
+  <section class="sheet">
+    <details{% if written %} open{% endif %}>
+      <summary>{{ t("idea.fill") }}</summary>
+      {{ card_form() }}
+    </details>
+  </section>
+  {% endif %}
+
+  <section class="sheet">
+    <h2>{{ t("idea.words") }}</h2>
+    <p class="text">{{ idea.words }}</p>
+  </section>
+</div>
+{% if beside|trim %}<div class="beside">{{ beside }}</div>{% endif %}
+</div>
+{% endblock %}

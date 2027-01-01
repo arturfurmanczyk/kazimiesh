@@ -48,5 +48,7 @@
   "today.see_stopped": "Show it",
   "today.release_stopped": "The release stopped. Open the card to see why.",
   "today.change_over": "The last change was rejected or taken back. The card says what you can do next.",
-  "today.by_hand": "The last change will not go out, and writing fixes is switched off. This problem has to be fixed by hand."
+  "today.by_hand": "The last change will not go out, and writing fixes is switched off. This problem has to be fixed by hand.",
+  "today.state.unwatched": "No data collected",
+  "today.not_collected": "No export: its errors are not collected."
 }

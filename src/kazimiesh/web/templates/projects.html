@@ -3,7 +3,7 @@
 {% block title %}{{ t("nav.today") }}{% endblock %}
 {% block content %}
 <h1>{{ headline }}</h1>
-{% if next_diagnosis and not waiting %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
+{% if next_diagnosis and not waiting and not ideas %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
 {% include "today_cards.html" %}
 <section class="panel">
   <h2>{{ t("home.title") }}</h2>
@@ -13,13 +13,15 @@
   {% endif %}
   <ul class="rows apps" id="projects">
     {% for project in projects %}
-    <li id="app-{{ project.id }}">
+    {% if project.heading %}<li class="group"><h3>{{ project.heading }}</h3></li>{% endif %}
+    <li id="app-{{ project.id }}"{% if project.part %} class="part"{% elif project.after_group %} class="after-group"{% endif %}>
       <div>
         <a class="title" href="/projects/{{ project.id }}">{{ project.name }}</a>
         {% if project.settings is none %}<small>{{ t("today.gone") }}</small>{% endif %}
         {% if project.paused_at %}<small>{{ t("today.paused_since", moment=project.paused_at) }}</small>{% endif %}
         {% if project.failed_at %}<small class="failed">{{ t("today.failed", moment=project.failed_at, reason=project.failed_reason) }}</small>{% endif %}
         {% if project.good %}<small>{{ t("today.last_data", moment=project.good_at) }}{% if project.good.version %}, <span class="version">{{ t("today.version", version=project.good.version) }}</span>{% endif %}</small>
+        {% elif not project.watched %}<small>{{ t("today.not_collected") }}</small>
         {% elif project.settings %}<small>{{ t("today.no_data", hour=project.night) }}</small>{% endif %}
         {% if project.own_limit %}<small>{{ t("today.cost_own", amount=project.cost, limit=project.own_limit) }}</small>{% endif %}
       </div>

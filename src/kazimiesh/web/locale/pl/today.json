@@ -48,5 +48,7 @@
   "today.see_stopped": "Pokaż",
   "today.release_stopped": "Wdrożenie stanęło. Powód jest na karcie.",
   "today.change_over": "Ostatnia zmiana została odrzucona albo cofnięta. Na karcie jest napisane, co możesz zrobić dalej.",
-  "today.by_hand": "Ostatnia zmiana nie wejdzie, a pisanie poprawek jest wyłączone. Ten problem trzeba poprawić ręcznie."
+  "today.by_hand": "Ostatnia zmiana nie wejdzie, a pisanie poprawek jest wyłączone. Ten problem trzeba poprawić ręcznie.",
+  "today.state.unwatched": "Bez pobierania danych",
+  "today.not_collected": "Bez eksportu: błędy tej części nie są zbierane."
 }

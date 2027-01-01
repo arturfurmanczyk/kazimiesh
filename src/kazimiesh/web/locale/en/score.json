@@ -80,5 +80,6 @@
   "score.card_costs": "A card costs {amount} USD on average.",
   "score.help_costs": "A fix that helped costs {amount} USD.",
   "score.without_card": "Diagnoses without a card: {count}.",
-  "score.ready": "Finished changes"
+  "score.ready": "Finished changes",
+  "stats.cost_ideas": "Of this, spent on ideas"
 }

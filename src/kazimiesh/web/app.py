@@ -19,11 +19,12 @@ from kazimiesh.analytics.report import Filters
 from kazimiesh.changes.desk import ChangeDesk
 from kazimiesh.core.contracts import CardStore
 from kazimiesh.core.types import Problem
+from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.web.config import DEMO_MARK, WebConfig
 from kazimiesh.web.panel import Panel
 from kazimiesh.web.projects import Projects
 from kazimiesh.web.routes import cards as card_routes
-from kazimiesh.web.routes import changes, history, score, signin, today
+from kazimiesh.web.routes import changes, history, ideas as idea_routes, score, signin, today
 from kazimiesh.web.routes import projects as project_routes
 from kazimiesh.web.security import Refused
 from kazimiesh.web.texts import FILES, text
@@ -55,16 +56,19 @@ def create_app(
     desk: ChangeDesk | None = None,
     analytics: Callable[[Filters], dict] | None = None,
     projects: Projects | None = None,
+    ideas: SqliteIdeas | None = None,
 ) -> FastAPI:
     """Build the panel. `desk` gives the changes of the workshop; without it there are none.
 
     `problem_of` gives the problem of a card by its id. With it a card is named after
     the operation and error, and its promise is written in the right unit. With `projects`
     the home page lists the applications and each has a page; without it, it lists the cards.
+    `ideas` adds the owner's ideas to those pages, so it works only together with `projects`.
     """
     # A slash redirect would take its address from the Host header, which anybody can set.
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, redirect_slashes=False)
-    panel = Panel(cards, config, clock, problem_of=problem_of, desk=desk, analytics=analytics, projects=projects)
+    panel = Panel(cards, config, clock, problem_of=problem_of, desk=desk, analytics=analytics, projects=projects,
+                  ideas=ideas)
     # Sent as one file, though every area writes its own.
     stylesheet = "\n".join((_STATIC / f"{name}.css").read_text(encoding="utf-8") for name in FILES)
     fonts = {path.name: path.read_bytes() for path in (_STATIC / "fonts").glob("*.woff2")}
@@ -122,7 +126,9 @@ def create_app(
     today.add(app, panel)
     history.add(app, panel)
     if projects is not None:
-        project_routes.add(app, panel)
+        show = project_routes.add(app, panel)
+        if ideas is not None:
+            idea_routes.add(app, panel, show)
     if analytics is not None:  # without the numbers there is no such page
         score.add(app, panel)
     card_routes.add(app, panel)
