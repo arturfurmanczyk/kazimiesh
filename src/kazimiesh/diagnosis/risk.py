@@ -2,6 +2,7 @@
 
 import posixpath
 import re
+import unicodedata
 from collections.abc import Iterable
 from fnmatch import fnmatchcase
 
@@ -24,6 +25,35 @@ _ENDING = re.compile(r"(.*\.[A-Za-z0-9]+)-[a-ząćęłńóśźż]+")
 # Taken away before a word of Polish text is checked for being plain: what is left must still be
 # ordinary characters, so a letter of another alphabet is still found.
 _POLISH = str.maketrans("", "", "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ")
+# Words about what must not go wrong quietly: money, people, permissions, the law and deleting. Only for
+# ideas, whose texts are all there is to judge before anything is built. Polish words change their ends,
+# so these are stems; each must start a word, and short ones name their ends, or "ustawienia" would
+# read as a law and "centrum" as a price. Written without Polish letters, as people often type.
+_SENSITIVE_WORDS = re.compile(r"(?<![a-z0-9])(?:" + "|".join((
+    # prices and payments
+    r"pric(?:e|es|ed|ing|elist)(?![a-z])", r"discount", r"refund", r"invoic", r"billing", r"subscri(?:be|ption)",
+    r"pay(?:s|ment|ments|ing|able|out|outs|wall)?(?![a-z])", r"paid(?![a-z])", r"charg(?:e|es|ed|ing)(?![a-z])",
+    r"fees?(?![a-z])", r"vat(?![a-z])", r"tax(?:es)?(?![a-z])", r"currency", r"credit card",
+    r"cen(?:a|y|e|ie|om|ami|ach|nik[a-z]*|ow[a-z]*)?(?![a-z])", r"(?:prze|wy)cen", r"rabat", r"platn",
+    r"(?:o|za|wy|do|przed|prze)plat", r"(?:za|o|wy|do)?plac(?:ic|i|isz|imy|icie|ony|one|enie|a[cm])(?![a-z])",
+    r"(?:za|o|wy|do)plac(?![a-z])", r"faktur", r"przelew", r"pieniad", r"pieniedz", r"abonament", r"subskrypcj", r"prowizj", r"podat(?:ek|k)",
+    # personal data, consent and permissions
+    r"personal (?:data|information|details)", r"e-?mail address", r"home address", r"phone number", r"gdpr",
+    r"priva(?:cy|te data)", r"password", r"consent", r"cookie", r"permission", r"privilege", r"authori[sz]",
+    r"access rights?(?![a-z])", r"user roles?(?![a-z])", r"admin(?:istrator)?s?(?![a-z])",
+    r"dan(?:e|ych|ymi) (?:osob|klient|uzytkownik)", r"rodo(?![a-z])", r"prywatnos", r"pesel", r"hasl",
+    r"numer[a-z]* telefon", r"zgod(?:a|y|e|ie|om|ami|ach)?(?![a-z])", r"ciastecz", r"uprawni", r"pozwoleni",
+    r"administrator",
+    # legal texts
+    r"legal", r"terms of (?:use|service)", r"terms and conditions", r"licen[cs]", r"warranty", r"disclaimer",
+    r"liabilit", r"contract(?:s)?(?![a-z])", r"regulamin", r"prawn(?:y|a|e|ych|ym|ymi|ie|ik[a-z]*|icz[a-z]*)?(?![a-z])",
+    r"ustaw(?:a|y|ie|e|om|ami|ach)(?![a-z])", r"licencj", r"gwarancj", r"umow(?:a|y|e|ie|om|ami|ach)(?![a-z])",
+    # deleting
+    r"delet", r"remov(?:e|es|ed|ing|al)(?![a-z])", r"eras(?:e|es|ed|ing|ure)(?![a-z])", r"purg", r"wipe",
+    r"usun", r"usuw", r"(?:s)?kasow", r"wymaz",
+)) + ")")
+_NO_POLISH = str.maketrans("ąćęłńóśźż", "acelnoszz")
+
 _TEST_FOLDERS = {"test", "tests", "__tests__", "spec", "specs", "e2e", "testing"}
 _TEST_NAMES = ("test_*", "tests.*", "test.*", "*_test.*", "*_tests.*", "*.test.*", "*.spec.*", "*_spec.*",
                "*test.java", "*tests.java", "*test.kt", "*test.cs", "*tests.cs", "*test.php", "conftest.py")
@@ -65,6 +95,15 @@ def decide_risk(
     if any(is_test(file) or _sensitive(file, app) for file in existing):
         return Risk.HIGH
     return max(Risk.LOW, opinion, key=_ORDER.index)
+
+
+def names_sensitive_words(texts: Iterable[str]) -> bool:
+    """Whether a text speaks of something whose change is never a low risk."""
+    for text in texts:
+        plain = "".join(c for c in unicodedata.normalize("NFC", text) if c.isprintable() or c.isspace())
+        if _SENSITIVE_WORDS.search(" ".join(plain.lower().translate(_NO_POLISH).split())):
+            return True
+    return False
 
 
 def names_guarded(app: AppSettings, files: Iterable[str], texts: Iterable[str]) -> bool:

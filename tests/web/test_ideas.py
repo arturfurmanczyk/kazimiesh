@@ -1,5 +1,5 @@
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -495,3 +495,66 @@ def test_without_ideas_the_panel_is_as_before(tmp_path):
 def test_the_page_of_an_idea_takes_the_styles_of_a_card(panel):
     for idea_id in (panel.drafted(), panel.opened()):
         assert '<main id="main" class="area-card area-idea">' in panel.page(f"/ideas/{idea_id}")
+
+
+def test_sensitive_words_typed_by_the_owner_make_the_card_high_risk(panel):
+    idea_id = panel.waiting()
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="Show the price earlier."))
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_sensitive_words_of_the_idea_make_a_hand_filled_card_high_risk(panel):
+    idea_id = panel.waiting("Usuń stare konto.")
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields())
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_an_edit_that_adds_sensitive_words_raises_the_risk_of_the_draft(panel):
+    idea_id = panel.drafted()
+    panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(serves="Fewer refunds."))
+    assert panel.ideas.get(idea_id).draft.risk == Risk.HIGH
+
+
+def test_texts_saved_as_the_model_wrote_them_are_not_judged_again(panel):
+    # The measured sentence names steps of a path, and was judged when the card was drafted.
+    idea_id = panel.drafted(seen="Measured: 5 of 10 went from cart to payment.")
+    draft_ = panel.ideas.get(idea_id).draft
+    fields = panel.card_fields(**{name: getattr(draft_, name)
+                                  for name in ("seen", "proposal", "serves", "alternative", "why_unsure")})
+    panel.post(f"/ideas/{idea_id}/publish", **fields)
+    assert panel.ideas.get(idea_id).draft.risk == Risk.LOW
+
+
+def test_a_card_filled_in_by_hand_has_no_kind_chosen_for_the_owner(panel):
+    idea_id = panel.waiting()
+    page = panel.page(f"/ideas/{idea_id}")
+    select = page[page.index('name="change"'):]
+    select = select[:select.index("</select>")]
+    assert '<option value="" selected' in select and select.count("selected") == 1
+    answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(change=""))
+    assert answer.status_code == 400 and "Choose the kind of change." in answer.text
+    assert panel.status(idea_id) == IdeaStatus.WAITING
+
+
+def test_an_unreadable_idea_says_so_and_breaks_no_other_page(panel, caplog):
+    broken, sound = panel.waiting("A secret wish."), panel.waiting("Another one.")
+    panel.conn.execute("UPDATE ideas SET draft = '{' WHERE id = ?", (broken,))
+    listing = panel.text("/projects/demo-shop/ideas")
+    assert "Another one." in listing and "A secret wish." not in listing
+    assert panel.client.get("/").status_code == 200
+    answer = panel.client.get(f"/ideas/{broken}", headers={"accept-language": "en"})
+    assert "cannot be read" in answer.text and "secret" not in answer.text
+    assert panel.client.get(f"/ideas/{broken}/brief.md").status_code == answer.status_code >= 400
+    assert "secret" not in caplog.text and str(broken) in caplog.text
+
+
+def test_a_release_given_by_day_does_not_name_its_own_version_as_another(panel):
+    idea_id = panel.closed()
+    released = panel.ideas.get(idea_id).release_day
+    # The version that went out on that day is first downloaded on the night after it.
+    for day, version in ((-5, "1.0.0"), (1, "2.0.0"), (9, "2.1.0")):
+        moment = datetime.combine(released + timedelta(days=day), time(3), UTC)
+        panel.fetched(version=version, at=moment)
+    part = panel.text(f"/ideas/{idea_id}")
+    part = part[part.index("Other releases of that time"):]
+    assert "2.1.0" in part and "2.0.0" not in part

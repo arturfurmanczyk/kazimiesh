@@ -5,15 +5,16 @@ idea once."""
 
 from __future__ import annotations
 
+import logging
 import re
 import sqlite3
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 
 from kazimiesh.core.db import read_utc, transaction, utc_text
 from kazimiesh.core.settings import Settings
-from kazimiesh.core.types import NotAllowed, Verdict, owner_note
+from kazimiesh.core.types import NotAllowed, Risk, Verdict, owner_note
 from kazimiesh.growth.types import (
     WORDS_LIMIT, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Judged, Size, Stage, draft_from_json,
     draft_to_json, move_idea,
@@ -21,11 +22,19 @@ from kazimiesh.growth.types import (
 
 LATER_DAYS = 30
 
+_RISKS = (Risk.LOW, Risk.MEDIUM, Risk.HIGH)
+_SIZES = (Size.MEDIUM, Size.LARGE)
+_log = logging.getLogger(__name__)
+
 _VERSION = re.compile(r"[A-Za-z0-9_.+\-]{1,64}")  # as the export allows it
 
 
 class IdeaNotFound(LookupError):
     """There is no idea with this id."""
+
+
+class IdeaUnreadable(RuntimeError):
+    """What is stored of an idea cannot be read; str() is a reason code."""
 
 
 @dataclass(frozen=True)
@@ -63,14 +72,20 @@ class SqliteIdeas:
 
     def get(self, idea_id: int) -> Idea | None:
         row = self._conn.execute("SELECT * FROM ideas WHERE id = ?", (idea_id,)).fetchone()
-        return None if row is None else _read(row)
+        if row is None:
+            return None
+        idea = _readable(row)
+        if idea is None:
+            raise IdeaUnreadable("idea_unreadable")
+        return idea
 
     def list(self, *, project: str | None = None, status: IdeaStatus | None = None) -> list[Idea]:
         rows = self._conn.execute(
             "SELECT * FROM ideas WHERE (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY id",
             (project, status),
         )
-        return [_read(row) for row in rows]
+        # One damaged row must not take every page that lists ideas with it.
+        return [idea for row in rows if (idea := _readable(row)) is not None]
 
     def save_draft(self, idea_id: int, draft: IdeaDraft) -> Idea:
         """Keep the card the model wrote; the owner has not looked at it yet."""
@@ -81,12 +96,17 @@ class SqliteIdeas:
         return self._card(idea_id, draft, IdeaStatus.OPEN, (IdeaStatus.WAITING, IdeaStatus.DRAFT))
 
     def _card(self, idea_id: int, draft: IdeaDraft, target: IdeaStatus, sources: tuple[IdeaStatus, ...]) -> Idea:
-        text = draft_to_json(draft)
         with transaction(self._conn):
-            status = self._idea(idea_id).status
+            idea = self._idea(idea_id)
+            status = idea.status
             # The table of moves also leads from `later` to `open`, and that is not a new card.
             if status not in sources:
                 raise NotAllowed("this idea has its card")
+            # Another process may have drafted since the caller read the idea. What it found stays.
+            if idea.draft is not None:
+                draft = replace(draft, risk=max(draft.risk, idea.draft.risk, key=_RISKS.index),
+                                size=max(draft.size, idea.draft.size, key=_SIZES.index))
+            text = draft_to_json(draft)
             self._conn.execute(
                 "UPDATE ideas SET status = ?, draft = ?, failure = NULL WHERE id = ?",
                 (move_idea(status, target), text, idea_id),
@@ -266,6 +286,15 @@ class SqliteIdeas:
         if idea is None:
             raise IdeaNotFound("idea_unknown")
         return idea
+
+
+def _readable(row: sqlite3.Row) -> Idea | None:
+    try:
+        return _read(row)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        # The number alone: what cannot be read may hold the words of the owner.
+        _log.error("idea not read: idea %d", row["id"], extra={"error_code": "idea_unreadable"})
+        return None
 
 
 def _read(row: sqlite3.Row) -> Idea:

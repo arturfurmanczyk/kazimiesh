@@ -17,9 +17,11 @@ from kazimiesh.core.profiles import Profile
 from kazimiesh.core.types import NOTE_LIMIT, Confidence, NotAllowed, Risk, Verdict, owner_note
 from kazimiesh.core.words import day as written_day
 from kazimiesh.core.words import say
+from kazimiesh.diagnosis.risk import names_sensitive_words
 from kazimiesh.growth.brief import render
 from kazimiesh.growth.draft import choices
 from kazimiesh.growth.measure import LAST_DAYS
+from kazimiesh.growth.store import IdeaUnreadable
 from kazimiesh.growth.types import (
     WORDS_LIMIT, ChangeKind, Expected, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Measure,
     MeasureKind, Size, Stage, size_of,
@@ -74,7 +76,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
 
     def find(idea_id: str) -> Idea:
         # At most 18 digits, so that the number fits in the database.
-        idea = panel.ideas.get(int(idea_id)) if re.fullmatch(r"[0-9]{1,18}", idea_id) else None
+        try:
+            idea = panel.ideas.get(int(idea_id)) if re.fullmatch(r"[0-9]{1,18}", idea_id) else None
+        except IdeaUnreadable:
+            raise Refused(500, "idea.error_unreadable") from None
         if idea is None:
             raise Refused(404, "idea.error_unknown")
         return idea
@@ -168,7 +173,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
     def form_values(language: str, idea: Idea) -> dict[str, str]:
         draft = idea.draft
         if draft is None:
-            return {**dict.fromkeys(_TEXT_FIELDS, ""), "change": str(ChangeKind.TEXT),
+            # No kind is chosen for the owner: it sets the size of the change.
+            return {**dict.fromkeys(_TEXT_FIELDS, ""), "change": "",
                     "confidence": str(Confidence.MEDIUM), "measure": "none", "target": ""}
         target = measure = ""
         if draft.expected:
@@ -184,6 +190,11 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         expected = idea.draft.expected if idea.draft else None
         first = idea.release_day - timedelta(days=expected.days if expected else 28)
         last = min(idea.release_day + timedelta(days=LAST_DAYS), panel.clock().date())
+        # Nobody named the version of a release given by day: it is the one first downloaded on that
+        # day or, by the night's download, on the next.
+        own = idea.release_version or next(
+            (version for version, _ in panel.projects.new_versions(
+                idea.app_id, idea.release_day, idea.release_day + timedelta(days=1))), None)
         found = [
             (other.release_day, text(language, "idea.other_idea", id=other.id,
                                      day=written_day(language, other.release_day)), f"/ideas/{other.id}")
@@ -200,7 +211,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         found += [
             (seen, text(language, "idea.other_version", version=version, day=written_day(language, seen)), "")
             for version, seen in panel.projects.new_versions(idea.app_id, first, last)
-            if version != idea.release_version
+            if version != own
         ]
         return [{"text": line, "href": href} for _, line, href in sorted(found)]
 
@@ -281,8 +292,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             raise _Wrong("idea.too_long")
         if not texts["proposal"]:
             raise _Wrong("idea.need_proposal")
+        if not form.get("change"):
+            raise _Wrong("idea.need_change")
         try:
-            change = ChangeKind(form.get("change", ""))
+            change = ChangeKind(form["change"])
             confidence = Confidence(form.get("confidence", ""))
         except ValueError:
             raise _Wrong("error.bad_form") from None
@@ -298,10 +311,15 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             expected = Expected(measure, _target(measure, form.get("target", ""), idea, profile_of(idea)), days)
         # What the model's card had can only grow: the owner may not make a change look smaller or safer.
         size = size_of(change, draft is not None and draft.size == Size.LARGE)
+        risk = draft.risk if draft else Risk.MEDIUM
+        # A text left as the model wrote it was judged then, without what code had added to it.
+        typed = [value for name, value in texts.items() if draft is None or value != _normalised(getattr(draft, name))]
+        if names_sensitive_words([*typed, idea.words]):
+            risk = Risk.HIGH
         return IdeaDraft(
             seen=texts["seen"] or say(written_in, "idea.nodata"), proposal=texts["proposal"],
             serves=texts["serves"], alternative=texts["alternative"] or text(written_in, "idea.do_nothing"),
-            change=change, size=size, risk=draft.risk if draft else Risk.MEDIUM, confidence=confidence,
+            change=change, size=size, risk=risk, confidence=confidence,
             why_unsure=texts["why_unsure"], expected=expected, language=written_in,
         )
 

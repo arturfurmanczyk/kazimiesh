@@ -39,7 +39,8 @@
   {{ field("alternative", t("idea.alternative"), 2) }}
   {{ field("why_unsure", t("idea.why_unsure"), 2) }}
   <label for="f-change">{{ t("idea.change") }}</label>
-  <select id="f-change" name="change">
+  <select id="f-change" name="change" required>
+    {% if not values.change %}<option value="" selected disabled>{{ t("idea.option.choose") }}</option>{% endif %}
     {% for change in changes %}<option value="{{ change }}"{% if values.change == change %} selected{% endif %}>{{ t("idea.change." ~ change) }}</option>{% endfor %}
   </select>
   <label for="f-confidence">{{ t("idea.confidence") }}</label>

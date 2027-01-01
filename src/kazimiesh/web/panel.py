@@ -33,8 +33,8 @@ from kazimiesh.web.security import MAX_FORM_BYTES, SESSION_LIFE, Refused, Sessio
 from kazimiesh.web.texts import LANGUAGES, choose_language, number, text
 
 LANGUAGE_COOKIE = "kazimiesh_lang"
-# After so many failed drafts of a card only the owner can move the idea on.
 _SKIPPED = ("duplicate", "outside_period")
+# After so many failed drafts of a card only the owner can move the idea on.
 IDEA_TRIES = 3
 # Codes of a failed download with words of their own; every code is shown as well.
 _FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_application", "future_period",

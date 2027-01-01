@@ -6,7 +6,7 @@ import pytest
 from kazimiesh.core.db import connect
 from kazimiesh.core.settings import load_settings
 from kazimiesh.core.types import Confidence, NotAllowed, Risk, Verdict
-from kazimiesh.growth.store import IdeaNotFound, IdeaRecord, SqliteIdeas
+from kazimiesh.growth.store import IdeaNotFound, IdeaRecord, IdeaUnreadable, SqliteIdeas
 from kazimiesh.growth.types import (
     ChangeKind, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Judged, Size, Stage,
 )
@@ -325,3 +325,27 @@ def test_an_old_form_does_not_move_a_stage_back(ideas):
 def test_line_breaks_of_a_browser_count_once(ideas):
     idea = ideas.create("demo-shop", "x\r\n" * 900 + "y" * 200, NOW)
     assert len(idea.words) == 2000 and "\r" not in idea.words
+
+
+def test_publishing_never_lowers_the_risk_or_the_size_of_a_draft_that_landed_meanwhile(ideas):
+    number = waiting(ideas)
+    ideas.save_draft(number, replace(LARGE, risk=Risk.HIGH))  # by another process, after the form was read
+    card = ideas.publish(number, DRAFT).draft
+    assert (card.risk, card.size) == (Risk.HIGH, Size.LARGE)
+
+
+def test_publishing_may_raise_the_risk_and_the_size(ideas):
+    number = waiting(ideas)
+    ideas.save_draft(number, DRAFT)
+    card = ideas.publish(number, replace(LARGE, risk=Risk.MEDIUM)).draft
+    assert (card.risk, card.size) == (Risk.MEDIUM, Size.LARGE)
+
+
+@pytest.mark.parametrize("draft", ["{", "[]", "{}", '{"expected": null, "change": "unheard_of"}'])
+def test_one_unreadable_idea_does_not_take_the_list_with_it(ideas, conn, caplog, draft):
+    broken, sound = waiting(ideas, "A secret wish."), waiting(ideas)
+    conn.execute("UPDATE ideas SET draft = ? WHERE id = ?", (draft, broken))
+    assert [idea.id for idea in ideas.list()] == [sound]
+    assert str(broken) in caplog.text and "secret" not in caplog.text
+    with pytest.raises(IdeaUnreadable):
+        ideas.get(broken)
