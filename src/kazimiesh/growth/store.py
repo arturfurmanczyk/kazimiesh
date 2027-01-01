@@ -1,0 +1,280 @@
+"""Ideas in SQLite, with their decisions and verdicts.
+
+Every change reads the state under the write lock, so a form sent twice, or two processes, change an
+idea once."""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+
+from kazimiesh.core.db import read_utc, transaction, utc_text
+from kazimiesh.core.settings import Settings
+from kazimiesh.core.types import NotAllowed, Verdict, owner_note
+from kazimiesh.growth.types import (
+    WORDS_LIMIT, Idea, IdeaDecision, IdeaDraft, IdeaReject, IdeaStatus, Judged, Size, Stage, draft_from_json,
+    draft_to_json, move_idea,
+)
+
+LATER_DAYS = 30
+
+_VERSION = re.compile(r"[A-Za-z0-9_.+\-]{1,64}")  # as the export allows it
+
+
+class IdeaNotFound(LookupError):
+    """There is no idea with this id."""
+
+
+@dataclass(frozen=True)
+class IdeaRecord:
+    """The newest decision and the newest verdict of an idea."""
+
+    decision: IdeaDecision | None
+    reason: IdeaReject | None
+    note: str | None
+    verdict: Verdict | None
+    given_by: str | None
+    before: float | None
+    after: float | None
+
+
+class SqliteIdeas:
+    def __init__(self, conn: sqlite3.Connection, settings: Settings) -> None:
+        self._conn = conn
+        self._settings = settings
+
+    def create(self, app_id: str, words: str, now: datetime) -> Idea:
+        app = next((app for app in self._settings.apps if app.id == app_id), None)
+        if app is None:
+            raise IdeaNotFound("app_unknown")
+        words = words.strip()
+        # SQLite counts a text only up to its first zero character.
+        if not 1 <= len(words) <= WORDS_LIMIT or "\0" in words:
+            raise ValueError("words_invalid")
+        with transaction(self._conn):
+            idea_id = self._conn.execute(
+                "INSERT INTO ideas (project, app_id, words, created_at) VALUES (?, ?, ?, ?)",
+                (app.project_id, app_id, words, utc_text(now)),
+            ).lastrowid
+        return self._idea(idea_id)
+
+    def get(self, idea_id: int) -> Idea | None:
+        row = self._conn.execute("SELECT * FROM ideas WHERE id = ?", (idea_id,)).fetchone()
+        return None if row is None else _read(row)
+
+    def list(self, *, project: str | None = None, status: IdeaStatus | None = None) -> list[Idea]:
+        rows = self._conn.execute(
+            "SELECT * FROM ideas WHERE (?1 IS NULL OR project = ?1) AND (?2 IS NULL OR status = ?2) ORDER BY id",
+            (project, status),
+        )
+        return [_read(row) for row in rows]
+
+    def save_draft(self, idea_id: int, draft: IdeaDraft) -> Idea:
+        """Keep the card the model wrote; the owner has not looked at it yet."""
+        return self._card(idea_id, draft, IdeaStatus.DRAFT, (IdeaStatus.WAITING,))
+
+    def publish(self, idea_id: int, draft: IdeaDraft) -> Idea:
+        """Keep the card as the owner has it, whether the model wrote one or not."""
+        return self._card(idea_id, draft, IdeaStatus.OPEN, (IdeaStatus.WAITING, IdeaStatus.DRAFT))
+
+    def _card(self, idea_id: int, draft: IdeaDraft, target: IdeaStatus, sources: tuple[IdeaStatus, ...]) -> Idea:
+        text = draft_to_json(draft)
+        with transaction(self._conn):
+            status = self._idea(idea_id).status
+            # The table of moves also leads from `later` to `open`, and that is not a new card.
+            if status not in sources:
+                raise NotAllowed("this idea has its card")
+            self._conn.execute(
+                "UPDATE ideas SET status = ?, draft = ?, failure = NULL WHERE id = ?",
+                (move_idea(status, target), text, idea_id),
+            )
+        return self._idea(idea_id)
+
+    def decide(
+        self, idea_id: int, decision: IdeaDecision, now: datetime,
+        reason: IdeaReject | None = None, note: str | None = None,
+    ) -> Idea:
+        note = owner_note(note)
+        if note is not None and decision != IdeaDecision.NO:
+            raise ValueError("a note belongs only to a no")
+        if (reason is not None) != (decision == IdeaDecision.NO):
+            raise ValueError("a reason is needed for no, and only for no")
+        target, stage = {
+            IdeaDecision.YES: (IdeaStatus.BUILDING, Stage.BUILD),
+            IdeaDecision.TALK: (IdeaStatus.TALKING, Stage.TALK),
+            IdeaDecision.LATER: (IdeaStatus.LATER, None),
+            IdeaDecision.NO: (IdeaStatus.REJECTED, None),
+        }[decision]
+        hidden = None
+        if decision == IdeaDecision.LATER:
+            hidden = (now.astimezone(UTC).date() + timedelta(days=LATER_DAYS)).isoformat()
+        with transaction(self._conn):
+            idea = self._idea(idea_id)
+            status = move_idea(idea.status, target)
+            if decision == IdeaDecision.YES and idea.status == IdeaStatus.OPEN and idea.draft.size == Size.LARGE:
+                raise NotAllowed("a large idea is talked over before it is built")
+            self._conn.execute(
+                "UPDATE ideas SET status = ?, stage = ?, hidden_until = ? WHERE id = ?",
+                (status, stage, hidden, idea_id),
+            )
+            self._conn.execute(
+                "INSERT INTO idea_decisions (idea_id, decision, reason, note, decided_at) VALUES (?, ?, ?, ?, ?)",
+                (idea_id, decision, reason, note, utc_text(now)),
+            )
+        return self._idea(idea_id)
+
+    def set_stage(self, idea_id: int, stage: Stage) -> Idea:
+        """Mark how far a talked over idea is; the last stage starts the building."""
+        with transaction(self._conn):
+            status = self._idea(idea_id).status
+            if status != IdeaStatus.TALKING:
+                raise NotAllowed("only an idea that is talked over has stages")
+            if stage == Stage.BUILD:
+                status = move_idea(status, IdeaStatus.BUILDING)
+            self._conn.execute("UPDATE ideas SET status = ?, stage = ? WHERE id = ?", (status, stage, idea_id))
+        return self._idea(idea_id)
+
+    def set_release(self, idea_id: int, *, version: str | None = None, day: date | None = None) -> Idea:
+        if (version is None) == (day is None):
+            raise ValueError("give a version or a day")
+        if version is not None:
+            version = version.strip()
+            if not _VERSION.fullmatch(version):
+                raise ValueError("version_invalid")
+        elif type(day) is not date:
+            raise ValueError("day_invalid")
+        with transaction(self._conn):
+            if self._idea(idea_id).status != IdeaStatus.BUILDING:
+                raise NotAllowed("only an idea that is built takes a release")
+            self._conn.execute(
+                "UPDATE ideas SET release_version = ?, release_day = ? WHERE id = ?",
+                (version, None if day is None else day.isoformat(), idea_id),
+            )
+        return self._idea(idea_id)
+
+    def recognise(self, app_id: str, marks: Mapping[int, datetime], version: str | None, day: date) -> list[int]:
+        """Record the release of the ideas in building that a commit in the running code is for.
+
+        A commit older than its idea belongs to one of an earlier database. What the owner recorded stays."""
+        if version is not None and not _VERSION.fullmatch(version):
+            version = None
+        recorded = []
+        with transaction(self._conn):
+            for idea_id, moment in sorted(marks.items()):
+                changed = self._conn.execute(
+                    "UPDATE ideas SET release_version = ?, release_day = ?"
+                    " WHERE id = ? AND app_id = ? AND status = 'building' AND created_at <= ?"
+                    "  AND release_version IS NULL AND release_day IS NULL",
+                    (version, None if version is not None else day.isoformat(), idea_id, app_id, utc_text(moment)),
+                )
+                if changed.rowcount == 1:
+                    recorded.append(idea_id)
+        return recorded
+
+    def start_measuring(self, idea_id: int, day: date) -> Idea:
+        """`day` is the day of the release."""
+        with transaction(self._conn):
+            status = move_idea(self._idea(idea_id).status, IdeaStatus.MEASURING)
+            self._conn.execute(
+                "UPDATE ideas SET status = ?, stage = NULL, release_day = ? WHERE id = ?",
+                (status, day.isoformat(), idea_id),
+            )
+        return self._idea(idea_id)
+
+    def close(self, idea_id: int, judged: Judged, first: date, last: date, now: datetime) -> Idea:
+        with transaction(self._conn):
+            status = move_idea(self._idea(idea_id).status, IdeaStatus.CLOSED)
+            self._conn.execute("UPDATE ideas SET status = ? WHERE id = ?", (status, idea_id))
+            self._conn.execute(
+                "INSERT INTO idea_verdicts (idea_id, verdict, given_by, before_value, after_value, first_day,"
+                " last_day, decided_at) VALUES (?, ?, 'measured', ?, ?, ?, ?, ?)",
+                (idea_id, judged.verdict, judged.before, judged.after, first.isoformat(), last.isoformat(),
+                 utc_text(now)),
+            )
+        return self._idea(idea_id)
+
+    def owner_verdict(self, idea_id: int, verdict: Verdict, now: datetime) -> None:
+        """The owner's word, once, where the numbers could not tell."""
+        if verdict == Verdict.NOT_ENOUGH_DATA:
+            raise ValueError("verdict_invalid")
+        with transaction(self._conn):
+            self._idea(idea_id)
+            if self.record(idea_id).verdict != Verdict.NOT_ENOUGH_DATA:
+                raise NotAllowed("the owner judges only what the numbers could not")
+            self._conn.execute(
+                "INSERT INTO idea_verdicts (idea_id, verdict, given_by, decided_at) VALUES (?, ?, 'owner', ?)",
+                (idea_id, verdict, utc_text(now)),
+            )
+
+    def failed(self, idea_id: int, code: str, now: datetime, *, counts: bool) -> None:
+        """Note why no card was drafted. `counts`: this was a try, of which an idea has only a few."""
+        with transaction(self._conn):
+            self._waiting(idea_id)
+            self._conn.execute(
+                "UPDATE ideas SET failure = ?, tried_at = ?, tries = tries + ? WHERE id = ?",
+                (code, utc_text(now), int(counts), idea_id),
+            )
+
+    def try_again(self, idea_id: int) -> Idea:
+        with transaction(self._conn):
+            self._waiting(idea_id)
+            self._conn.execute(
+                "UPDATE ideas SET tries = 0, tried_at = NULL, failure = NULL WHERE id = ?", (idea_id,))
+        return self._idea(idea_id)
+
+    def wake(self, today: date) -> int:
+        """Open again the ideas whose time of waiting is over."""
+        with transaction(self._conn):
+            woken = self._conn.execute(
+                "UPDATE ideas SET status = ?, hidden_until = NULL WHERE status = ? AND hidden_until <= ?",
+                (move_idea(IdeaStatus.LATER, IdeaStatus.OPEN), IdeaStatus.LATER, today.isoformat()),
+            )
+        return woken.rowcount
+
+    def record(self, idea_id: int) -> IdeaRecord:
+        self._idea(idea_id)
+        decided = self._newest("SELECT decision, reason, note FROM idea_decisions", idea_id)
+        judged = self._newest("SELECT verdict, given_by, before_value, after_value FROM idea_verdicts", idea_id)
+        return IdeaRecord(
+            None if decided is None else IdeaDecision(decided["decision"]),
+            None if decided is None or decided["reason"] is None else IdeaReject(decided["reason"]),
+            None if decided is None else decided["note"],
+            None if judged is None else Verdict(judged["verdict"]),
+            None if judged is None else judged["given_by"],
+            None if judged is None else judged["before_value"],
+            None if judged is None else judged["after_value"],
+        )
+
+    def _newest(self, query: str, idea_id: int) -> sqlite3.Row | None:
+        return self._conn.execute(f"{query} WHERE idea_id = ? ORDER BY id DESC LIMIT 1", (idea_id,)).fetchone()
+
+    def _waiting(self, idea_id: int) -> None:
+        if self._idea(idea_id).status != IdeaStatus.WAITING:
+            raise NotAllowed("only an idea without a card is drafted")
+
+    def _idea(self, idea_id: int) -> Idea:
+        idea = self.get(idea_id)
+        if idea is None:
+            raise IdeaNotFound("idea_unknown")
+        return idea
+
+
+def _read(row: sqlite3.Row) -> Idea:
+    return Idea(
+        id=row["id"],
+        project=row["project"],
+        app_id=row["app_id"],
+        words=row["words"],
+        status=IdeaStatus(row["status"]),
+        stage=None if row["stage"] is None else Stage(row["stage"]),
+        draft=None if row["draft"] is None else draft_from_json(row["draft"]),
+        created_at=read_utc(row["created_at"]),
+        hidden_until=None if row["hidden_until"] is None else date.fromisoformat(row["hidden_until"]),
+        release_version=row["release_version"],
+        release_day=None if row["release_day"] is None else date.fromisoformat(row["release_day"]),
+        tries=row["tries"],
+        failure=row["failure"],
+    )

@@ -10,7 +10,7 @@ from kazimiesh.workshop.repo import RepoError, run_git
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _MARK = "Kazimiesh-Card:"
-_MARKED = re.compile(rf"^[ \t]*{_MARK}[ \t]*(\S+)/([1-9][0-9]{{0,17}})[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
+_IDEA_MARK = "Kazimiesh-Idea:"  # apart from the cards: both are numbered from 1
 
 
 def is_commit(version: str | None) -> bool:
@@ -20,6 +20,11 @@ def is_commit(version: str | None) -> bool:
 def mark(app_id: str, card_id: int) -> str:
     """Give the line in a commit message that says for which card the commit is."""
     return f"{_MARK} {app_id}/{card_id}"
+
+
+def idea_mark(app_id: str, idea_id: int) -> str:
+    """The same for an idea."""
+    return f"{_IDEA_MARK} {app_id}/{idea_id}"
 
 
 class CopyError(Exception):
@@ -89,19 +94,29 @@ def marked_cards(folder: Path, app_id: str, version: str | None) -> dict[int, da
     """Find the cards that commits of the running version are for, each with its newest commit's time.
 
     An application may report the commit it runs, while its branch, and the copy, are already further on."""
+    return _marked(folder, app_id, version, _MARK)
+
+
+def marked_ideas(folder: Path, app_id: str, version: str | None) -> dict[int, datetime]:
+    """The same for ideas."""
+    return _marked(folder, app_id, version, _IDEA_MARK)
+
+
+def _marked(folder: Path, app_id: str, version: str | None, prefix: str) -> dict[int, datetime]:
+    line = re.compile(rf"^[ \t]*{prefix}[ \t]*(\S+)/([1-9][0-9]{{0,17}})[ \t\r]*$", re.IGNORECASE | re.MULTILINE)
     commit = version if is_commit(version) else "HEAD"
     try:
-        out = run_git("log", "-z", "--format=%ct%n%B", "--fixed-strings", "--regexp-ignore-case", f"--grep={_MARK}",
+        out = run_git("log", "-z", "--format=%ct%n%B", "--fixed-strings", "--regexp-ignore-case", f"--grep={prefix}",
                       "--end-of-options", commit, "--", cwd=folder)
     except RepoError:
         raise CopyError("marks_unread") from None
     found: dict[int, datetime] = {}
     for entry in filter(None, out.decode("utf-8", "replace").split("\0")):
         seconds, _, message = entry.partition("\n")
-        for app, card in _MARKED.findall(message):
+        for app, number in line.findall(message):
             if app == app_id:
                 moment = datetime.fromtimestamp(int(seconds), UTC)
-                found[int(card)] = max(moment, found.get(int(card), moment))
+                found[int(number)] = max(moment, found.get(int(number), moment))
     return found
 
 

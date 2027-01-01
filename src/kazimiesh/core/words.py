@@ -4,6 +4,7 @@ A card keeps the language it was written in. File paths, codes and names are nev
 """
 
 import json
+import re
 from datetime import date
 from importlib import resources
 
@@ -19,6 +20,13 @@ _WORDS = {
 
 def say(language: str, key: str, **values: object) -> str:
     return _WORDS[language][key].format(**values)
+
+
+def quoted(text: str) -> str:
+    """Put text in a fenced block that nothing inside it can close."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return f"{fence}text\n{text}\n{fence}"
 
 
 def day(language: str, value: date) -> str:
