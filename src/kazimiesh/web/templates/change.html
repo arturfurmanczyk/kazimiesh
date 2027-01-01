@@ -5,7 +5,7 @@
 {% block width %}area-card{% endblock %}
 {# Every answer but the yes closes a way that does not open again, so it looks like it. #}
 {% macro answer(text, value, main=false) %}
-<form method="post" action="/cards/{{ card.id }}/changes/{{ change.change.commit }}/decision"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ "primary" if main else "stop" }}" name="decision" value="{{ value }}">{{ text }}</button></form>
+<form method="post" action="{{ base }}/changes/{{ change.change.commit }}/decision"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ "primary" if main else "stop" }}" name="decision" value="{{ value }}">{{ text }}</button></form>
 {% endmacro %}
 {% block content %}
 {% set c = change.change %}
@@ -13,14 +13,14 @@
 {% set asks = can_decide and change.answer != "reject" %}
 {% if asks and not change.answer %}<a class="skip" href="#decision">{{ t("decide.jump") }}</a>{% endif %}
 <div class="head">
-  <p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>
+  <p class="back"><a href="{{ base }}">{{ back_text }}</a></p>
   <div class="head-row">
     <h1>{{ t("change.title") }}: {{ heading }}</h1>
     <p class="tags">{{ ui.tag(t("change.state." ~ state), "turn" if my_turn else {"healthy": "good", "failed": "bad", "rolled_back": "bad", "unfit": "bad", "reject": "", "outdated": "", "replaced": "", "waiting": ""}.get(state, "run")) }}</p>
   </div>
   {% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
 </div>
-{{ ui.path(step, tone=tone) }}
+{% if step %}{{ ui.path(step, tone=tone) }}{% endif %}
 
 {% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
 {% if (change.rollback_asked and change.last_step != "rolled_back") or (change.answer == "reject" and change.under_way) %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
@@ -31,7 +31,7 @@
 <div class="story">
   <section class="sheet">
     <h2>{{ t("change.what") }}</h2>
-    <p class="text">{{ draft.fix }}</p>
+    <p class="text">{{ what }}</p>
     <small>{{ t("card.risk") }}: <span class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</span></small>
   </section>
   <section class="sheet">
@@ -68,7 +68,7 @@
     <pre class="diff" tabindex="0">{% for kind, line in file.lines %}<span class="{{ kind }}">{{ line }}</span>{% endfor %}</pre>
   </details>
   {% endfor %}
-  <p><a href="/cards/{{ card.id }}/changes/{{ c.commit }}/patch">{{ t("change.patch") }}</a></p>
+  <p><a href="{{ base }}/changes/{{ c.commit }}/patch">{{ t("change.patch") }}</a></p>
 </section>
 
 {% if asks or can_take_back %}
@@ -77,13 +77,14 @@
 {% call ui.sheet(turn=my_turn) %}
   <div class="asked" id="decision">
     {% if change.answer == "approve" %}<h2>{{ t("change.approved") }}</h2>
+    {% elif alone and releases_on %}<h2>{{ t("idea.diff.alone") }}</h2><small>{{ t("idea.diff.alone_hint") }}</small>
     {% elif releases_on %}<h2>{{ t("change.question") }}</h2><small>{{ t("change.approve_hint", commit=c.commit[:12]) }}</small>
-    {% else %}<h2>{{ t("change.releases_off") }}</h2><small>{{ t("change.releases_off_hint") }}</small>{% endif %}
-    <small><strong>{{ t("change.stop" if change.answer == "approve" else "change.reject") }}:</strong> {{ t("change.reject_hint") }}</small>
+    {% else %}<h2>{{ t("change.releases_off") }}</h2><small>{{ releases_off_hint }}</small>{% endif %}
+    <small><strong>{{ t("change.stop" if change.answer == "approve" or alone else "change.reject") }}:</strong> {{ reject_hint }}</small>
   </div>
   <div class="acts">
-    {% if change.answer != "approve" and releases_on %}{{ answer(t("change.approve"), "approve", main=true) }}{% endif %}
-    {{ answer(t("change.stop" if change.answer == "approve" else "change.reject"), "reject") }}
+    {% if change.answer != "approve" and releases_on and not alone %}{{ answer(t("change.approve"), "approve", main=true) }}{% endif %}
+    {{ answer(t("change.stop" if change.answer == "approve" or alone else "change.reject"), "reject") }}
   </div>
 {% endcall %}
 {% endif %}

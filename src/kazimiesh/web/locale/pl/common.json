@@ -78,6 +78,7 @@
   "repair.copy_unreadable": "Kopii kodu nie da się odczytać jako repozytorium gita.",
   "repair.model": "Usługa modelu nie odpowiedziała.",
   "repair.rules": "Zaproponowane pliki łamały zasady warsztatu.",
+  "repair.not_wanted": "Pomysł został wycofany w trakcie pisania zmiany.",
   "repair.own_fault": "Zawiódł sam warsztat.",
   "stats.reason.no_data": "Brak danych do oceny",
   "stats.reason.too_small": "Za małe, by zmniejszyć o połowę",

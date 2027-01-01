@@ -9,7 +9,7 @@ import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 
 from fastapi import FastAPI, Request
 from starlette.responses import Response
@@ -49,7 +49,7 @@ _WITH_FILE = (IdeaStatus.TALKING, IdeaStatus.BUILDING)
 _GROUPS = ("waits", "card", "under_way", "later", "over")
 _GROUP_OF = {IdeaStatus.WAITING: "card", IdeaStatus.TALKING: "under_way", IdeaStatus.BUILDING: "under_way",
              IdeaStatus.MEASURING: "under_way", IdeaStatus.LATER: "later"}
-_TONES = {IdeaStatus.DRAFT: "turn", IdeaStatus.OPEN: "turn", IdeaStatus.TALKING: "run",
+_TONES = {IdeaStatus.OPEN: "turn", IdeaStatus.TALKING: "run",
           IdeaStatus.BUILDING: "run", IdeaStatus.MEASURING: "run"}
 _VERDICT_TONES = {Verdict.HELPED: "good", Verdict.WORSE: "bad"}
 _TEXT_FIELDS = ("seen", "proposal", "serves", "alternative", "why_unsure")
@@ -58,11 +58,6 @@ _TEXT_FIELDS = ("seen", "proposal", "serves", "alternative", "why_unsure")
 def idea_title(idea: Idea) -> str:
     first = idea.words.split("\n", 1)[0]
     return first if len(first) <= _TITLE else first[:_TITLE].rstrip() + "…"
-
-
-def state_name(idea: Idea) -> str:
-    """The text key of the state."""
-    return f"idea.status.{idea.status}"
 
 
 def _normalised(value: str) -> str:
@@ -109,7 +104,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
                 if idea.app_id != app_id:
                     continue
                 asks = panel.idea_waits(idea)
-                state = "idea.status.judge" if asks and idea.status == IdeaStatus.CLOSED else state_name(idea)
+                state = panel.idea_state(idea)
                 groups["waits" if asks else _GROUP_OF.get(idea.status, "over")].append({
                     "id": idea.id, "title": idea_title(idea), "state": state,
                     "tone": "turn" if asks else _TONES.get(idea.status, ""),
@@ -243,8 +238,12 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         judging = (idea.status == IdeaStatus.CLOSED and record.verdict == Verdict.NOT_ENOUGH_DATA)
         uses = draft is not None and draft.expected is not None and draft.expected.measure.kind in _USES
         failure = failure_of(language, idea)
+        build = panel.desk.build(idea) if panel.desk else None
+        builds = bool(panel.desk and panel.desk.builds(idea.app_id))
+        # Without the file as the main way: the service builds it.
+        alone = idea.status == IdeaStatus.BUILDING and builds and (build is None or build.state != "by_hand")
         values = None
-        if idea.status in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
+        if idea.status in (IdeaStatus.WAITING, IdeaStatus.OPEN):
             values = {**form_values(language, idea), **(written or {})}
         share = lambda value: (text(language, "idea.no_value") if value is None else  # noqa: E731
                                _shown_value(language, draft.expected.measure.kind, value, percent=True,
@@ -254,7 +253,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             request, "idea.html", status, area="card", app_id=idea.app_id,
             notice=wrong and text(language, wrong, limit=WORDS_LIMIT) or notice,
             idea=idea, heading=idea_title(idea), draft=draft, record=record, values=values, written=written,
-            state="idea.status.judge" if judging and asks else state_name(idea),
+            state=panel.idea_state(idea), build=build, builds=builds, alone=alone,
+            started_alone=build is not None and record.decision is None and panel.ideas.started_alone(idea.id),
+            too_few=panel.ideas.entries_too_few(idea, panel.clock().astimezone(UTC).date())
+            if idea.status in (IdeaStatus.OPEN, IdeaStatus.BUILDING) and idea.release_day is None else None,
             tone="turn" if asks else _TONES.get(idea.status, ""),
             verdict_tone=_VERDICT_TONES.get(record.verdict, ""),
             back=f"/projects/{idea.app_id}/ideas", app_name=panel.app_name(idea.app_id),
@@ -342,7 +344,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         session, form, idea, answer = await changing(request, idea_id, _CARD_BYTES)
         if answer:
             return answer
-        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
+        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.OPEN):
             return stale(request, idea.id)
         kept = {name: form.get(name, "") for name in (*_TEXT_FIELDS, "change", "confidence", "measure", "target")}
         if form.get("shown") != idea.status:
@@ -360,12 +362,12 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
     def overtaken(request: Request, idea_id: int, shown: str | None, kept: Mapping[str, str]) -> Response:
         """Refuse a card form drawn from a state that has passed, and keep what was typed into it."""
         idea = panel.ideas.get(idea_id)
-        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
+        if idea.status not in (IdeaStatus.WAITING, IdeaStatus.OPEN):
             return stale(request, idea_id)
         # Only what was typed: a field left as the empty form had it must not wipe the card of the model.
         blank = form_values(panel.language_of(request), replace(idea, draft=None))
         typed = {name: value for name, value in kept.items() if value and value != blank[name]}
-        arrived = shown == IdeaStatus.WAITING and idea.status == IdeaStatus.DRAFT
+        arrived = shown == IdeaStatus.WAITING and idea.status == IdeaStatus.OPEN
         return page(request, idea, 409, wrong="idea.card_arrived" if arrived else "idea.stale", written=typed)
 
     @app.post("/ideas/{idea_id}/decide")
@@ -397,8 +399,26 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         try:
             panel.ideas.decide(idea.id, decision, panel.clock(), reason, note, shown=shown)
         except NotAllowed:
+            build = panel.desk.build(panel.ideas.get(idea.id)) if panel.desk else None
+            if build is not None and build.deployed:
+                return page(request, panel.ideas.get(idea.id), 409, wrong="idea.take_back_first")
             return stale(request, idea.id)
         return done(session, idea, "idea.decided")
+
+    @app.post("/ideas/{idea_id}/build")
+    async def build_anew(request: Request, idea_id: str):
+        session, form, idea, answer = await changing(request, idea_id)
+        if answer:
+            return answer
+        acts = {"again": panel.desk.again, "start": panel.desk.start} if panel.desk else {}
+        act = acts.get(form.get("action", ""))
+        if act is None:
+            return page(request, idea, 400, wrong="error.bad_form")
+        try:
+            act(idea, panel.clock())
+        except NotAllowed:
+            return stale(request, idea.id)
+        return done(session, idea, "idea.build.ordered")
 
     @app.post("/ideas/{idea_id}/stage")
     async def set_stage(request: Request, idea_id: str):
@@ -414,7 +434,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         except ValueError:
             return stale(request, idea.id)
         try:
-            panel.ideas.set_stage(idea.id, stage, shown=shown)
+            panel.ideas.set_stage(idea.id, stage, shown=shown, now=panel.clock())
         except NotAllowed:
             return stale(request, idea.id)
         return done(session, idea, "idea.stage_saved")

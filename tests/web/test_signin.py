@@ -16,9 +16,10 @@ HASH = PasswordHasher(time_cost=1, memory_cost=64, parallelism=1).hash("x")
 
 OPEN_PATHS = {"/health", "/login", "/language", "/static/style.css", "/static/fonts/{name}"}
 CHANGE = f"/cards/1/changes/{'b' * 40}"
-PAGES = ["/", "/history", CHANGE, f"{CHANGE}/patch", "/cards/1", "/cards/999", "/cards/abc", "/cards/1/work-order", "/cards/3/work-order"]
+IDEA_CHANGE = f"/ideas/1/changes/{'b' * 40}"
+PAGES = ["/", "/history", CHANGE, f"{CHANGE}/patch", IDEA_CHANGE, f"{IDEA_CHANGE}/patch", "/cards/1", "/cards/999", "/cards/abc", "/cards/1/work-order", "/cards/3/work-order"]
 ACTIONS = ["/cards/1/decision", "/cards/1/cause", "/cards/3/release", "/logout",
-           "/cards/1/again", f"{CHANGE}/decision"]
+           "/cards/1/again", f"{CHANGE}/decision", f"{IDEA_CHANGE}/decision"]
 
 
 def routes(app, method):
@@ -26,9 +27,9 @@ def routes(app, method):
 
 
 def test_the_lists_here_name_every_route(anonymous):
-    fill = lambda paths: {p.replace("{card_id}", "1").replace("{commit}", "b" * 40) for p in paths}
+    fill = lambda paths: {p.replace("{card_id}", "1").replace("{idea_id}", "1").replace("{commit}", "b" * 40) for p in paths}
     assert fill(routes(anonymous.app, "GET")) - OPEN_PATHS <= set(PAGES)
-    posted = {p.replace("{card_id}", "3" if "release" in p else "1").replace("{commit}", "b" * 40)
+    posted = {p.replace("{card_id}", "3" if "release" in p else "1").replace("{idea_id}", "1").replace("{commit}", "b" * 40)
               for p in routes(anonymous.app, "POST")}
     assert posted - OPEN_PATHS == set(ACTIONS)
     assert all(isinstance(r, APIRoute) for r in anonymous.app.routes)

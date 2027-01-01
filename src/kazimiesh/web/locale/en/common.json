@@ -78,6 +78,7 @@
   "repair.copy_unreadable": "The copy of the code is not a git repository that can be read.",
   "repair.model": "The model service did not answer.",
   "repair.rules": "The proposed files broke the workshop's rules.",
+  "repair.not_wanted": "The idea was withdrawn while the change was being written.",
   "repair.own_fault": "The workshop itself failed.",
   "stats.reason.no_data": "No data to judge",
   "stats.reason.too_small": "Too small to halve",

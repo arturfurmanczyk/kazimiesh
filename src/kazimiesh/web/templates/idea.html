@@ -70,15 +70,12 @@
   {% endif %}
   {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
 {% endcall %}
-{% elif idea.status == "draft" %}
-{% call ui.sheet() %}
-  {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
-{% endcall %}
 {% elif idea.status == "open" %}
 {% call ui.sheet(turn=true) %}
   <div class="asked" id="decision">
     <h2>{{ t("idea.decide") }}</h2>
-    <small><strong>{{ t("idea.yes") }}:</strong> {{ t("idea.yes_hint") }}</small>
+    <small><strong>{{ t("idea.yes") }}:</strong> {{ t("idea.yes_hint_auto" if builds else "idea.yes_hint") }}</small>
+    {% if not builds %}<small>{{ t("idea.no_workshop") }}</small>{% endif %}
     {% if large %}<small>{{ t("idea.large_hint") }}</small>{% endif %}
     <small><strong>{{ t("idea.talk") }}:</strong> {{ t("idea.talk_hint") }}</small>
     <small><strong>{{ t("idea.later") }}:</strong> {{ t("idea.later_hint") }}</small>
@@ -92,9 +89,45 @@
 {% endcall %}
 {% endif %}
 
-{% if has_file %}
+{% if build %}
+{% call ui.sheet(t("idea.build.title"), turn=build.state in ("asks", "stopped", "failed")) %}
+  {% if started_alone %}<p>{{ t("idea.build.alone") }}</p>{% endif %}
+  <p><strong>{{ t("idea.build.now." ~ build.state) }}</strong></p>
+  {% if build.why %}<p>{{ t("idea.why." ~ build.why) }}</p>{% endif %}
+  {% if build.change %}
+  {% set address = "/ideas/" ~ idea.id ~ "/changes/" ~ build.change.change.commit %}
+  <p>{{ ui.link_button(t("idea.build.look"), address, main=build.state == "asks") }}</p>
+  {% if build.state == "asks" %}
+  <div class="acts">
+    <form method="post" action="{{ address }}/decision">{{ token() }}{{ ui.button(t("change.approve"), "decision", "approve", main=true) }}</form>
+    <form method="post" action="{{ address }}/decision">{{ token() }}{{ ui.button(t("change.reject"), "decision", "reject") }}</form>
+  </div>
+  {% endif %}
+  {% if build.can_take_back %}
+  {% if build.deployed and idea.status == "building" %}<p><small>{{ t("idea.take_back_first") }}</small></p>{% endif %}
+  <details>
+    <summary>{{ t("change.rollback") }}</summary>
+    <p>{{ t("change.rollback_hint") }}</p>
+    <form method="post" action="{{ address }}/decision">{{ token() }}<button class="stop" name="decision" value="roll_back">{{ t("change.rollback_confirm") }}</button></form>
+  </details>
+  {% endif %}
+  {% endif %}
+  {% if build.state == "by_hand" and builds %}
+  <form method="post" action="/ideas/{{ idea.id }}/build">{{ token() }}{{ ui.button(t("idea.build.start"), "action", "start", main=true) }}</form>
+  {% endif %}
+  {% if build.can_ask_again %}
+  <form method="post" action="/ideas/{{ idea.id }}/build">{{ token() }}{{ ui.button(t("idea.again"), "action", "again", main=true) }}</form>
+  {% endif %}
+  {% if build.can_talk %}{{ decision(t("idea.talk"), "talk") }}{% endif %}
+  {% if build.can_drop %}{{ refusal(t("idea.confirm_no"), t("idea.build.stop" if build.state in ("waiting", "working", "later", "ready", "going_out") else "idea.drop")) }}{% endif %}
+  {% if has_file and alone %}<p><small><a href="/ideas/{{ idea.id }}/brief.md">{{ t("idea.file_instead") }}</a></small></p>{% endif %}
+{% endcall %}
+{% endif %}
+
+{% if has_file and not alone %}
 {% call ui.sheet(t("idea.file")) %}
   <p>{{ t("idea.file_talk" if idea.status == "talking" else "idea.file_build") }}</p>
+  {% if idea.status == "building" and not builds %}<p><small>{{ t("idea.no_workshop") }}</small></p>{% endif %}
   <p>{{ ui.link_button(t("idea.download"), "/ideas/" ~ idea.id ~ "/brief.md", main=true) }}</p>
 {% endcall %}
 {% endif %}
@@ -119,7 +152,8 @@
 {% endif %}
 
 {% if idea.status == "building" %}
-{% call ui.sheet(t("idea.release")) %}
+{% call ui.sheet() %}
+  {% if alone %}<details{% if written %} open{% endif %}><summary>{{ t("idea.release_by_hand") }}</summary>{% else %}<h2>{{ t("idea.release") }}</h2>{% endif %}
   {% if idea.release_version %}<p>{{ t("release.recorded_version", version=idea.release_version) }}</p>{% endif %}
   {% if idea.release_day %}<p>{{ t("release.recorded_day", day=released) }}</p>{% endif %}
   {% set by = written.by if written and written.by is defined and written.by in ("version", "day") else release_by %}
@@ -135,7 +169,8 @@
     </fieldset>
     {{ ui.button(t("release.save")) }}
   </form>
-  {{ refusal(t("idea.confirm_no"), t("idea.drop")) }}
+  {% if alone %}</details>{% endif %}
+  {% if not build %}{{ refusal(t("idea.confirm_no"), t("idea.drop")) }}{% endif %}
 {% endcall %}
 {% endif %}
 
@@ -214,6 +249,7 @@
     </div>
     <h3>{{ t("idea.expected") }}</h3>
     <p>{% for line in expected %}<span class="line">{{ line }}</span>{% endfor %}</p>
+    {% if too_few is not none %}<p class="warning">{{ t("idea.few_entries", count=too_few) }}</p>{% endif %}
     <h3>{{ t("idea.confidence") }}</h3>
     <p>{{ t("confidence." ~ draft.confidence) }}</p>
     {% if draft.why_unsure %}<p class="text">{{ draft.why_unsure }}</p>{% endif %}
@@ -221,10 +257,12 @@
   </section>
   {% endif %}
 
-  {% if idea.status == "draft" %}
+  {% if idea.status == "open" %}
   <section class="sheet">
-    <h2>{{ t("idea.edit") }}</h2>
-    {{ card_form() }}
+    <details{% if written %} open{% endif %}>
+      <summary>{{ t("idea.edit") }}</summary>
+      {{ card_form() }}
+    </details>
   </section>
   {% elif idea.status == "waiting" %}
   <section class="sheet">

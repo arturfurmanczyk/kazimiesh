@@ -147,12 +147,24 @@ class Panel:
 
     def idea_waits(self, idea: Idea) -> bool:
         """Whether the owner has something to do about the idea."""
-        if idea.status in (IdeaStatus.DRAFT, IdeaStatus.OPEN):
+        if idea.status == IdeaStatus.OPEN:
             return True
+        if idea.status == IdeaStatus.BUILDING:
+            build = self.desk.build(idea) if self.desk else None
+            return build is not None and build.state in ("asks", "stopped", "failed")
         if idea.status == IdeaStatus.WAITING:
             return idea.tries >= MOST_TRIES
         return (idea.status == IdeaStatus.CLOSED
                 and self.ideas.record(idea.id).verdict == Verdict.NOT_ENOUGH_DATA)
+
+    def idea_state(self, idea: Idea) -> str:
+        """The text key of the state, as short as a label."""
+        if idea.status == IdeaStatus.CLOSED and self.idea_waits(idea):
+            return "idea.status.judge"
+        build = self.desk.build(idea) if self.desk and idea.status == IdeaStatus.BUILDING else None
+        if build is not None and build.state not in ("by_hand", "waiting"):
+            return f"idea.build.state.{build.state}"
+        return f"idea.status.{idea.status}"
 
     def ideas_waiting(self) -> list[Idea]:
         return [] if self.ideas is None else [idea for idea in self.ideas.list() if self.idea_waits(idea)]
@@ -240,9 +252,9 @@ class Panel:
             return None
         return session, form
 
-    def lost(self, card_id: str) -> RedirectResponse:
-        """Ask to sign in again, say that nothing was saved, then return to the card."""
-        return self.redirect(f"/login?next={local_path(f'/cards/{card_id}')}&lost=1")
+    def lost(self, card_id: str, kind: str = "cards") -> RedirectResponse:
+        """Ask to sign in again, say that nothing was saved, then return to the card or idea."""
+        return self.redirect(f"/login?next={local_path(f'/{kind}/{card_id}')}&lost=1")
 
     def moment_of(self, language: str, moment: datetime) -> str:
         """The day and hour of a moment in the zone of the settings."""

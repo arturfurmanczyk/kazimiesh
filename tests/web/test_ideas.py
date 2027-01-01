@@ -311,7 +311,7 @@ def test_a_draft_that_lands_while_the_owner_types_keeps_its_size_and_risk(panel)
 def test_saving_a_card_twice_changes_nothing(panel):
     idea_id = panel.waiting()
     panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields())
-    again = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="Other."))
+    again = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="Other.", shown="waiting"))
     assert again.status_code == 409 and panel.ideas.get(idea_id).draft.proposal == "Add example searches."
 
 
@@ -321,7 +321,7 @@ def test_the_draft_of_a_model_is_the_start_of_the_form(panel):
     assert "Show three example searches." in page and 'value="step_share:buy:product:order" selected' in page
     assert re.search(r'name="target"[^>]*value="5"', page)
     for decision in ("yes", "talk", "later"):
-        assert f'name="decision" value="{decision}"' not in page
+        assert f'name="decision" value="{decision}"' in page
 
 
 @pytest.mark.parametrize("measure, target, expected", [
@@ -366,7 +366,7 @@ def test_long_texts_of_a_model_survive_the_form(panel):
 
 def test_a_drafted_idea_can_be_dropped(panel):
     idea_id = panel.drafted()
-    assert panel.post(f"/ideas/{idea_id}/decide", decision="no", reason="bad_idea", shown="draft").status_code == 303
+    assert panel.post(f"/ideas/{idea_id}/decide", decision="no", reason="bad_idea", shown="open").status_code == 303
     assert panel.status(idea_id) == IdeaStatus.REJECTED
 
 
@@ -600,15 +600,15 @@ def test_a_card_that_arrived_while_the_owner_typed_is_shown_before_theirs_is_sav
     panel.ideas.save_draft(idea_id, draft(proposal="The proposal of the model."))
     typed = panel.card_fields(proposal="What I typed.", seen="", shown="waiting")
     answer = panel.post(f"/ideas/{idea_id}/publish", **typed)
-    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.OPEN
     assert panel.ideas.get(idea_id).draft.proposal == "The proposal of the model."
     page = html.unescape(answer.text)
     assert "The proposal of the model." in page and "What I typed." in page
-    assert 'name="shown" value="draft"' in answer.text
+    assert 'name="shown" value="open"' in answer.text
     # Only what was typed is kept: a field left empty must not wipe what the model has just written.
     assert re.search(r'<textarea id="f-seen"[^>]*>\n(.*?)</textarea>', answer.text, re.S).group(1) == draft().seen
     assert re.search(r'<option value="step_share:buy:product:order" selected', answer.text)
-    assert panel.post(f"/ideas/{idea_id}/publish", **{**typed, "shown": "draft"}).status_code == 303
+    assert panel.post(f"/ideas/{idea_id}/publish", **{**typed, "shown": "open"}).status_code == 303
     assert panel.ideas.get(idea_id).draft.proposal == "What I typed."
 
 
@@ -622,7 +622,7 @@ def test_a_draft_that_lands_while_the_card_is_being_saved_is_not_overwritten(pan
 
     monkeypatch.setattr(SqliteIdeas, "publish", publish)
     answer = panel.post(f"/ideas/{idea_id}/publish", **panel.card_fields(proposal="What I typed.", shown="waiting"))
-    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.DRAFT
+    assert answer.status_code == 409 and panel.status(idea_id) == IdeaStatus.OPEN
     assert "What I typed." in answer.text
 
 
