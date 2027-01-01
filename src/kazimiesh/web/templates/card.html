@@ -33,7 +33,8 @@
         <label for="no-note">{{ t("note.label") }}</label>
         <textarea id="no-note"{{ described("decision") }} name="note" maxlength="{{ note_limit }}" rows="2">
 {{ written.note if written.form == "decision" }}</textarea>
-        {{ ui.button(t("decide.confirm_no"), "decision", "no") }}
+        {# A rejected card has no way back, so it must not look like the other buttons. #}
+        <button class="stop" name="decision" value="no">{{ t("decide.confirm_no") }}</button>
       </form>
     </details>
   </div>
@@ -119,14 +120,18 @@
 
 {% block content %}
 {% if card.status == "open" or finished %}<a class="skip" href="#decision">{{ t("decide.jump") }}</a>{% endif %}
-<p class="back"><a href="{{ back_to }}">{{ back_text or t("back") }}</a></p>
-<h1>{{ heading }}</h1>
-{% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
-<p class="tags">
-  {{ ui.tag(t(state[0]), state[1]) }}
-  {% if record.result %}{{ ui.tag(t("verdict." ~ record.result.verdict), {"helped": "good", "worse": "bad"}.get(record.result.verdict, "")) }}{% endif %}
-  {% if card.status == "later" and card.hidden_until %}<span>{{ t("card.hidden_until", day=dates.hidden_until) }}</span>{% endif %}
-</p>
+<div class="head">
+  <p class="back"><a href="{{ back_to }}">{{ back_text or t("back") }}</a></p>
+  <div class="head-row">
+    <h1>{{ heading }}</h1>
+    <p class="tags">
+      {{ ui.tag(t(state[0]), state[1]) }}
+      {% if record.result %}{{ ui.tag(t("verdict." ~ record.result.verdict), {"helped": "good", "worse": "bad"}.get(record.result.verdict, "")) }}{% endif %}
+      {% if card.status == "later" and card.hidden_until %}<span>{{ t("card.hidden_until", day=dates.hidden_until) }}</span>{% endif %}
+    </p>
+  </div>
+  {% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
+</div>
 {{ ui.path(step, tone=tone, notes={"found": found_on}) }}
 {% if stopped %}<p class="alert">{{ t(stopped) }}{% if work.can_ask_again and stopped != "code.closed_path" %} {{ t("card.stopped_ask") }}{% endif %}</p>{% endif %}
 
@@ -136,19 +141,19 @@
 {% endif %}
 {% if waited and not finished %}<p class="notice" role="status">{{ t(reminder, days=waited) }}</p>{% endif %}
 {% if by_rules %}<p>{{ t("card.by_rules", moment=by_rules) }}</p>{% endif %}
-{% if paused and card.status in ("open", "in_repair") %}<p class="alert">{{ t("card.paused") }}</p>{% endif %}
+{% if paused and card.status in ("open", "in_repair") %}<p class="alert paused">{{ t("card.paused") }}</p>{% endif %}
 {% if record.reject_reason %}<p>{{ t("card.rejected_because", reason=t("reason." ~ record.reject_reason)) }}</p>{% endif %}
 {% if record.reject_note %}<p class="text">{{ t("note.yours", note=record.reject_note) }}</p>{% endif %}
 
 <div class="cols">
-<div class="story sheet">
-  <section>
+<div class="story">
+  <section class="sheet">
     <h2>{{ t("card.evidence") }}</h2>
     <p class="text">{{ draft.evidence }}</p>
     {% if chart %}<small aria-hidden="true">{{ t(chart_label) }}</small>
     {{ ui.chart(chart, t(chart_label)) }}{% endif %}
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("story.why") }}</h2>
     {% if draft.cause %}
     <p class="text">{{ draft.cause }}</p>
@@ -158,12 +163,12 @@
     <p>{{ t("card.needs_data") }}</p>
     {% endif %}
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("card.record" if records else "story.fix") }}</h2>
     <p class="text">{{ draft.fix }}</p>
     <small>{{ t("card.risk") }}: <span class="risk-{{ draft.risk }}">{{ t("level." ~ draft.risk) }}</span></small>
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("story.proof") }}</h2>
     {% if promise %}<p>{% for line in promise %}<span class="line">{{ line }}</span>{% endfor %}</p>
     {% elif records %}<p>{{ t("story.proof_record") }}</p>{% endif %}
@@ -175,13 +180,13 @@
     {% endif %}
   </section>
   {% if events %}
-  <section id="history">
+  <section class="sheet" id="history">
     <h2>{{ t("story.history") }}</h2>
     {{ ui.timeline(events) }}
   </section>
   {% endif %}
   {% if past_fixes %}
-  <section>
+  <section class="sheet">
     <h2>{{ t("past.title") }}</h2>
     <ul class="past">
       {% for past in past_fixes %}

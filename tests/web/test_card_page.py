@@ -66,6 +66,12 @@ def test_the_way_back_names_the_project(screen):
     assert '<p class="back"><a href="/projects/demo-shop">Demo shop</a></p>' in screen.page(f"/cards/{card.id}")
 
 
+def test_rejecting_a_card_does_not_look_like_the_yes(screen):
+    page = screen.page(f"/cards/{screen.card().id}")
+    assert '<button class="stop" name="decision" value="no">' in page
+    assert page.count('class="primary"') == 1 and '<button class="primary" name="decision" value="yes">' in page
+
+
 # The way of the card
 
 
