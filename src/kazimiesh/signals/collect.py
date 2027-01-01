@@ -15,10 +15,14 @@ from pathlib import Path
 
 from kazimiesh.core.contracts import SignalStore
 from kazimiesh.core.db import transaction, utc_text
-from kazimiesh.core.export import ExportError, parse_export
+from kazimiesh.core.export import Export, ExportError, parse_export
+from kazimiesh.core.profiles import Profile
 from kazimiesh.core.settings import AppSettings, Source
+from kazimiesh.growth.observations import MAX_OBSERVATIONS, SqliteObservations, accept
 
 MAX_SIGNALS = 20_000  # rows of one export that are stored and ranked
+# Refusals of an observation that take nothing away from the days of the export.
+_NOTHING_LOST = ("duplicate", "outside_period")
 
 
 class FetchError(Exception):
@@ -143,6 +147,7 @@ def collect(
     now: datetime,
     *,
     clock: Callable[[], datetime] | None = None,
+    profile: Profile | None = None,
 ) -> CollectResult:
     """Download and store one export. A failure is recorded too."""
     try:
@@ -162,11 +167,38 @@ def collect(
     if export.header.last_day >= fetched.astimezone(UTC).date():
         return _failed(conn, app, now, "future_period")
     # A broken export would replace good days with quiet ones. One without any row is quiet.
-    if export.rejected and not export.rows:
+    # Version 2 may hold observations alone, and one bad one among them breaks nothing.
+    if export.rejected and not export.rows and not (
+            export.observations and all(rejected.observation for rejected in export.rejected)):
         reasons = Counter(rejected.reason for rejected in export.rejected)
         return _failed(conn, app, now, "all_rows_rejected", reasons)
-    store.save(app.id, export, now)
+    with transaction(conn):
+        store.save(app.id, export, now)
+        if export.observes:
+            _observe(conn, app.id, export, profile)
     return CollectResult(None, len(export.rows), len(export.rejected))
+
+
+def _observe(conn: sqlite3.Connection, app_id: str, export: Export, profile: Profile | None) -> None:
+    """Keep the observations, and write what was refused to the fetch that was just saved."""
+    refused = Counter(rejected.reason for rejected in export.rejected if rejected.observation)
+    if len(export.observations) > MAX_OBSERVATIONS:
+        kept = []
+        refused["too_many_observations"] += len(export.observations)
+    else:
+        kept, unknown = accept(app_id, profile, export.observations)
+        refused += unknown
+    # What a broken row was about is unknown, and days saved without it would read as days
+    # without use. The same when no name was known. The stored days stay as they were.
+    broken = any(r.observation and r.reason not in _NOTHING_LOST for r in export.rejected)
+    if profile is not None and not broken and (kept or not refused):
+        header = export.header
+        SqliteObservations(conn).save(app_id, "app", header.first_day, header.last_day, kept)
+    if refused:
+        conn.execute(
+            "UPDATE fetches SET observations_refused = ? WHERE id = (SELECT max(id) FROM fetches WHERE app_id = ?)",
+            (json.dumps(refused, sort_keys=True), app_id),
+        )
 
 
 def _failed(

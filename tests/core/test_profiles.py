@@ -106,3 +106,40 @@ def test_a_refusal_never_quotes_the_file(text):
     with pytest.raises(SettingsError) as error:
         with_profiles(SETTINGS, {"demo": text})
     assert "words" not in str(error.value) and "[" not in str(error.value)
+
+
+SITE = """
+name: Demo shop
+goal: The site loads fast.
+metrics:
+  load-time: {app: demo-shop, better: lower}
+  visits: {app: demo-site, better: higher}
+"""
+
+
+@pytest.mark.parametrize("value", [0, 2, 2.5])
+def test_a_target_can_be_a_metric_of_a_part(value):
+    text = SITE + f"target: {{app: demo-site, metric: visits, value: {value}}}"
+    profile = with_profiles(SETTINGS, {"demo": text}).profiles["demo"]
+    assert profile.target == Expected(Measure(MeasureKind.METRIC, "visits"), float(value), 28)
+    assert type(profile.target.target) is float and profile.target_app == "demo-site"
+
+
+@pytest.mark.parametrize("target, message", [
+    ("{app: demo-site, metric: load-time, value: 2}", "target.metric"),  # of another application
+    ("{app: demo-site, metric: speed, value: 2}", "target.metric"),
+    ("{app: demo-site, metric: [visits], value: 2}", "target.metric"),
+    ("{app: other-app, metric: visits, value: 2}", "target.app"),
+    ("{app: demo-site, metric: visits}", "missing key value"),
+    ("{app: demo-site, metric: visits, value: -1}", "target.value"),
+    ("{app: demo-site, metric: visits, value: .inf}", "target.value"),
+    ("{app: demo-site, metric: visits, value: .nan}", "target.value"),
+    ("{app: demo-site, metric: visits, value: true}", "target.value"),
+    ("{app: demo-site, metric: visits, value: " + "9" * 400 + "}", "target.value"),
+    ("{app: demo-site, metric: visits, value: 2, path: buy}", "unknown key path"),
+    ("{app: demo-site, metric: visits, value: 2, from: a, to: b}", "unknown key from"),
+])
+def test_a_target_of_a_metric_is_checked(target, message):
+    with pytest.raises(SettingsError, match=message) as error:
+        with_profiles(SETTINGS, {"demo": SITE + "target: " + target})
+    assert "profiles/demo.yaml" in str(error.value)

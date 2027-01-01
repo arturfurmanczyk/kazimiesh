@@ -1,4 +1,4 @@
-"""The export format, version 1: JSON Lines, one header line and then one line per row.
+"""The export format, versions 1 and 2: JSON Lines, one header line and then one line per row.
 
 The data comes from outside, so no message and no result ever repeats refused content.
 """
@@ -10,7 +10,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
+from kazimiesh.core.observations import DEVICES, FIELDS, NAME_FIELD, Observation, ObservationKind
+
 SCHEMA = "kazimiesh.signals/1"
+SCHEMA_2 = "kazimiesh.signals/2"  # all of version 1, and observations
 MAX_ROWS = 200_000
 MAX_DAYS = 92
 MAX_LINE = 8192  # characters; the longest row of allowed values is far shorter
@@ -76,6 +79,7 @@ class ErrorCount:
 class Rejected:
     line: int  # 1 is the header
     reason: str
+    observation: bool = False  # a row of a kind that only version 2 has
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,8 @@ class Export:
     header: ExportHeader
     rows: tuple[DailyCount | ErrorCount, ...]
     rejected: tuple[Rejected, ...]
+    observations: tuple[Observation, ...] = ()
+    observes: bool = False  # version 2: without it, no observation says that there was no use
 
 
 class _Refused(ValueError):
@@ -96,17 +102,46 @@ def parse_export(text: str) -> Export:
         raise ExportError("empty")
     if header_number != 1:
         raise ExportError("bad_header")
-    header = _header(header_line)
+    header, observes = _header(header_line)
 
     rows: list[DailyCount | ErrorCount] = []
+    observations: list[Observation] = []
     rejected: list[Rejected] = []
     hours_by_key: dict[tuple, set[int | None]] = {}
+    observed: set[tuple] = set()
+    row_lines = observation_lines = 0
     # One line at a time, so that a huge export is given up before it fills the memory.
-    for count, (number, line) in enumerate(numbered, 1):
-        if count > MAX_ROWS:
-            raise ExportError("too_many_rows")
+    for number, line in numbered:
+        values, refusal = None, None
         try:
-            row = _row(line, header)
+            values = _read(line)
+        except _Refused as refused:
+            refusal = str(refused)
+        kind = None if values is None else values.get("kind")
+        observation = observes and isinstance(kind, str) and kind in FIELDS
+        if observation:
+            # Counted apart, so that observations never cost the rows of the errors. What is
+            # beyond the bound is not read: so many are not kept anyway.
+            observation_lines += 1
+            if observation_lines > MAX_ROWS:
+                continue
+        else:
+            row_lines += 1
+            if row_lines > MAX_ROWS:
+                raise ExportError("too_many_rows")
+        try:
+            if refusal:
+                raise _Refused(refusal)
+            if observation:
+                found = _observation(values, header)
+                key = (found.kind, found.day, found.hour, found.name, found.step, found.area, found.device,
+                       found.outcome)
+                if key in observed:
+                    raise _Refused("duplicate")
+                observed.add(key)
+                observations.append(found)
+                continue
+            row = _row(values, header)
             key = _key(row)
             hours = hours_by_key.setdefault(key, set())
             if row.hour in hours:
@@ -114,11 +149,11 @@ def parse_export(text: str) -> Export:
             if hours and (row.hour is None) != (None in hours):
                 raise _Refused("mixed_hours")
         except _Refused as refused:
-            rejected.append(Rejected(number, str(refused)))
+            rejected.append(Rejected(number, str(refused), observation))
         else:
             hours.add(row.hour)
             rows.append(row)
-    return Export(header, tuple(rows), tuple(rejected))
+    return Export(header, tuple(rows), tuple(rejected), tuple(observations), observes)
 
 
 def _lines(text: str) -> Iterator[tuple[int, str]]:
@@ -143,11 +178,11 @@ def _object(line: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-def _header(line: str) -> ExportHeader:
+def _header(line: str) -> tuple[ExportHeader, bool]:
     values = None if len(line) > MAX_LINE else _object(line)
     if values is None:
         raise ExportError("bad_header")
-    if values.get("schema") != SCHEMA:
+    if values.get("schema") not in (SCHEMA, SCHEMA_2):
         raise ExportError("wrong_schema")
     if not values.keys() <= _HEADER_FIELDS or any(values.get(name) is None for name in _HEADER_REQUIRED):
         raise ExportError("bad_header")
@@ -164,16 +199,21 @@ def _header(line: str) -> ExportHeader:
         raise ExportError("bad_header")
     if not 0 <= (last_day - first_day).days < MAX_DAYS or last_day >= generated_at.date():
         raise ExportError("bad_period")
-    return ExportHeader(service_name, service_version, environment, generated_at, first_day, last_day)
+    header = ExportHeader(service_name, service_version, environment, generated_at, first_day, last_day)
+    return header, values["schema"] == SCHEMA_2
 
 
-def _row(line: str, header: ExportHeader) -> DailyCount | ErrorCount:
-    """The checks run in the order of the reason codes; the first failure wins."""
+def _read(line: str) -> dict:
     if len(line) > MAX_LINE:
         raise _Refused("line_too_long")
     values = _object(line)
     if values is None:
         raise _Refused("not_json")
+    return values
+
+
+def _row(values: dict, header: ExportHeader) -> DailyCount | ErrorCount:
+    """The checks run in the order of the reason codes; the first failure wins."""
     kind = values.get("kind")
     if not isinstance(kind, str) or kind not in _ROW_FIELDS:
         raise _Refused("unknown_kind")
@@ -204,7 +244,7 @@ def _row(line: str, header: ExportHeader) -> DailyCount | ErrorCount:
                 raise _Refused("bad_value")
             distinct_items = _integer(distinct_items, 1, count)
         row = DailyCount(day, hour, _text(values["operation"]), channel, error_type, count,
-                         _duration(values.get("avg_duration_ms")), distinct_items)
+                         _number(values.get("avg_duration_ms")), distinct_items)
     else:
         level = values.get("level")
         if level is not None and level not in _LEVELS:
@@ -215,6 +255,33 @@ def _row(line: str, header: ExportHeader) -> DailyCount | ErrorCount:
     if not header.first_day <= day <= header.last_day:
         raise _Refused("outside_period")
     return row
+
+
+def _observation(values: dict, header: ExportHeader) -> Observation:
+    """As _row, for the kinds of version 2."""
+    kind = ObservationKind(values["kind"])
+    required, optional = FIELDS[kind]
+    required = ("day", NAME_FIELD[kind], *required)
+    if not values.keys() <= {"kind", *required, *optional}:
+        raise _Refused("unknown_field")
+    if any(values.get(name) is None for name in required):
+        raise _Refused("missing_field")
+
+    day = _day(values["day"])
+    hour = None if values.get("hour") is None else _integer(values["hour"], 0, 23)
+    count = None if values.get("count") is None else _integer(values["count"], 1, _MAX_COUNT)
+    succeeded = None if values.get("succeeded") is None else _integer(values["succeeded"], 0, count)
+    device = values.get("device")
+    if device is not None and device not in DEVICES:
+        raise _Refused("bad_value")
+    found = Observation(
+        kind, day, _text(values[NAME_FIELD[kind]]), hour, _optional_text(values.get("step")),
+        _optional_text(values.get("area")), device, _optional_text(values.get("outcome")), count, succeeded,
+        _number(values.get("value")), _number(values.get("duration_ms")),
+    )
+    if not header.first_day <= day <= header.last_day:
+        raise _Refused("outside_period")
+    return found
 
 
 def _key(row: DailyCount | ErrorCount) -> tuple:
@@ -262,7 +329,7 @@ def _integer(value: object, lowest: int, highest: int) -> int:
     return value
 
 
-def _duration(value: object) -> float | None:
+def _number(value: object) -> float | None:
     if value is None:
         return None
     if type(value) not in (int, float):

@@ -7,8 +7,10 @@ from pathlib import Path
 import pytest
 
 from kazimiesh.core.db import connect
+from kazimiesh.core.profiles import PathOf, Profile
 from kazimiesh.core.settings import AppSettings, Source
 from kazimiesh.demo.data import demo_export
+from kazimiesh.growth.observations import SqliteObservations
 from kazimiesh.signals.collect import CollectResult, FetchError, collect, fetch, ssh_command
 from kazimiesh.signals.store import SqliteSignals
 
@@ -205,3 +207,143 @@ def test_an_export_with_too_many_rows_to_rank_is_refused(conn):
     assert run(conn, lambda: rows(20_001)) == CollectResult("too_many_signals")
     assert rows_of_fetches(conn) == [("demo-shop", 0, "too_many_signals")] and covered(conn) == 0
     assert run(conn, lambda: rows(20_000)) == CollectResult(None, 20_000)
+
+
+SHOP = Profile(
+    "demo-shop", "Demo shop", "goal", None, None, paths=(PathOf("buy", "demo-shop", ("product", "cart")),),
+    actions=(), metrics=(), feedback=(), sensitive_paths={},
+)
+D1 = date(2026, 1, 30)
+CALLS = {"kind": "daily_count", "day": "2026-01-30", "operation": "search.query", "error.type": None, "count": 10}
+
+
+def step(n=0, **changes):
+    return {"kind": "step_count", "day": "2026-01-30", "path": "buy", "step": "cart",
+            "device": "phone", "count": n + 1, **changes}
+
+
+def version_2(*rows, schema="kazimiesh.signals/2"):
+    head = {"schema": schema, "service.name": "demo-shop", "deployment.environment.name": "production",
+            "generated_at": "2026-01-31T02:00:00Z", "first_day": "2026-01-30", "last_day": "2026-01-30"}
+    return "\n".join(json.dumps(row) for row in (head, *rows))
+
+
+def collect_with(conn, text, profile=SHOP):
+    return collect(conn, APP, SqliteSignals(conn), lambda: text, NOW, profile=profile)
+
+
+def count(conn, table):
+    return conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0]
+
+
+def refused_of_newest_fetch(conn):
+    text = conn.execute("SELECT observations_refused FROM fetches ORDER BY id DESC LIMIT 1").fetchone()[0]
+    return None if text is None else json.loads(text)
+
+
+def covered_by_observations(conn):
+    return SqliteObservations(conn).covered("demo-shop", D1, D1)
+
+
+def test_observations_are_saved_beside_the_rows(conn):
+    assert collect_with(conn, version_2(CALLS, step())) == CollectResult(None, 1)
+    assert count(conn, "signals") == 1 and count(conn, "observations") == 1
+    assert covered_by_observations(conn) == [D1] and refused_of_newest_fetch(conn) is None
+
+
+def test_refused_observations_are_told_with_the_fetch(conn):
+    result = collect_with(conn, version_2(CALLS, step(), step(path="sell"), step(device="watch")))
+    assert (result.error, result.rejected) == (None, 1)
+    assert refused_of_newest_fetch(conn) == {"unknown_name": 1, "bad_value": 1}
+
+
+def test_too_many_observations_do_not_cost_the_errors(conn):
+    steps = [step(0, step=f"s{n}") for n in range(5_001)]
+    result = collect_with(conn, version_2(CALLS, *steps))
+    assert result.error is None and count(conn, "signals") == 1 and count(conn, "observations") == 0
+    assert refused_of_newest_fetch(conn) == {"too_many_observations": 5_001}
+    assert covered_by_observations(conn) == []
+
+
+def test_exactly_the_limit_of_observations_is_taken(conn):
+    profile = Profile("demo-shop", "Demo shop", "goal", None, None,
+                      paths=(PathOf("buy", "demo-shop", tuple(f"s{n}" for n in range(5_000))),),
+                      actions=(), metrics=(), feedback=(), sensitive_paths={})
+    steps = [step(0, step=f"s{n}") for n in range(5_000)]
+    assert collect_with(conn, version_2(CALLS, *steps), profile).error is None
+    assert count(conn, "observations") == 5_000
+
+
+def test_too_many_observations_leave_the_stored_ones(conn):
+    collect_with(conn, version_2(step()))
+    collect_with(conn, version_2(*[step(0, step=f"s{n}") for n in range(5_001)]))
+    assert count(conn, "observations") == 1 and covered_by_observations(conn) == [D1]
+
+
+def test_version_1_covers_no_day_for_observations(conn):
+    collect_with(conn, version_2(CALLS, schema="kazimiesh.signals/1"))
+    assert covered_by_observations(conn) == []
+
+
+def test_version_1_leaves_the_observations_that_are_stored(conn):
+    collect_with(conn, version_2(step()))
+    collect_with(conn, version_2(CALLS, schema="kazimiesh.signals/1"))
+    assert count(conn, "observations") == 1
+
+
+def test_without_a_profile_no_day_counts_as_observed(conn):
+    assert collect_with(conn, version_2(CALLS, step()), profile=None).error is None
+    assert covered_by_observations(conn) == [] and refused_of_newest_fetch(conn) == {"no_profile": 1}
+
+
+def test_observations_that_were_all_refused_are_not_days_without_use(conn):
+    assert collect_with(conn, version_2(CALLS, step(device="watch"))).error is None
+    assert covered_by_observations(conn) == []
+
+
+def test_a_quiet_export_of_version_2_is_a_quiet_day(conn):
+    assert collect_with(conn, version_2()) == CollectResult(None)
+    assert covered_by_observations(conn) == [D1]
+
+
+def test_a_part_that_only_counts_steps_is_not_failed_by_one_bad_row(conn):
+    assert collect_with(conn, version_2(step(), step(device="watch"))) == CollectResult(None, 0, 1)
+
+
+@pytest.mark.parametrize("rows, reasons", [
+    ([step(device="watch")], {"bad_value": 1}),
+    ([step(), {"kind": "secret"}], {"unknown_kind": 1}),  # the rows of the errors may be what broke
+])
+def test_a_broken_export_of_version_2_replaces_nothing(conn, rows, reasons):
+    collect_with(conn, version_2(CALLS, step()))
+    result = collect_with(conn, version_2(*rows))
+    assert result == CollectResult("all_rows_rejected", 0, 1)
+    assert count(conn, "signals") == 1 and count(conn, "observations") == 1
+
+
+def test_rows_and_observations_are_saved_together_or_not_at_all(conn, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("stopped")
+
+    monkeypatch.setattr(SqliteObservations, "save", broken)
+    with pytest.raises(RuntimeError):
+        collect_with(conn, version_2(CALLS, step()))
+    assert count(conn, "signals") == 0 and count(conn, "fetches") == 0 and count(conn, "covered_days") == 0
+
+
+def test_a_broken_observation_makes_no_day_a_day_without_use(conn):
+    assert collect_with(conn, version_2(CALLS, step(), step(1, step="product", device="watch"))).error is None
+    assert count(conn, "signals") == 1 and count(conn, "observations") == 0
+    assert covered_by_observations(conn) == [] and refused_of_newest_fetch(conn) == {"bad_value": 1}
+
+
+def test_a_broken_observation_leaves_the_stored_ones(conn):
+    collect_with(conn, version_2(step()))
+    collect_with(conn, version_2(step(device="computer"), step(device="watch")))
+    assert [row[0] for row in conn.execute("SELECT device FROM observations")] == ["phone"]
+
+
+@pytest.mark.parametrize("extra", [step(), step(day="2026-01-29")], ids=["duplicate", "outside_period"])
+def test_a_row_that_loses_nothing_of_the_days_does_not_stop_them(conn, extra):
+    collect_with(conn, version_2(step(), extra))
+    assert count(conn, "observations") == 1 and covered_by_observations(conn) == [D1]
