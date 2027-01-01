@@ -34,6 +34,7 @@ from kazimiesh.web.texts import LANGUAGES, choose_language, number, text
 
 LANGUAGE_COOKIE = "kazimiesh_lang"
 # After so many failed drafts of a card only the owner can move the idea on.
+_SKIPPED = ("duplicate", "outside_period")
 IDEA_TRIES = 3
 # Codes of a failed download with words of their own; every code is shown as well.
 _FETCH_ERRORS = ("timeout", "too_large", "not_started", "not_utf8", "wrong_application", "future_period",
@@ -359,8 +360,11 @@ class Panel:
         """Why some counts of steps and buttons of a download were not kept."""
         known = ("unknown_name", "no_profile", "too_many_observations")
         lines = [text(language, f"project.refused_{code}", count=refused[code]) for code in known if code in refused]
+        # The same two as in signals/collect.py: they take nothing away from the days of the export.
+        if skipped := sum(refused.get(code, 0) for code in _SKIPPED):
+            lines.append(text(language, "project.refused_skipped", count=skipped))
         # Every other reason is a broken row, after which no counts of that download are kept.
-        if broken := {code: count for code, count in refused.items() if code not in known}:
+        if broken := {code: count for code, count in refused.items() if code not in (*known, *_SKIPPED)}:
             lines.append(text(language, "project.refused_broken", count=sum(broken.values()),
                               codes=", ".join(sorted(broken))))
         return lines

@@ -123,7 +123,7 @@
   {% if idea.release_day %}<p>{{ t("release.recorded_day", day=released) }}</p>{% endif %}
   {% set by = written.by if written and written.by is defined and written.by in ("version", "day") else release_by %}
   <form method="post" action="/ideas/{{ idea.id }}/release" class="release" novalidate>
-    {{ token() }}
+    {{ token() }}{{ drawn_from(recorded) }}
     <p><small>{{ t("idea.release_help") }}</small></p>
     <fieldset>
       <legend>{{ t("release.which") }}</legend>

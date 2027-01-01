@@ -9,7 +9,7 @@ from starlette.responses import HTMLResponse
 
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
-from kazimiesh.growth.types import Idea
+from kazimiesh.growth.types import Idea, IdeaStatus
 from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
 from kazimiesh.web.place import place_of
@@ -110,7 +110,8 @@ def _idea(panel: Panel, language: str, idea: Idea) -> dict[str, object]:
         "title": idea_title(idea),
         "app": panel.app_name(idea.app_id),
         "since": written_day(language, idea.created_at.astimezone(panel.zone).date()),
-        "state": state_name(idea),
+        # A finished idea is on the home page only while it asks for a judgment.
+        "state": "idea.status.judge" if idea.status == IdeaStatus.CLOSED else state_name(idea),
         "gist": idea.draft.proposal if idea.draft else None,
     }
 

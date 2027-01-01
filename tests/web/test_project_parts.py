@@ -110,7 +110,7 @@ def test_observations_older_than_four_weeks_are_not_seen(tmp_path):
     ('{"unknown_name": 2}', ["2", "profile does not know", "renamed"]),
     ('{"no_profile": 5}', ["5", "no profile"]),
     ('{"too_many_observations": 6000}', ["6000", "Too many"]),
-    ('{"bad_value": 1, "duplicate": 2}', ["3", "broken", "bad_value", "duplicate"]),
+    ('{"bad_value": 1, "duplicate": 2}', ["broken (1, bad_value)", "skipped (2)"]),
     ('{"a_code_of_tomorrow": 4}', ["4", "a_code_of_tomorrow"]),
 ])
 def test_refused_observations_are_told_with_their_reason(tmp_path, value, words):
@@ -119,6 +119,13 @@ def test_refused_observations_are_told_with_their_reason(tmp_path, value, words)
     page = text_of(screen, "/projects/demo-shop")
     for word in words:
         assert word in page, word
+
+
+def test_skipped_rows_are_not_called_a_lost_download(tmp_path):
+    screen = shop(tmp_path)
+    refused(screen, '{"duplicate": 1, "outside_period": 2}')
+    page = text_of(screen, "/projects/demo-shop")
+    assert "skipped (3)" in page and "broken" not in page and "no counts of this download" not in page
 
 
 @pytest.mark.parametrize("value", [None, "not json", "[]", '{"unknown_name": "x"}', "{}"])

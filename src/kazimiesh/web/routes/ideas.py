@@ -57,7 +57,7 @@ def idea_title(idea: Idea) -> str:
 
 
 def state_name(idea: Idea) -> str:
-    """The text key of the state; a finished idea that still asks the owner has one of its own."""
+    """The text key of the state."""
     return f"idea.status.{idea.status}"
 
 
@@ -222,7 +222,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         if idea.status in (IdeaStatus.WAITING, IdeaStatus.DRAFT):
             values = {**form_values(language, idea), **(written or {})}
         share = lambda value: (text(language, "idea.no_value") if value is None else  # noqa: E731
-                               _shown_value(language, draft.expected.measure.kind, value, percent=True)
+                               _shown_value(language, draft.expected.measure.kind, value, percent=True,
+                                            places=1 if draft.expected.measure.kind == MeasureKind.STEP_SHARE else 2)
                                if draft.expected else number(language, value))
         return panel.page(
             request, "idea.html", status, area="card", app_id=idea.app_id,
@@ -239,7 +240,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             seen=draft.seen if draft else "",
             measures=[(found, _option(language, measure)) for found, measure in measures_of(idea).items()],
             changes=list(ChangeKind), confidences=list(Confidence), reasons=list(IdeaReject),
-            stages=[stage for stage in Stage if stage != idea.stage],
+            stages=[stage for stage in Stage if stage != idea.stage], recorded=_recorded(idea),
             failure=failure, judging=judging,
             unused=record.verdict == Verdict.NO_CHANGE and uses,
             before=share(record.before), after=share(record.after),
@@ -397,7 +398,7 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         session, form, idea, answer = await changing(request, idea_id)
         if answer:
             return answer
-        if idea.status != IdeaStatus.BUILDING:
+        if idea.status != IdeaStatus.BUILDING or form.get("shown") != _recorded(idea):
             return stale(request, idea.id)
         wrong = release_error(form)
         if wrong is None:
@@ -444,6 +445,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         return done(session, idea, "idea.again_done")
 
 
+def _recorded(idea: Idea) -> str:
+    return f"{idea.release_version or ''}|{idea.release_day or ''}"
+
+
 def expectation(language: str, expected: Expected, app_id: str, profile: Profile | None) -> str:
     """The target of a measure as a plain sentence."""
     measure = expected.measure
@@ -465,9 +470,12 @@ def _option(language: str, measure: Measure) -> str:
     return text(language, f"idea.option.{measure.kind}", name=measure.name, first=measure.first, last=measure.last)
 
 
-def _shown_value(language: str, kind: MeasureKind, value: float, *, percent: bool = False) -> str:
+def _shown_value(language: str, kind: MeasureKind, value: float, *, percent: bool = False,
+                 places: int | None = None) -> str:
     share = kind == MeasureKind.STEP_SHARE
-    written = f"{value * 100 if share else value:.10g}"
+    shown = value * 100 if share else value
+    # Without `places` the number is exact: a target goes back into its field as it was.
+    written = f"{shown if places is None else round(shown, places):.10g}"
     if language == "pl":
         written = written.replace(".", ",")
     return written + "%" if share and percent else written

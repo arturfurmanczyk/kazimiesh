@@ -193,14 +193,14 @@ def test_an_idea_in_building_takes_its_release(panel):
     assert 'name="by"' in panel.page(f"/ideas/{idea_id}")
     for fields in ({"by": "version", "version": ""}, {"by": "version", "version": "a b"},
                    {"by": "day", "day": "2099-01-01"}, {"by": "day", "day": "2020-01-01"}, {"by": "day", "day": "no"}):
-        assert panel.post(f"/ideas/{idea_id}/release", **fields).status_code == 400, fields
+        assert panel.post(f"/ideas/{idea_id}/release", shown="|", **fields).status_code == 400, fields
     assert panel.ideas.get(idea_id).release_version is None
-    assert panel.post(f"/ideas/{idea_id}/release", by="version", version=" 2.0.1 ").status_code == 303
+    assert panel.post(f"/ideas/{idea_id}/release", by="version", version=" 2.0.1 ", shown="|").status_code == 303
     assert "2.0.1" in panel.page(f"/ideas/{idea_id}")
-    assert panel.post(f"/ideas/{idea_id}/release", by="day", day="2026-03-09").status_code == 303
+    assert panel.post(f"/ideas/{idea_id}/release", by="day", day="2026-03-09", shown="2.0.1|").status_code == 303
     assert panel.ideas.get(idea_id).release_day.isoformat() == "2026-03-09"
     other = panel.opened()
-    assert panel.post(f"/ideas/{other}/release", by="version", version="1").status_code == 409
+    assert panel.post(f"/ideas/{other}/release", by="version", version="1", shown="|").status_code == 409
 
 
 def test_the_file_is_offered_only_while_talked_over_or_built(panel):
@@ -352,6 +352,29 @@ def test_the_words_of_an_idea_reach_no_log(panel, caplog):
     panel.post(f"/ideas/{idea_id}/decide", decision="yes", shown="nonsense")
     panel.post("/projects/demo-shop/ideas", words=secret * 200)
     assert secret not in caplog.text
+
+
+def test_a_release_form_drawn_before_another_record_changes_nothing(panel):
+    idea_id = panel.building()
+    assert 'name="shown" value="|"' in panel.page(f"/ideas/{idea_id}")
+    # The night run, or another tab, records the version while this page is open.
+    panel.ideas.set_release(idea_id, version="2.0.1")
+    answer = panel.post(f"/ideas/{idea_id}/release", by="day", day="2026-03-09", shown="|")
+    assert answer.status_code == 409
+    idea = panel.ideas.get(idea_id)
+    assert (idea.release_version, idea.release_day) == ("2.0.1", None)
+
+
+def test_the_home_page_says_that_an_idea_waits_for_a_judgment(panel):
+    panel.closed(Verdict.NOT_ENOUGH_DATA, before=None, after=None)
+    waiting = panel.text("/")
+    waiting = waiting[waiting.index('id="waiting"'):waiting.index('id="projects"')]
+    assert "Waiting for your judgment" in waiting and "Finished" not in waiting
+
+
+def test_measured_numbers_are_rounded(panel):
+    page = panel.text(f"/ideas/{panel.closed(Verdict.HELPED, before=0.0412371134, after=0.0666666667)}")
+    assert "4.1%" in page and "6.7%" in page and "4.12" not in page
 
 
 def test_an_open_idea_waits_on_the_home_page(panel):
