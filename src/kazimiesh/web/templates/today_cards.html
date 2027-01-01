@@ -3,7 +3,7 @@
 {# Several cards have the same words on their buttons, so each names its card to a screen reader. #}
 {% macro button(item, key, rest="", main=false) %}<a class="button{{ " primary" if main }}" href="/cards/{{ item.card.id }}{{ rest }}" aria-describedby="card-{{ item.card.id }}">{{ t(key) }}</a>{% endmacro %}
 {% if stopped %}<p>{{ t("today.stopped") }} <a href="#running">{{ t("today.see_stopped") }}</a></p>{% endif %}
-{% if waiting %}
+{% if waiting or ideas|default([]) %}
 <section id="waiting" aria-label="{{ t("today.waiting") }}">
   {% for item in waiting %}
   <article class="sheet turn">
@@ -27,6 +27,17 @@
       {{ button(item, "today.decide", main=true) }}
       {% endif %}
     </div>
+  </article>
+  {% endfor %}
+  {% for item in ideas|default([]) %}
+  <article class="sheet turn">
+    <div>
+      <p class="soft">{{ t("idea.from", app=item.app, id=item.id, since=item.since) }}</p>
+      <h2 id="idea-{{ item.id }}">{{ item.title }}</h2>
+      {% if item.gist %}<p class="gist">{{ item.gist }}</p>{% endif %}
+      <p class="facts">{{ ui.tag(t("idea.tag")) }}<span>{{ t(item.state) }}</span></p>
+    </div>
+    <div class="acts"><a class="button primary" href="/ideas/{{ item.id }}" aria-describedby="idea-{{ item.id }}">{{ t("idea.look") }}</a></div>
   </article>
   {% endfor %}
 </section>

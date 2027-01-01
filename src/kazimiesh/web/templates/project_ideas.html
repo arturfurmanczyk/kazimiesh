@@ -1,0 +1,28 @@
+{% extends "project.html" %}
+{% import "parts.html" as ui with context %}
+{% block tab %}
+<h2 class="unseen">{{ t("project.tab_ideas") }}</h2>
+{% if project.settings %}
+<section class="sheet">
+  <h2>{{ t("idea.new") }}</h2>
+  {% if refused %}<p class="alert" role="alert" id="words-error">{{ refused }}</p>{% endif %}
+  <form method="post" action="/projects/{{ project.id }}/ideas">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="words">{{ t("idea.words_label") }}</label>
+    <textarea id="words" name="words" rows="3" maxlength="{{ words_limit }}" required{% if refused %} aria-invalid="true" aria-describedby="words-error"{% endif %}>
+{{ written }}</textarea>
+    <small>{{ t("idea.words_hint") }}</small>
+    {{ ui.button(t("idea.send"), main=true) }}
+  </form>
+</section>
+{% endif %}
+{% if not groups %}<p class="sheet">{{ t("idea.none") }}</p>{% endif %}
+{% for name, ideas in groups %}
+<h2>{{ t("idea.group." ~ name) }}</h2>
+<ul class="rows">
+  {% for idea in ideas %}
+  {% call ui.row(idea.title, "/ideas/" ~ idea.id, t("idea.number", id=idea.id) ~ " · " ~ idea.day) %}{{ ui.tag(t(idea.state), idea.tone) }}{% endcall %}
+  {% endfor %}
+</ul>
+{% endfor %}
+{% endblock %}

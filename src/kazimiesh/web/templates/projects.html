@@ -3,7 +3,7 @@
 {% block title %}{{ t("nav.today") }}{% endblock %}
 {% block content %}
 <h1>{{ headline }}</h1>
-{% if next_diagnosis and not waiting %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
+{% if next_diagnosis and not waiting and not ideas %}<p class="soft">{{ t("today.next_diagnosis", moment=next_diagnosis) }}</p>{% endif %}
 {% include "today_cards.html" %}
 <section class="panel">
   <h2>{{ t("home.title") }}</h2>

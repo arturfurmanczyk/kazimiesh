@@ -148,6 +148,14 @@ class Projects:
         )
         return [Month(month, diagnosis / 1_000_000, workshop / 1_000_000) for month, diagnosis, workshop in rows]
 
+    def new_versions(self, app_id: str, first: date, last: date) -> list[tuple[str, date]]:
+        """The versions of the application that were downloaded for the first time on these days."""
+        rows = self._conn.execute(
+            "SELECT service_version, min(fetched_at) AS seen FROM fetches WHERE app_id = ? AND error IS NULL"
+            " AND service_version IS NOT NULL GROUP BY service_version ORDER BY seen", (app_id,))
+        found = ((row["service_version"], read_utc(row["seen"]).date()) for row in rows)
+        return [(version, seen) for version, seen in found if first <= seen <= last]
+
     def scheduled_runs(self, limit: int = 6) -> list[sqlite3.Row]:
         """The nightly and weekly runs. They are of all applications together."""
         return self._conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)).fetchall()

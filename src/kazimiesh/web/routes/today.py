@@ -9,9 +9,11 @@ from starlette.responses import HTMLResponse
 
 from kazimiesh.core.types import Card, CardStatus
 from kazimiesh.core.words import day as written_day
+from kazimiesh.growth.types import Idea
 from kazimiesh.web import story
 from kazimiesh.web.panel import Panel
 from kazimiesh.web.place import place_of
+from kazimiesh.web.routes.ideas import idea_title, state_name
 from kazimiesh.web.texts import text
 from kazimiesh.web.timeline import by_day
 from kazimiesh.web.titles import Title, title
@@ -43,6 +45,11 @@ def add(app: FastAPI, panel: Panel) -> None:
             "running": placed,
             "stopped": any(item["why"] for item in placed),
         }
+        ideas = [_idea(panel, language, idea) for idea in panel.ideas_waiting()]
+        shared["ideas"] = ideas
+        if ideas:
+            # Cards have a sentence of their own; together with ideas only the number is said.
+            shared["headline"] = text(language, "idea.waiting_all", count=len(waiting) + len(ideas))
         if panel.projects is not None:
             return projects_page(request, language, every, shared)
         seen = {item["card"].id for item in waiting} | {card.id for card in running}
@@ -93,6 +100,17 @@ def _shown(panel: Panel, language: str, card: Card) -> dict[str, object]:
         "app": panel.app_name(card.app_id) if panel.projects else card.app_id,
         "since": panel.moment_of(language, change.saved_at) if change
         else written_day(language, card.created_at.astimezone(panel.zone).date()),
+    }
+
+
+def _idea(panel: Panel, language: str, idea: Idea) -> dict[str, object]:
+    return {
+        "id": idea.id,
+        "title": idea_title(idea),
+        "app": panel.app_name(idea.app_id),
+        "since": written_day(language, idea.created_at.astimezone(panel.zone).date()),
+        "state": state_name(idea),
+        "gist": idea.draft.proposal if idea.draft else None,
     }
 
 

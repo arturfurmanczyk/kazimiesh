@@ -9,7 +9,7 @@ from pathlib import Path
 from kazimiesh.core.words import LANGUAGES
 
 # One file for what several areas say, and one for each area, in a folder of each language.
-FILES = ("common", "today", "history", "card", "change", "project", "score")
+FILES = ("common", "today", "history", "card", "change", "project", "score", "idea")
 
 
 def read_texts(folder: Path) -> dict[str, str]:

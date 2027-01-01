@@ -14,7 +14,7 @@ from kazimiesh.web.texts import FILES, LANGUAGES, keys, read_texts
 
 WEB = Path(web_app.__file__).parent
 ROOT = Path(__file__).resolve().parents[2]
-AREAS = ("today", "history", "card", "change", "project", "score")
+AREAS = ("today", "history", "card", "change", "project", "score", "idea")
 
 
 def of_file(language, name):

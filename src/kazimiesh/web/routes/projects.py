@@ -32,26 +32,32 @@ _VERDICT_TONES = {Verdict.HELPED: "good", Verdict.WORSE: "bad"}
 
 # The tabs in their order. The first one has the address of the project itself.
 CARDS, PROBLEMS, HISTORY, COSTS, SETTINGS = _TABS = ("cards", "problems", "history", "costs", "settings")
+IDEAS = "ideas"  # shown only when the panel has ideas
 
 
 def _address(app_id: str, tab: str) -> str:
     return f"/projects/{app_id}" + ("" if tab == CARDS else f"/{tab}")
 
 
-def add(app: FastAPI, panel: Panel) -> None:
-    def show(request: Request, app_id: str, tab: str, values_of: Callable[[str, list[Card]], dict[str, object]]):
+def add(app: FastAPI, panel: Panel) -> Callable:
+    """Add the tabs of a project, and give back `show`, which draws one under the shared head."""
+    shown_tabs = (CARDS, IDEAS, *_TABS[1:]) if panel.ideas else _TABS
+
+    def show(request: Request, app_id: str, tab: str, values_of: Callable[[str, list[Card]], dict[str, object]],
+             status: int = 200):
         """One tab under the head that all of them share. `values_of` is asked only about a known application."""
         if panel.session_of(request) is None:
             return panel.sign_in_first(request)
         every = list(panel.cards.list())
         own = [card for card in every if card.app_id == app_id]
-        if not _APP_ID.fullmatch(app_id) or (panel.projects.app(app_id) is None and not own):
+        known = own or (panel.ideas and any(idea.app_id == app_id for idea in panel.ideas.list()))
+        if not _APP_ID.fullmatch(app_id) or (panel.projects.app(app_id) is None and not known):
             raise Refused(404, "error.no_project")
         language, now = panel.language_of(request), panel.clock()
         project = panel.project_of(language, app_id, every, now)
         return panel.page(
-            request, f"project_{tab}.html", area="project", app_id=app_id, project=project, tab=tab,
-            tabs=[(text(language, f"project.tab_{name}"), _address(app_id, name), name == tab) for name in _TABS],
+            request, f"project_{tab}.html", status, area="project", app_id=app_id, project=project, tab=tab,
+            tabs=[(text(language, f"project.tab_{name}"), _address(app_id, name), name == tab) for name in shown_tabs],
             chart=story.app_chart(panel, language, app_id) if project["good"] else None,
             chart_label=text(language, "chart.errors_of", app=project["name"]),
             notice=panel.take_notice(request), **values_of(language, own),
@@ -191,7 +197,7 @@ def add(app: FastAPI, panel: Panel) -> None:
         value = {"yes": True, "no": False}.get(form.get(name, ""))
         session.notice = ("notice.bad_input" if value is None else save(value, form), {})
         tab = form.get("tab")
-        return panel.redirect(_address(app_id, tab if tab in _TABS else CARDS))
+        return panel.redirect(_address(app_id, tab if tab in shown_tabs else CARDS))
 
     @app.post("/projects/{app_id}/pause")
     async def pause_project(request: Request, app_id: str):
@@ -221,3 +227,5 @@ def add(app: FastAPI, panel: Panel) -> None:
         if reason == "ready":
             return text(language, "stats.ready")
         return f"{text(language, f'repair.{reason_text(reason)}')} ({reason})"
+
+    return show
