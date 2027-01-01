@@ -2,22 +2,30 @@
 {% import "parts.html" as ui with context %}
 {% block tab %}
 <h2 class="unseen">{{ t("project.tab_cards") }}</h2>
-{% if not cards %}<p>{{ t("project.no_cards") }}</p>{% else %}
+{% if not cards %}<p class="sheet">{{ t("project.no_cards") }}</p>{% else %}
 {% if cards|length > 1 %}<p class="counts">{% for state, count in counts.items() %}<span>{{ state }}: {{ count }}</span>{% endfor %}</p>{% endif %}
-<ul class="rows">
-  {% for card in cards %}
-  <li>
-    <div>
-      <a class="title" href="{{ card.href }}">{{ card.title }}</a>
-      <p class="seen">{{ card.draft.evidence }}</p>
-      {% if card.release %}<p>{{ card.release }}</p>{% endif %}
-      {% if card.reminder %}<p class="reminder">{{ card.reminder }}</p>{% endif %}
-      {% if card.verdict %}<p>{{ t("result.title") }}: {{ card.verdict }}</p>{% endif %}
-      <small>{{ t("card.number", id=card.id) }}, {{ card.day }} · {% if card.draft.kind == "needs_data" %}{{ t("card.needs_data") }} · {% endif %}{{ t("card.risk") }}: {{ t("level." ~ card.draft.risk) }}{% if card.technical %} · {{ card.technical }}{% endif %}</small>
-    </div>
-    <div>{{ ui.tag(card.state, card.tone) }}</div>
-  </li>
-  {% endfor %}
-</ul>
+<div class="card-list">
+  {# The column names repeat beside every value, where a screen reader and a phone find them. #}
+  <div class="columns" aria-hidden="true">
+    <span>{{ t("project.col_card") }}</span><span>{{ t("card.risk") }}</span><span class="right">{{ t("project.col_date") }}</span><span>{{ t("project.col_state") }}</span>
+  </div>
+  <ul class="rows">
+    {% for card in cards %}
+    <li>
+      <div>
+        <a class="title" href="{{ card.href }}">{{ card.title }}</a>
+        <p class="seen">{{ card.draft.evidence }}</p>
+        {% if card.release %}<p>{{ card.release }}</p>{% endif %}
+        {% if card.reminder %}<p class="reminder">{{ card.reminder }}</p>{% endif %}
+        {% if card.verdict %}<p>{{ t("result.title") }}: {{ card.verdict }}</p>{% endif %}
+        <small>{{ t("card.number", id=card.id) }}{% if card.draft.kind == "needs_data" %} · {{ t("card.needs_data") }}{% endif %}{% if card.technical %} · {{ card.technical }}{% endif %}</small>
+      </div>
+      <div class="cell"><span class="key">{{ t("card.risk") }}: </span>{{ t("level." ~ card.draft.risk) }}</div>
+      <div class="cell right"><span class="key">{{ t("project.col_date") }}: </span>{{ card.day }}</div>
+      <div class="cell"><span class="key">{{ t("project.col_state") }}: </span>{{ ui.tag(card.state, card.tone) }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+</div>
 {% endif %}
 {% endblock %}

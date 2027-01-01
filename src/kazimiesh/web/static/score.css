@@ -1,7 +1,11 @@
 /* How well Kazimiesh does its work. */
-.area-score #progress { margin: 1.5rem 0; }
-.area-score .slots { display: flex; flex-wrap: wrap; gap: .35rem; }
-.area-score .slots i { flex: 1 1 1.5rem; max-width: 3rem; height: 1.1rem; }
+.area-score h1 { margin-bottom: .35rem; }
+.area-score .intro { margin: 0 0 1.25rem; }
+.area-score .sheet { margin: 0 0 1.25rem; }
+.area-score #progress h2 { margin-top: 0; }
+/* The ten places stand in one row on every screen, so that the threshold can be counted at a glance. */
+.area-score .slots { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 3.5rem); gap: .35rem; }
+.area-score .slots i { height: 2rem; }
 .area-score i { border-radius: 3px; }
 .area-score .legend { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .75rem 0; padding: 0; font-size: .875rem; list-style: none; }
 .area-score .legend li { display: flex; align-items: center; gap: .45rem; }
@@ -11,18 +15,33 @@
 /* Not the loud colour: "I do not know" is a rating too, and nothing waits for the owner then. */
 .area-score .unrated { background: var(--field); }
 .area-score .free { background: var(--paper); box-shadow: inset 0 0 0 2px var(--line); }
-.area-score .answers { margin: 0 0 1.5rem; padding: 0; list-style: none; }
-.area-score .answers li { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: .25rem 2rem; padding: 1.25rem 0; border-top: 1px solid var(--line); }
-.area-score .answers h2 { margin: 0; color: var(--soft); font-size: 1rem; font-weight: 500; }
-.area-score .answers p { margin: 0; max-width: 66ch; }
-.area-score .filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1rem; margin-bottom: 1.5rem; }
-.area-score .filters > div, .area-score fieldset > div { flex: 1 1 12rem; }
-.area-score fieldset { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: 0 1rem; min-width: 0; padding-bottom: 1rem; }
-.area-score .filters button { margin-top: 1rem; }
-.area-score .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 1.5rem; align-items: start; }
-.area-score details h3 { margin-top: 1.75rem; font-size: 1.125rem; }
+.area-score .answers { padding-block: 0; list-style: none; }
+.area-score .answers li { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: .25rem 2rem; padding: 1rem 0; }
+.area-score .answers li + li { border-top: 1px solid var(--line); }
+.area-score .answers h2 { margin: 0; color: var(--soft); font-size: .9375rem; font-weight: 550; }
+.area-score .answers p { margin: 0; max-width: 80ch; }
+.area-score .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); align-items: end; gap: .75rem; margin-bottom: 1.25rem; }
+.area-score .filters label { margin: 0 0 .25rem; font-weight: 550; }
+.area-score fieldset { display: grid; grid-column: 1 / -1; grid-template-columns: inherit; gap: .75rem; min-width: 0; margin: 0; padding: .75rem 1rem 1rem; }
+.area-score .filters button { justify-self: start; margin: 0; }
+.area-score .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr)); gap: 0 1.25rem; align-items: start; }
+.area-score details h3 { margin-top: 0; font-size: 1.125rem; }
+/* A table fills its panel from edge to edge, as if both were one. */
+.area-score .numbers { width: calc(100% + 3rem); margin-inline: -1.5rem; border: 0; border-top: 1px solid var(--line); border-radius: 0; }
+.area-score .numbers th, .area-score .numbers td { padding-block: .6rem; }
+.area-score .numbers th:first-child { padding-left: 1.5rem; }
+.area-score .numbers td { text-align: right; padding-right: 1.5rem; }
+.area-score .numbers thead th:not(:first-child) { text-align: right; padding-right: 1.5rem; }
+.area-score .numbers:last-child { margin-bottom: -1.5rem; }
+.area-score .numbers .group th { padding-top: 1.25rem; font-size: .8125rem; }
 
 @media (max-width: 56rem) {
   .area-score .answers li { grid-template-columns: minmax(0, 1fr); }
-  .area-score .sheet { padding: 1.25rem; }
+  .area-score .sheet { padding: 1rem; }
+  .area-score .answers { padding-block: 0; }
+  .area-score .numbers { width: calc(100% + 2rem); margin-inline: -1rem; }
+  .area-score .numbers th:first-child { padding-left: 1rem; }
+  .area-score .numbers td, .area-score .numbers thead th:not(:first-child) { padding-right: 1rem; }
+  .area-score .numbers:last-child { margin-bottom: -1rem; }
+  .area-score .filters button { justify-self: stretch; }
 }

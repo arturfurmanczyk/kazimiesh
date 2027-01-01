@@ -3,7 +3,7 @@
 {% block content %}
 {% set progress = report.progress %}
 <h1>{{ t(conclusion) }}</h1>
-<p class="soft">{{ t("stats.intro") }}</p>
+<p class="soft intro">{{ t("stats.intro") }}</p>
 
 <section class="sheet" id="progress">
   <h2>{{ t("stats.progress", needed=progress.needed, of=progress.of) }}</h2>
@@ -22,7 +22,7 @@
   {%- if chosen.version %}{{ " · " if chosen.days or chosen.app }}{{ t("stats.version") }}: {{ t("stats.unknown_version") if chosen.version == "unknown" else chosen.version }}{% endif -%}
 </strong> <a href="/analytics">{{ t("score.everything") }}</a></p>
 {% endif %}
-<ul class="answers">
+<ul class="answers sheet">
   {% for answer in answers %}
   <li id="answer-{{ answer.name }}"><h2>{{ answer.question }}</h2><p>{{ answer.words }}</p></li>
   {% endfor %}
@@ -58,12 +58,12 @@
     {% endfor %}
   </fieldset>
   {% endif %}
-  <button>{{ t("stats.show") }}</button>
+  <button class="primary">{{ t("stats.show") }}</button>
 </form>
 
 
 {% if compared %}
-<section id="compare" class="wide">
+<section id="compare" class="sheet">
   <h3>{{ t("stats.compare") }}</h3>
   <table class="numbers">
     <thead><tr><th scope="col">{{ t("stats.measure") }}</th>{% for version, _ in compared %}<th scope="col">{{ t("stats.unknown_version") if version == "unknown" else version }}</th>{% endfor %}</tr></thead>
@@ -82,7 +82,7 @@
 {% endif %}
 
 <div class="tables">
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_cause") }}</h3>
 {% set accuracy = report.accuracy %}
 {% if accuracy %}
@@ -100,7 +100,7 @@
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 </section>
 
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_worth") }}</h3>
 {% set decisions = report.decisions %}
 {% if decisions %}
@@ -119,7 +119,7 @@
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 </section>
 
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_help") }}</h3>
 {% if report.verdicts %}
 <table class="numbers"><tbody>
@@ -128,7 +128,7 @@
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 </section>
 
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_cost") }}</h3>
 {% set costs = report.costs %}
 {% if costs %}
@@ -141,7 +141,7 @@
 {% else %}<p>{{ t("stats.no_data") }}</p>{% endif %}
 </section>
 
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_stops") }}</h3>
 {% set stops = report.stops %}
 <table class="numbers"><tbody>
@@ -161,7 +161,7 @@
 </tbody></table>
 </section>
 
-<section>
+<section class="sheet">
 <h3>{{ t("stats.q_workshop") }}</h3>
 {% set workshop = report.workshop %}
 {% if workshop %}

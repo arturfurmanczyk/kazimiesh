@@ -2,13 +2,16 @@
 {% block tab %}
 <section id="costs">
   <h2 class="unseen">{{ t("costs.title") }}</h2>
-  {% if not months %}<p>{{ t("costs.none") }}</p>{% else %}
-  <div class="wide-table"><table class="numbers months">
-    <thead><tr><th scope="col">{{ t("costs.month") }}</th><th scope="col">{{ t("costs.diagnosis") }}</th><th scope="col">{{ t("costs.workshop") }}</th><th scope="col">{{ t("costs.total") }}</th></tr></thead>
+  {% if not months %}<p class="sheet">{{ t("costs.none") }}</p>{% else %}
+  <table class="list months">
+    <thead><tr><th scope="col">{{ t("costs.month") }}</th><th scope="col" class="right">{{ t("costs.diagnosis") }}</th><th scope="col" class="right">{{ t("costs.workshop") }}</th><th scope="col" class="right">{{ t("costs.total") }}</th></tr></thead>
     <tbody>
-      {% for month in months %}<tr><th scope="row">{{ month.month }}</th><td>{{ month.diagnosis }} USD</td><td>{{ month.workshop }} USD</td><td>{{ month.total }} USD</td></tr>{% endfor %}
+      {% for month in months %}<tr><th scope="row">{{ month.month }}</th>
+        <td class="right" data-label="{{ t("costs.diagnosis") }}">{{ month.diagnosis }} USD</td>
+        <td class="right" data-label="{{ t("costs.workshop") }}">{{ month.workshop }} USD</td>
+        <td class="right total" data-label="{{ t("costs.total") }}">{{ month.total }} USD</td></tr>{% endfor %}
     </tbody>
-  </table></div>
+  </table>
   {% endif %}
 </section>
 {% endblock %}

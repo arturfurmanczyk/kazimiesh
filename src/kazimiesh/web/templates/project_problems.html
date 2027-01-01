@@ -2,13 +2,16 @@
 {% block tab %}
 <section id="queue">
   <h2 class="unseen">{{ t("queue.title") }}</h2>
-  {% if not project.settings %}<p>{{ t("project.not_configured") }}</p>
-  {% elif not waiting %}<p>{{ t("queue.empty") }}</p>{% else %}
-  <ul class="history">
-    {% for item in waiting %}
-    <li><strong>{{ item.title }}</strong><p>{{ t("queue." ~ item.why, day=item.day) }}</p><small>{{ item.name }}</small></li>
-    {% endfor %}
-  </ul>
+  {% if not project.settings %}<p class="sheet">{{ t("project.not_configured") }}</p>
+  {% elif not waiting %}<p class="sheet">{{ t("queue.empty") }}</p>{% else %}
+  <table class="list">
+    <thead><tr><th scope="col">{{ t("project.col_problem") }}</th><th scope="col">{{ t("project.col_why") }}</th></tr></thead>
+    <tbody>
+      {% for item in waiting %}
+      <tr><th scope="row">{{ item.title }}<small>{{ item.name }}</small></th><td>{{ t("queue." ~ item.why, day=item.day) }}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
   {% endif %}
 </section>
 {% endblock %}

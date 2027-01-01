@@ -1,28 +1,83 @@
 /* The page of one application. */
-.area-project .head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .75rem 1.5rem; }
-.area-project .head h1 { margin-bottom: .6rem; }
-.area-project .states { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0; }
+.area-project .head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1.25rem; }
+.area-project .head-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; min-width: 0; }
+.area-project .head h1 { margin: 0; }
 /* A tag with a day and an hour may need two lines on a narrow phone. */
-.area-project .states .tag { white-space: normal; }
-.area-project .facts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 1rem 0; padding: 0; color: var(--soft); font-size: .9375rem; list-style: none; }
+.area-project .head .tag { white-space: normal; }
+.area-project .alert { margin: 0 0 1rem; padding: .75rem 1rem; border-radius: 6px; background: var(--bad-wash); }
+.area-project .info { margin: 0 0 1rem; max-width: 80ch; color: var(--soft); }
+.area-project .overview { margin-bottom: 1.25rem; }
+.area-project .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 1rem 1.5rem; margin: 0; padding: 0; border: 0; }
+.area-project .stats dt { margin: 0; font-size: .8125rem; }
+.area-project .stats dd { margin: 0; font-size: 1.125rem; font-weight: 650; }
+.area-project .facts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 1rem 0 0; padding: .75rem 0 0; border-top: 1px solid var(--line); color: var(--soft); list-style: none; }
+.area-project .days { margin-bottom: 1.25rem; }
 .area-project .days > p { margin: 0 0 .75rem; font-size: .875rem; }
-.area-project .tabs { margin-bottom: 1.5rem; }
-.area-project .rows p { margin: .15rem 0; max-width: 66ch; }
-.area-project .seen { color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.area-project .counts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 0 0 .75rem; color: var(--soft); font-size: .9375rem; }
-.area-project .pages { display: flex; flex-wrap: wrap; gap: .75rem; margin: 0 0 1.5rem; }
-.area-project .history small { margin-top: .25rem; }
-.area-project .history .bad { box-shadow: inset .3rem 0 0 var(--bad); }
-.area-project section, .area-project details { max-width: 46rem; }
-.area-project #queue { max-width: none; }
-.area-project .wide-table { overflow-x: auto; }
-.area-project .months { font-size: .9375rem; }
-.area-project h4 { margin: 1.25rem 0 .5rem; font-weight: 650; }
+.area-project .tabs { margin: 0 0 1.25rem; }
+.area-project .right { text-align: right; }
 
+/* The cards: a table to the eye, a list to the code, because a whole row leads to its card. */
+.area-project .counts { display: flex; flex-wrap: wrap; gap: .1rem 1.5rem; margin: 0 0 .75rem; color: var(--soft); }
+.area-project .card-list { border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+.area-project .card-list .rows { border: 0; border-radius: 0 0 6px 6px; }
+.area-project .columns, .area-project .card-list .rows > li { display: grid; grid-template-columns: minmax(0, 1fr) 6rem 6.5rem 14rem; align-items: start; gap: .25rem 1rem; padding: .75rem 1.25rem; }
+.area-project .columns { border-bottom: 1px solid var(--field); color: var(--soft); font-size: .8125rem; font-weight: 550; }
+.area-project .card-list p { margin: .15rem 0; max-width: 80ch; }
+.area-project .card-list .tag { white-space: normal; }
+.area-project .seen { color: var(--soft); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.area-project .key { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The other lists are real tables. */
+.area-project .list { width: 100%; border: 1px solid var(--line); border-radius: 6px; border-collapse: separate; border-spacing: 0; background: var(--paper); text-align: left; }
+.area-project .list th, .area-project .list td { padding: .65rem 1rem; border-bottom: 1px solid var(--line); vertical-align: top; text-align: left; font-weight: 400; }
+.area-project .list tr:last-child > * { border-bottom: 0; }
+.area-project .list thead th { border-bottom: 1px solid var(--field); color: var(--soft); font-size: .8125rem; font-weight: 550; }
+.area-project .list .right { text-align: right; }
+.area-project .list tbody th { font-weight: 600; }
+.area-project .list .total { font-weight: 650; }
+.area-project .list .bad > :first-child { box-shadow: inset .3rem 0 0 var(--bad); }
+
+.area-project .pages { display: flex; flex-wrap: wrap; gap: .75rem; margin: 1.25rem 0 0; }
+.area-project .events { margin: 0; }
+.area-project .events .day:last-child { padding-bottom: 0; }
+.area-project .work { display: block; margin-top: 1.25rem; padding-block: .5rem; }
+.area-project .work[open] { padding-bottom: 1.5rem; }
+.area-project .work .list { margin: 0; }
+.area-project h4 { margin: 1.25rem 0 .5rem; font-size: .9375rem; font-weight: 650; }
+
+.area-project #settings, .area-project #switches { margin: 0 0 1.25rem; }
+.area-project #settings > h2, .area-project #switches > h2 { margin-top: 0; }
+.area-project #switches form { max-width: 46rem; }
+.area-project #switches h3 { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+.area-project .defs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem 1.5rem; margin: 0; padding: 0; border: 0; }
+.area-project .defs dt, .area-project .defs dd { margin: 0; }
+.area-project .defs dt { font-size: .8125rem; }
+
+@media (max-width: 78rem) {
+  /* Beside the menu there is no room for four columns: the values go under the title. */
+  .area-project .columns { display: none; }
+  .area-project .card-list .rows > li { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.25rem; }
+  .area-project .card-list .rows > li > :first-child { flex: 1 1 100%; }
+  .area-project .cell { color: var(--soft); font-size: .8125rem; }
+  .area-project .cell.right { text-align: left; }
+  .area-project .key { position: static; width: auto; height: auto; clip-path: none; }
+  .area-project .cell:last-child .key { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+}
 @media (max-width: 56rem) {
   /* The numbers of these tabs are what the owner came for: the chart is on the first tab. */
   .area-project .aside { display: none; }
-  .area-project .days { padding: 1rem; }
-  .area-project .rows > li > :first-child { flex-basis: 100%; }
-  .area-project .months th, .area-project .months td { padding: .5rem .4rem; }
+  .area-project .sheet { padding: 1rem; }
+  /* A table becomes one block for each row, and each value carries the name of its column. */
+  .area-project .list, .area-project .list tbody, .area-project .list tr, .area-project .list tbody th, .area-project .list td { display: block; }
+  .area-project .list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .area-project .list tr { padding: .75rem 1rem; border-bottom: 1px solid var(--line); }
+  .area-project .list tr:last-child { border-bottom: 0; }
+  .area-project .list tbody th, .area-project .list td { padding: 0; border: 0; }
+  .area-project .list .right { text-align: left; }
+  .area-project .list td[data-label]::before { content: attr(data-label) ": "; color: var(--soft); }
+  .area-project .list .bad { box-shadow: inset .3rem 0 0 var(--bad); }
+  .area-project .list .bad > :first-child { box-shadow: none; }
+}
+@media (max-width: 40rem) {
+  .area-project .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

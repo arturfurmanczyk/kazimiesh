@@ -4,14 +4,12 @@
 {% block title %}{{ project.name }}{% if tab != "cards" %} · {{ t("project.tab_" ~ tab) }}{% endif %}{% endblock %}
 {% block content %}
 <header class="head">
-  <div>
+  <div class="head-row">
     <h1>{{ project.name }}</h1>
-    <p class="states">
-      {% if project.waiting %}{{ ui.tag(t("project.waiting", count=project.waiting), "turn") }}{% endif %}
-      {% if project.paused_at %}{{ ui.tag(t("project.paused", moment=project.paused_at)) }}{% endif %}
-      {% if project.good %}{{ ui.tag(t("project.last_data", moment=project.good_at), "" if project.failed_at else "good") }}{% endif %}
-      {% if project.settings is none %}{{ ui.tag(t("nav.state.gone")) }}{% endif %}
-    </p>
+    {% if project.waiting %}{{ ui.tag(t("project.waiting", count=project.waiting), "turn") }}{% endif %}
+    {% if project.paused_at %}{{ ui.tag(t("project.paused", moment=project.paused_at)) }}{% endif %}
+    {% if project.good %}{{ ui.tag(t("project.last_data", moment=project.good_at), "" if project.failed_at else "good") }}{% endif %}
+    {% if project.settings is none %}{{ ui.tag(t("nav.state.gone")) }}{% endif %}
   </div>
   {% if project.settings and tab != "settings" %}{# there the same button stands beside its explanation #}
   <form method="post" action="/projects/{{ project.id }}/pause">
@@ -22,19 +20,24 @@
   {% endif %}
 </header>
 {% if project.failed_at %}<p class="alert">{{ t("project.failed", moment=project.failed_at, reason=project.failed_reason) }}</p>{% endif %}
-{% if project.settings is none %}<p>{{ t("project.not_configured") }}</p>
-{% elif not project.good %}<p>{{ t("project.no_data", hour=project.night) }}</p>{% endif %}
-{% if project.own_limit %}<p>{{ t("project.own") }}</p>{% endif %}
-<ul class="facts">
-  {% if not project.waiting %}<li>{{ t("project.waiting", count=0) }}</li>{% endif %}
-  <li>{{ t("project.repairing", count=project.repairing) }}</li>
-  <li>{{ t("project.cost_own", amount=project.cost, limit=project.own_limit) if project.own_limit else t("project.cost", amount=project.cost) }}</li>
-  {% if project.good and project.good.version %}<li>{{ t("project.version", version=project.good.version) }}</li>{% endif %}
+{% if project.settings is none %}<p class="info">{{ t("project.not_configured") }}</p>
+{% elif not project.good %}<p class="info">{{ t("project.no_data", hour=project.night) }}</p>{% endif %}
+{% if project.own_limit %}<p class="info">{{ t("project.own") }}</p>{% endif %}
+<div class="sheet overview">
+  <dl class="stats">
+    {% if not project.waiting %}<div><dt>{{ t("project.stat_waiting") }}</dt><dd>0</dd></div>{% endif %}
+    <div><dt>{{ t("project.stat_repairing") }}</dt><dd>{{ project.repairing }}</dd></div>
+    <div><dt>{{ t("project.stat_cost_own" if project.own_limit else "project.stat_cost") }}</dt>
+      <dd>{{ t("project.spent_of", amount=project.cost, limit=project.own_limit) if project.own_limit else project.cost ~ " USD" }}</dd></div>
+    {% if project.good and project.good.version %}<div><dt>{{ t("project.stat_version") }}</dt><dd>{{ project.good.version }}</dd></div>{% endif %}
+  </dl>
   {% if project.settings and not project.own_limit %}
-  <li>{{ t("project.writing_on" if project.settings.workshop.enabled else "project.writing_off") }}</li>
-  <li>{{ t("project.releasing_on" if project.settings.release.enabled else "project.releasing_off") }}</li>
+  <ul class="facts">
+    <li>{{ t("project.writing_on" if project.settings.workshop.enabled else "project.writing_off") }}</li>
+    <li>{{ t("project.releasing_on" if project.settings.release.enabled else "project.releasing_off") }}</li>
+  </ul>
   {% endif %}
-</ul>
+</div>
 {% if chart %}
 <div class="sheet days{{ " aside" if tab not in ("cards", "history") }}">
   <p class="soft">{{ t("project.chart") }}</p>
