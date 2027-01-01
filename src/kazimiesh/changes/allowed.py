@@ -12,12 +12,12 @@ import unicodedata
 from pathlib import Path, PurePosixPath
 
 _PAGES = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".twig", ".mustache", ".hbs")
-_STYLES = (".css", ".scss", ".sass", ".less")
+STYLES = (".css", ".scss", ".sass", ".less")
 _TEXTS = (".po", ".pot", ".ftl", ".strings", ".md", ".txt")
 
 _TAG = re.compile(
     r"</?(?:p|span|strong|em|b|i|h[1-6]|ul|ol|li|br|div)"
-    r"(?:\s+(?:class|id)\s*=\s*(?:\"[^\"<>]*\"|'[^'<>]*'))*\s*/?>", re.IGNORECASE)
+    r"(?:\s+(?:class|id)\s*=\s*(?:\"[\w -]*\"|'[\w -]*'))*\s*/?>", re.IGNORECASE)
 _ADDRESS = re.compile(r"//|http|www\.|mailto:|tel:|javascript:|vbscript:|data:", re.IGNORECASE)
 # What code, template syntax and markup are made of, and prose can do without.
 _CODE = re.compile(r"[<>{}\[\]()=;`$\\|@]")
@@ -33,8 +33,9 @@ _CLEAR = re.compile(r"transparent|(?:rgb|hsl)a?\([^)]*[,/]\s*0*\.?0+%?\s*\)|#(?:
                     re.IGNORECASE)
 _FAR = 1000  # a length from which a thing may well be moved off the screen
 
-# A multi-line tag or comment would make of a plain line a part of it.
-_CUT = re.compile(r"<[A-Za-z/!?%][^<>]*\n|<!--(?:(?!-->).)*\n", re.DOTALL)
+# A multi-line tag, comment or piece of template code would make of a plain line a part of it.
+_CUT = re.compile(r"<[A-Za-z/!?%][^<>]*\n|<!--(?:(?!-->).)*\n"
+                  r"|\{%(?:(?!%\}).)*\n|\{\{(?:(?!\}\}).)*\n|\{#(?:(?!#\}).)*\n", re.DOTALL)
 _CODE_BLOCK = re.compile(r"<\s*(?:script|style)", re.IGNORECASE)
 
 _PO = re.compile(r"(?:(?:msgid|msgid_plural|msgctxt|msgstr(?:\[\d\])?)\s+)?\"(.*)\"")
@@ -102,7 +103,7 @@ def _plain_line(path: str, line: str) -> bool:
     if "�" in read or not all(c.isprintable() or c in " \t\xa0" for c in read):
         return False
     suffix = PurePosixPath(path).suffix.lower()
-    if suffix in _STYLES:
+    if suffix in STYLES:
         return _plain_style(read)
     if suffix in _PAGES:
         return not read.lstrip().startswith(("%", "#")) and _plain_words(read)

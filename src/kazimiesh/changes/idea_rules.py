@@ -12,7 +12,7 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import datetime
 
-from kazimiesh.changes.allowed import changed, known_language, plain_change
+from kazimiesh.changes.allowed import STYLES, changed, known_language, plain_change
 from kazimiesh.changes.automation import NOTED_WITHIN
 from kazimiesh.changes.messages import READY
 from kazimiesh.changes.store import SqliteChanges
@@ -32,6 +32,13 @@ from kazimiesh.repairs import rules_of
 # not name them.
 _LEGAL = re.compile(r"consent|gdpr|(?<![a-z])rodo(?![a-z])|privacy|(?<![a-z])terms|(?<![a-z])legal|newsletter"
                     r"|zgod[aęyąo]|regulamin|prywatno", re.IGNORECASE)
+
+
+def _read(path: str | None, line: str) -> str:
+    """In a style sheet a percentage is a length, not a discount, unless it stands in a shown text."""
+    if path is None or not path.lower().endswith(STYLES) or "content" in line.lower():
+        return line
+    return re.sub(r"(?<=\d)%", "", line)
 
 
 class IdeaAutomatic:
@@ -61,7 +68,7 @@ class IdeaAutomatic:
         fixed = {file.path for file in files if not (file.added and is_test(file.path))}
         paths = {*idea.draft.files, *(file.path for file in files)}
         # Without the unchanged lines around: a word that stood there before is no reason to ask.
-        new = "\n".join(line[1:] for _, line in changed(patch))
+        new = "\n".join(_read(path, line[1:]) for path, line in changed(patch))
         rules = {
             "owner_said_yes": lambda: self._said_yes(idea),
             "owner_not_asked_yet": lambda: told is None,

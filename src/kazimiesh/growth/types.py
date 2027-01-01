@@ -6,6 +6,7 @@ import json
 from dataclasses import asdict, dataclass
 from datetime import date, datetime
 from enum import StrEnum
+from pathlib import PurePosixPath
 
 from kazimiesh.core.types import Confidence, NotAllowed, Risk, Verdict
 
@@ -162,12 +163,16 @@ _SMALL_CHANGES = (ChangeKind.TEXT, ChangeKind.LINK, ChangeKind.LAYOUT)
 # paths are checked beside this.
 _SHOWN = (".html", ".htm", ".jinja", ".jinja2", ".j2", ".twig", ".mustache", ".hbs", ".css", ".scss", ".sass", ".less",
           ".po", ".pot", ".ftl", ".strings", ".md")
+_TEMPLATES = (".jinja", ".jinja2", ".j2", ".twig", ".mustache", ".hbs")
 _TEXT_FOLDERS = frozenset({"locale", "locales", "i18n", "lang", "translations"})
 
 
 def shown_file(path: str) -> bool:
     """Whether a file is a template, a style sheet or a text."""
     *folders, name = path.replace("\\", "/").lower().split("/")
+    for suffix in _TEMPLATES:  # a template may also make a configuration file or a script
+        if name.endswith(suffix) and PurePosixPath(name.removesuffix(suffix)).suffix not in ("", ".html", ".htm", ".txt"):
+            return False
     # Plain text files elsewhere list what is installed or built.
     return name.endswith(_SHOWN) or (name.endswith(".txt") and not _TEXT_FOLDERS.isdisjoint(folders))
 

@@ -2,7 +2,7 @@
 
 import pytest
 from idea_helpers import (
-    BUILT_TEST, PAGE, IdeaWorld, approval, built_alone, draft, judged, started, submit, unmet,
+    BUILT_TEST, PAGE, TESTS, IdeaWorld, approval, built_alone, draft, judged, started, submit, unmet,
 )
 
 from kazimiesh.changes.messages import READY
@@ -11,7 +11,7 @@ from kazimiesh.core.changes import Subject
 from kazimiesh.core.db import transaction, utc_text
 from kazimiesh.core.types import NotAllowed
 from kazimiesh.growth.guard import touches
-from kazimiesh.growth.types import IdeaStatus
+from kazimiesh.growth.types import IdeaStatus, shown_file
 from kazimiesh.release.gate import ChangedFile, Code
 from kazimiesh.workshop.repair import remove
 
@@ -41,7 +41,8 @@ def allowed(world, number, path, *lines):
     "+Write to mailto:x", "+Go to //elsewhere.example", "+&lt;script&gt;", "+<p>a&#8203;b</p>",
     "+<p onclick='go'>x</p>", '+<p style="display:none">', "+<p", "+--></p>", '+class="hint"',
     "+fetch(document.cookie)", "+location = name", "+alert`1`", "+<!-- x -->", '-<a href="/help">Help</a>',
-    "-<script>guard()</script>", "-{% endif %}",
+    "-<script>guard()</script>", "-{% endif %}", '+<p class="{{ config }}">x</p>', '+<p id="{{ go() }}">x</p>',
+    "+<p class='{% if false %}'>x</p>", '+<p class="&#123;&#123; q &#125;&#125;">x</p>',
 ])
 def test_a_page_line_that_is_not_plain_words_asks(world, line):
     number = built_alone(world)
@@ -99,12 +100,31 @@ def test_a_text_file_holds_plain_text(world, path, line, fine):
     "<style>\np {}\n</style>\n<p>Try.</p>\n",
     '<a\n  title="x">\n<p>Try.</p>\n',
     "<!--\n<p>Try.</p>\n",
+    "{% if user.known\n   or user.plain\n%}\n<p>Try.</p>\n{% endif %}\n",
+    "{{ page\n}}\n<p>Try.</p>\n",
+    "{#\n<p>Try.</p>\n#}\n",
 ])
 def test_a_page_with_code_or_cut_tags_asks(world, page):
     number = built_alone(world)
     (view,) = world.views(number)
     (view.material.path / PAGE).write_text(page, encoding="utf-8")
     assert not allowed(world, number, PAGE, "+<p>Try.</p>")
+
+
+def test_template_code_closed_on_its_line_does_not_make_the_page_ask(world):
+    number = built_alone(world)
+    (view,) = world.views(number)
+    (view.material.path / PAGE).write_text("{% if a %}\n{{ b }}{# c #}\n{% endif %}\n<p>Try.</p>\n", encoding="utf-8")
+    assert allowed(world, number, PAGE, "+<p>Try.</p>")
+
+
+@pytest.mark.parametrize("path, shown", [
+    ("shop/search.html", True), ("shop/search.html.j2", True), ("shop/search.twig", True), ("shop/mail.txt.jinja", True),
+    ("deploy/app.yml.j2", False), ("deploy/web.conf.j2", False), ("shop/page.js.jinja2", False),
+    ("shop/all.sql.jinja", False),
+])
+def test_a_template_of_something_else_than_a_page_is_not_shown(path, shown):
+    assert shown_file(path) == shown
 
 
 def test_a_frame_that_started_alone_does_not_go_out_unasked(world):
@@ -145,6 +165,17 @@ def test_words_of_removed_lines_ask(world):
     assert "no_sensitive_words" in unmet(world, number)
 
 
+@pytest.mark.parametrize("path, line, asks", [
+    ("shop/static/page.css", "  width: 100%;", False), ("shop/static/page.css", "  color: hsl(10, 20%, 30%);", False),
+    ("shop/static/page.css", "  content: '20% off';", True), ("shop/static/page.css", "  /* now 10 zł */", True),
+    ("shop/hints.html", "<p>20% off</p>", True),
+])
+def test_a_percentage_in_a_style_sheet_is_a_length(world, path, line, asks):
+    number = world.built()
+    judged(world, number, patch=f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1 +1,2 @@\n a\n+{line}\n")
+    assert ("no_sensitive_words" in unmet(world, number)) == asks
+
+
 @pytest.mark.parametrize("path, asks", [
     ("shop/locale/de/page.po", True), ("shop/locale/de_DE/LC_MESSAGES/page.po", True), ("shop/i18n/fr.json", True),
     ("shop/lang/page.de.ftl", True), ("shop/locale/pl/page.po", False), ("shop/locale/en_US/page.po", False),
@@ -173,6 +204,8 @@ def test_a_saved_change_without_its_copy_of_the_code_is_built_again(world):
     with transaction(world.conn):
         world.conn.execute("UPDATE repairs SET finished_at = NULL, reason = NULL")
     remove(view.material.path)
+    # Two equal commits within one second of the real clock would be one and the same.
+    world.author.replies = [submit(tests={path: text + '# again\n' for path, text in TESTS.items()})]
     again = world.build(days=1)
     assert again is not None and again.reason == "ready" and len(world.views(number)) == 2
 
