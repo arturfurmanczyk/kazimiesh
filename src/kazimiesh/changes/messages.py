@@ -16,6 +16,8 @@ ROLLBACK_PROPOSED = "rollback_proposed"
 CARD_PASSED = "card_passed"  # by the fixed rules, without the owner
 AUTOMATION_OFF = "automation_off"
 NOT_BUILT = "not_built"  # an idea
+TOO_DEAR = "too_dear"  # an idea that costs more than the limits allow
+IDEA_STARTED = "idea_started"  # a small one, by the fixed rules, without the owner
 
 
 class Messenger(Protocol):

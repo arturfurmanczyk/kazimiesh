@@ -105,9 +105,11 @@ class IdeaAutomatic:
             (idea.id,)).fetchone() is not None
 
     def _released_before(self, change_id: int) -> bool:
+        """One that was taken back or failed afterwards says nothing of the way out."""
         return self._conn.execute(
-            "SELECT 1 FROM release_steps s JOIN changes c ON c.id = s.change_id"
-            " WHERE c.app_id = ? AND c.id != ? AND s.step = 'healthy'", (self._app.id, change_id)).fetchone() is not None
+            "SELECT 1 FROM changes c WHERE c.app_id = ? AND c.id != ? AND"
+            " (SELECT step FROM release_steps WHERE change_id = c.id ORDER BY id DESC LIMIT 1) = 'healthy'",
+            (self._app.id, change_id)).fetchone() is not None
 
     def _said(self, change_id: int) -> str | None:
         row = self._conn.execute(

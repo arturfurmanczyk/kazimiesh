@@ -14,7 +14,7 @@ from functools import partial
 from pathlib import Path
 
 from kazimiesh.cards.store import SqliteCards
-from kazimiesh.changes.messages import NOT_BUILT, NOT_REPAIRED, READY, Messages
+from kazimiesh.changes.messages import NOT_BUILT, NOT_REPAIRED, READY, TOO_DEAR, Messages
 from kazimiesh.changes.store import SqliteChanges
 from kazimiesh.core.changes import UNFINISHED, Subject
 from kazimiesh.core.own import is_own_code
@@ -35,6 +35,9 @@ from kazimiesh.workshop.repo import RepoError, head
 from kazimiesh.workshop.runner import Runner
 
 MOST_RUNS = 5  # of the workshop for one card or idea, until the owner asks for more
+# Of the runs of an idea that were paid for and then met a limit: it costs more than the limit allows,
+# and waiting for the next month would buy the same again.
+MOST_TOO_DEAR = 2
 _AFTER_FAILURE = timedelta(hours=1)
 _AFTER_LIMIT = timedelta(days=1)
 _KEEP_CLONES = timedelta(days=7)  # of changes that are over
@@ -106,6 +109,18 @@ def given_up(runs: list[sqlite3.Row]) -> bool:
     return sum(run["reason"] not in _SPENT for run in runs) >= MOST_RUNS
 
 
+def too_dear(conn: sqlite3.Connection, runs: list[sqlite3.Row], ending: tuple[int, str] | None = None) -> bool:
+    """Whether an idea was paid for twice and could not be finished within the limits. A run that met a
+    limit before its first call does not count. `ending`: the run that is just being closed, and how."""
+    found = 0
+    for run in runs:
+        reason = ending[1] if ending and run["id"] == ending[0] else run["reason"]
+        if reason in _SPENT and conn.execute(
+                "SELECT 1 FROM model_calls WHERE repair_id = ?", (run["id"],)).fetchone() is not None:
+            found += 1
+    return found >= MOST_TOO_DEAR
+
+
 def _waits(conn: sqlite3.Connection, subject: Subject, app: AppSettings, now: datetime) -> bool:
     store = SqliteChanges(conn)
     if subject.kind == "idea":
@@ -117,7 +132,7 @@ def _waits(conn: sqlite3.Connection, subject: Subject, app: AppSettings, now: da
     runs = runs_since_order(conn, subject)
     if not runs:
         return True
-    if given_up(runs):
+    if given_up(runs) or (subject.kind == "idea" and too_dear(conn, runs)):
         return False
     last = runs[-1]
     if last["finished_at"] is None:
@@ -207,8 +222,12 @@ def repair_next(
         # always does.
         if idea is None and (app.autonomy != 3 or not app.release.enabled):
             messages.write(f"change {store.view(app.id, change.commit).id}", subject, READY)
-    elif (not passes(reason) or given_up([*runs_since_order(conn, subject)])) and (idea is None or _still_built(conn, settings, idea.id)):
-        messages.write(f"repair {run_id}", subject, NOT_REPAIRED if idea is None else NOT_BUILT)
+    else:
+        runs = runs_since_order(conn, subject)
+        dear = idea is not None and too_dear(conn, runs, (run_id, reason))
+        if (dear or not passes(reason) or given_up(runs)) and (idea is None or _still_built(conn, settings, idea.id)):
+            event = NOT_REPAIRED if idea is None else TOO_DEAR if dear else NOT_BUILT
+            messages.write(f"repair {run_id}", subject, event)
     with transaction(conn):
         conn.execute(
             "UPDATE repairs SET finished_at = ?, reason = ?, attempts = max(attempts, ?),"

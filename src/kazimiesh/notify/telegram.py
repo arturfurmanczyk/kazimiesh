@@ -32,6 +32,14 @@ _EVENTS = {
         "en": "The workshop did not manage to build your idea.",
         "pl": "Warsztat nie zdołał zbudować Twojego pomysłu.",
     },
+    "too_dear": {
+        "en": "Your idea costs more to build than the limit allows. Building has stopped.",
+        "pl": "Budowa Twojego pomysłu kosztuje więcej, niż pozwala limit. Budowę zatrzymano.",
+    },
+    "idea_started": {
+        "en": "Kazimiesh started to build your small idea. You can stop it in the panel.",
+        "pl": "Kazimiesh zaczął budować Twój drobny pomysł. Możesz to zatrzymać w panelu.",
+    },
     "released": {
         "en": "A small change was released. You can take it back in the panel.",
         "pl": "Drobna zmiana została wdrożona. Możesz ją cofnąć w panelu.",

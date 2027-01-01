@@ -151,6 +151,17 @@ def test_the_first_change_of_an_application_asks_and_goes_out_with_a_yes(tmp_pat
     assert world.idea_steps(number) == OUT and world.idea(number).release_day == world.now.date()
 
 
+@pytest.mark.parametrize("ended", [(Step.ROLLING_BACK, Step.ROLLED_BACK), (Step.ROLLING_BACK, Step.FAILED)])
+def test_a_change_that_was_taken_back_does_not_make_the_next_one_the_second(tmp_path, ended):
+    world = IdeaWorld(tmp_path, good=0)
+    world.past_release("undone", "e", *OUT, *ended)
+    number = world.built()
+    (view,) = world.views(number)
+    rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
+    assert rules.judge(view.change, FILES, "+hint\n") == Code.NOT_APPROVED
+    assert unmet(world, number) == {"not_the_first_here"}
+
+
 def test_a_small_idea_that_the_rules_started_counts_as_a_yes(world):
     number = world.built()
     with transaction(world.conn):

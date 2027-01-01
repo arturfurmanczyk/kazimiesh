@@ -1,6 +1,7 @@
 """The workshop builds an idea: which one, with which words, paid from which limit, and when again."""
 
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -8,10 +9,12 @@ from automation_helpers import SMALL
 from idea_helpers import IdeaWorld, Scripted, approval, draft, submit
 
 from kazimiesh import repairs
+from kazimiesh.core.changes import Subject
 from kazimiesh.core.db import transaction
 from kazimiesh.core.pauses import set_pause
 from kazimiesh.core.settings import SettingsError, load_settings
 from kazimiesh.core.types import Risk
+from kazimiesh.diagnosis.model import Usage
 from kazimiesh.growth.types import IdeaDecision, IdeaReject, named_files
 from kazimiesh.workshop import talk
 from kazimiesh.workshop.repair import order_of_idea
@@ -112,6 +115,36 @@ def test_a_spent_limit_of_ideas_stops_ideas_until_the_next_month_and_no_repair(w
     world.yes(card)
     assert repairs.next_work(world.conn, world.settings, world.now).id == card.id
     assert repairs.next_build(world.conn, world.settings, world.now.replace(month=2)).id == number
+
+
+def costly():
+    return replace(submit(), usage=Usage(1_800_000, 100))
+
+
+def test_an_idea_too_dear_for_the_limit_stops_after_two_paid_builds(world):
+    number = world.new_idea()
+    world.author = Scripted("claude-sonnet-5-6", costly)
+    assert world.build().reason == "growth_budget_reached"
+    assert world.messages(number) == []
+    assert world.build(days=31).reason == "growth_budget_reached"
+    assert world.messages(number) == ["too_dear"]
+    assert world.build(days=31) is None and len(world.author.requests) == 2
+    world.store.ask_again(Subject("idea", number), world.now)
+    world.author = Scripted("claude-sonnet-5-6", submit())
+    assert world.build(days=31).reason == "ready"
+
+
+def test_a_limit_met_before_the_first_call_costs_no_try(world):
+    number = world.new_idea()
+    spend(world, 3_000_000)
+    assert world.build().reason == "growth_budget_reached"
+    spend_again = lambda: spend(world, 3_000_000)  # noqa: E731
+    for _ in range(3):
+        world.now += timedelta(days=31)
+        spend_again()
+        assert world.build().reason == "growth_budget_reached"
+    assert world.messages(number) == [] and world.author.requests == []
+    assert world.build(days=31).reason == "ready"
 
 
 def test_a_cut_off_build_is_taken_up_once(world):
