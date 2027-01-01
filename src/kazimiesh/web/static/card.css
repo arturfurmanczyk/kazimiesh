@@ -1,25 +1,44 @@
 /* One card and the answers to it. A finished change uses the same layout. */
-.area-card h1 { margin-bottom: .5rem; }
-.area-card .tags { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; margin: .75rem 0 1.5rem; }
-.area-card > .path { max-width: 46rem; }
-.area-card > p, .area-card > .warning { max-width: 46rem; }
-.area-card .cols { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.5rem 2.5rem; align-items: start; margin-top: 2rem; }
-.area-card .story { grid-column: 1; }
+.area-card { --warn: #744700; --warn-wash: #fff3d1; }
+
+/* The head: the way back, then the title with the state beside it as long as both fit. */
+.area-card .head { display: grid; gap: .5rem; margin-bottom: 1.5rem; }
+.area-card .head > * { margin: 0; }
+.area-card .back { font-size: .8125rem; }
+.area-card .head-row { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+/* No width of its own: a balanced title in a narrower box would push the state far to the right. */
+.area-card .head-row h1 { max-width: none; margin: 0; }
+.area-card .tags { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; margin: 0; }
+/* Lime stays with the panel that asks; above it "your move" is drawn in black. */
+.area-card .tags .tag.turn { background: var(--paper); box-shadow: inset 0 0 0 1px var(--act); }
+.area-card > .path .now.turn::after { background: var(--act); box-shadow: 0 0 0 4px var(--line); }
+.area-card > .path { max-width: 46rem; margin: 0 0 1.5rem; }
+
+/* Why the work stands, and what to know before a decision. Red is an error or what cannot be undone. */
+.area-card > .alert, .area-card > .notice, .area-card > .warning { margin: 0 0 1rem; padding: .75rem 1rem; border-radius: 6px; }
+.area-card > .alert, .area-card form .alert { background: var(--bad-wash); color: var(--bad); }
+.area-card form .alert { padding: .75rem 1rem; border-radius: 6px; }
+.area-card > .alert.paused, .area-card > div.warning { background: var(--warn-wash); color: var(--warn); }
+.area-card > p:not([class]) { max-width: 80ch; }
+
+/* White panels, as dense as one another. */
+.area-card .cols { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 1.5rem; align-items: start; margin-top: 1.5rem; }
+.area-card .story { grid-column: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 .area-card .cols:not(:has(> .beside)) .story { grid-column: 1 / -1; }
-.area-card .story > section + section { margin-top: 2rem; }
-.area-card .story h2 { margin: 0 0 .35rem; }
-.area-card .story p { max-width: 66ch; margin: 0 0 .35rem; }
+.area-card .story h2 { margin: 0 0 1rem; }
+.area-card .story p { max-width: 80ch; margin: 0 0 .75rem; }
+.area-card .story .sheet > :last-child { margin-bottom: 0; }
 /* Out to the edges of the sheet, where the whole chart fits beside the decision, with words still large enough. */
-.area-card .story .chart-box { margin: .25rem -1.25rem 0; }
+.area-card .story .chart-box { margin: .25rem -1rem 0; }
 .area-card .chart .axis-label, .area-card .chart .marker-label { font-size: 14px; }
 .area-card .story section > small[aria-hidden] { margin-top: 1rem; }
 .area-card .story .day:first-of-type { margin-top: 1rem; }
 .area-card .past { display: grid; gap: 1.25rem; margin: .75rem 0 0; padding: 0; list-style: none; }
 
-.area-card .beside { grid-column: 2; grid-row: 1; display: grid; gap: 1rem; }
+.area-card .beside { grid-column: 2; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
 /* A decision stays in sight while the story is read. What does not fit the screen scrolls on its own. */
 .area-card .beside:has(.acts) { position: sticky; top: 1.5rem; max-height: calc(100vh - 3rem); border-radius: 6px; overflow-y: auto; scrollbar-width: thin; }
-.area-card .beside h2 { margin: 0 0 .5rem; }
+.area-card .beside h2 { margin: 0 0 1rem; }
 .area-card .beside small { margin: .35rem 0; }
 .area-card .beside form { margin: 0; }
 /* The hidden token before a button is no field to keep a distance from. */
@@ -29,6 +48,9 @@
 .area-card .acts { display: grid; gap: .5rem; }
 .area-card .acts button, .area-card .acts .button { width: 100%; }
 .area-card .answers { display: flex; flex-wrap: wrap; gap: .5rem; }
+/* What cannot be undone is red, and never filled like the yes. */
+.area-card button.stop { border-color: var(--bad); color: var(--bad); }
+.area-card button.stop:hover { background: var(--bad); color: var(--on-act); }
 .area-card .changes { display: grid; gap: .5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
 .area-card .changes a { display: inline-block; padding: .2rem 0; font-weight: 600; }
 .area-card .changes small { margin: 0; }
@@ -42,11 +64,12 @@
 /* Two columns only where the whole chart fits beside the decision: narrower, they squeeze the story. */
 @media (max-width: 79rem) {
   /* The boxes of the side vanish, so that the bar of buttons can stay in sight along the whole story. */
-  .area-card .cols { display: block; margin-top: 1.25rem; }
+  .area-card .cols { display: block; }
   .area-card .beside, .area-card .sheet:has(> .acts) { display: contents; }
-  .area-card .sheet { padding: 1.25rem; }
-  .area-card .beside > .sheet, .area-card .asked { margin-top: 1rem; }
-  .area-card .sheet > .asked { margin-bottom: 0; padding: 1.25rem; border-radius: 6px 6px 0 0; background: var(--paper); }
+  .area-card .beside > .sheet, .area-card .asked { margin-top: 1.5rem; }
+  .area-card .sheet > .asked { margin-bottom: 0; padding: 1.5rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
+  /* The sheet itself is gone here, so its lime edge moves to the question. */
+  .area-card .turn > .asked { border-color: var(--act); box-shadow: inset 0 .5rem 0 var(--turn); padding-top: 2rem; }
   .area-card .sheet > .acts {
     position: sticky;
     bottom: 0;
@@ -66,18 +89,28 @@
   .area-card .acts > details[open] { flex-basis: 100%; }
   .area-card .acts summary { padding: .6rem .25rem; }
   /* What gets the focus must not end up under the bar. */
-  .area-card .cols a, .area-card .cols summary, .area-card .cols pre, .area-card .chart-box { scroll-margin-bottom: 6rem; }
+  .area-card .cols a:not(.acts *),
+  .area-card .cols summary:not(.acts *),
+  .area-card .cols pre:not(.acts *),
+  .area-card .cols button:not(.acts *),
+  .area-card .cols input:not(.acts *),
+  .area-card .cols textarea:not(.acts *),
+  .area-card .cols .chart-box:not(.acts *) { scroll-margin-bottom: 6rem; }
 }
-/* With the reasons of a refusal open the bar is high: it leaves room for the chart, and what gets the focus goes
-   to the top. On a small phone the reasons need the room more, so there a part of the chart stays covered. */
+/* With the reasons of a refusal open the bar is high: it leaves room for the chart under the black bar of the menu,
+   and what gets the focus goes to the top. On a small phone the reasons need the room more, so there a part of the chart stays covered. */
 @media (max-width: 79rem) and (min-height: 28.01rem) {
   .area-card .sheet > .acts:has(> details[open]) {
-    max-height: min(100vh - 8rem, max(24rem, 100vh - 19rem));
-    max-height: min(100dvh - 8rem, max(24rem, 100dvh - 19rem));
+    max-height: min(100vh - 11rem, max(24rem, 100vh - 19rem));
+    max-height: min(100dvh - 11rem, max(24rem, 100dvh - 19rem));
     scroll-padding-bottom: 3rem; /* a browser brings only the line with the cursor in sight, not the whole field */
   }
   .area-card .cols:has(.acts > details[open]) .story a { scroll-margin-bottom: calc(100vh - 8rem); scroll-margin-bottom: calc(100dvh - 8rem); }
   .area-card .cols:has(.acts > details[open]) .story .chart-box { scroll-margin-bottom: calc(100vh - 19rem); scroll-margin-bottom: calc(100dvh - 19rem); }
+}
+@media (max-width: 40rem) {
+  .area-card .sheet, .area-card .sheet > .asked { padding: 1rem; }
+  .area-card .sheet.turn, .area-card .turn > .asked { padding-top: 1.5rem; }
 }
 @media (max-width: 56rem) {
   .area-card .sheet > .acts { margin: 0 -1rem; padding: .75rem 1rem calc(.75rem + env(safe-area-inset-bottom)); }

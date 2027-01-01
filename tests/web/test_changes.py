@@ -237,6 +237,15 @@ def test_the_change_has_the_layout_of_its_card(real):
     assert 'class="now" aria-current="step"' in page and 'class="sheet turn"' not in page
 
 
+def test_only_the_yes_to_a_change_looks_like_the_main_button(real):
+    page = real.client.get(URL).text
+    assert '<button class="primary" name="decision" value="approve">' in page
+    assert '<button class="stop" name="decision" value="reject">' in page
+    real.decide("approve")
+    page = real.client.get(URL).text
+    assert '<button class="stop" name="decision" value="reject">' in page and 'class="primary"' not in page
+
+
 def test_the_yes_names_the_version_that_was_shown(real):
     page = real.client.get(URL).text
     asked = page[page.index('id="decision"'):]

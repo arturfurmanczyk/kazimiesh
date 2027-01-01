@@ -3,18 +3,23 @@
 {% block title %}{{ t("change.title") }}: {{ heading }}{% endblock %}
 {# A change is a page of its card, so it takes the layout of the card from card.css. #}
 {% block width %}area-card{% endblock %}
+{# Every answer but the yes closes a way that does not open again, so it looks like it. #}
 {% macro answer(text, value, main=false) %}
-<form method="post" action="/cards/{{ card.id }}/changes/{{ change.change.commit }}/decision"><input type="hidden" name="csrf" value="{{ csrf }}">{{ ui.button(text, "decision", value, main=main) }}</form>
+<form method="post" action="/cards/{{ card.id }}/changes/{{ change.change.commit }}/decision"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="{{ "primary" if main else "stop" }}" name="decision" value="{{ value }}">{{ text }}</button></form>
 {% endmacro %}
 {% block content %}
 {% set c = change.change %}
 {% set state = change.last_step or ("outdated" if change.outdated else ("replaced" if not change.newest else ("unfit" if not c.releasable else (change.answer or "waiting")))) %}
 {% set asks = can_decide and change.answer != "reject" %}
 {% if asks and not change.answer %}<a class="skip" href="#decision">{{ t("decide.jump") }}</a>{% endif %}
-<p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>
-<h1>{{ t("change.title") }}: {{ heading }}</h1>
-{% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
-<p class="tags">{{ ui.tag(t("change.state." ~ state), "turn" if my_turn else {"healthy": "good", "failed": "bad", "rolled_back": "bad", "unfit": "bad", "reject": "", "outdated": "", "replaced": "", "waiting": ""}.get(state, "run")) }}</p>
+<div class="head">
+  <p class="back"><a href="/cards/{{ card.id }}">{{ t("change.back") }}</a></p>
+  <div class="head-row">
+    <h1>{{ t("change.title") }}: {{ heading }}</h1>
+    <p class="tags">{{ ui.tag(t("change.state." ~ state), "turn" if my_turn else {"healthy": "good", "failed": "bad", "rolled_back": "bad", "unfit": "bad", "reject": "", "outdated": "", "replaced": "", "waiting": ""}.get(state, "run")) }}</p>
+  </div>
+  {% if title != heading %}<small class="code">{{ title }}</small>{% endif %}
+</div>
 {{ ui.path(step, tone=tone) }}
 
 {% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
@@ -23,29 +28,29 @@
 {% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
 
 <div class="cols">
-<div class="story sheet">
-  <section>
+<div class="story">
+  <section class="sheet">
     <h2>{{ t("change.what") }}</h2>
     <p class="text">{{ draft.fix }}</p>
     <small>{{ t("card.risk") }}: <span class="risk-{{ c.risk }}">{{ t("level." ~ c.risk) }}</span></small>
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("change.tests") }}</h2>
     <p>{{ t("change.tests_passed" if c.tests_passed else "change.tests_failed") }}</p>
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("change.review") }}</h2>
     <p>{{ t("change.review_passed" if c.review_passed else "change.review_failed") }}</p>
     {% if review %}<p class="text">{{ t("change.quote", text=review) }}</p>{% endif %}
     <small>{{ t("change.models", author=c.author_model, reviewer=c.reviewer_model) }}</small>
   </section>
-  <section>
+  <section class="sheet">
     <h2>{{ t("change.commit") }}</h2>
     <code>{{ c.commit }}</code>
     <small>{{ t("change.saved", moment=saved) }}</small>
   </section>
   {% if steps %}
-  <section>
+  <section class="sheet">
     <h2>{{ t("change.progress") }}</h2>
     <ol class="steps">
       {% for step, moment in steps %}<li class="step-{{ step }}"><strong>{{ t("step." ~ step) }}</strong><small>{{ moment }}</small></li>{% endfor %}

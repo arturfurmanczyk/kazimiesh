@@ -1,20 +1,33 @@
 /* A finished change and its diff. */
-.area-change { --added: #dff3e4; --removed: #fbe3e3; }
+.area-change { --added: #e5f2e8; --removed: #fcecea; }
 .area-change .step-failed strong, .area-change .step-rolled_back strong { color: var(--bad); }
-.area-change .files { grid-column: 1 / -1; }
-.area-change .file { margin-bottom: 1rem; }
-.area-change .file summary code { display: inline; }
+.area-change .story .steps { margin: 0; }
+.area-change .story .steps li:last-child { margin-bottom: 0; }
+.area-change .story code { margin: 0 0 .5rem; }
+.area-change .files { grid-column: 1 / -1; min-width: 0; }
+.area-change .files > h2 { margin: 0 0 1rem; }
+.area-change .files > p { margin: 0; }
+/* Each file is a panel of its own, its name the head of it. */
+.area-change .file { margin-bottom: .75rem; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); overflow: hidden; }
+.area-change .file summary { padding: .6rem 1rem; }
+.area-change .file summary:hover { background: #fafbf4; }
+/* Inside the panel, because the panel cuts off what reaches out of it. */
+.area-change .file summary:focus-visible, .area-change .diff:focus-visible { outline-offset: -3px; }
+.area-change .file summary code { display: inline; margin: 0 .5rem 0 0; }
 .area-change .count { color: var(--soft); font-weight: 400; white-space: nowrap; }
 .area-change .diff {
   margin: 0;
   padding: .5rem 0;
-  border-radius: 4px;
-  background: var(--paper);
+  border-top: 1px solid var(--line);
   font: .8125rem/1.5 ui-monospace, Consolas, Menlo, monospace;
   white-space: pre-wrap;
   tab-size: 4;
 }
-.area-change .diff span { display: block; padding: 0 .5rem 0 1.75rem; text-indent: -1.25rem; }
-.area-change .diff .hunk { border-top: 1px solid var(--line); color: var(--soft); }
+.area-change .diff span { display: block; padding: 0 1rem 0 2.25rem; text-indent: -1.25rem; }
+.area-change .diff .hunk { color: var(--soft); background: var(--ground); }
 .area-change .diff .add { background: var(--added); }
 .area-change .diff .del { background: var(--removed); }
+@media (max-width: 40rem) {
+  .area-change .file summary { padding: .6rem .75rem; }
+  .area-change .diff span { padding: 0 .5rem 0 1.75rem; }
+}
