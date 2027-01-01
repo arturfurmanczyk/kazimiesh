@@ -4,11 +4,12 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
-from idea_helpers import FILES, IdeaWorld, approval, draft, submit
+from idea_helpers import (
+    BUILT, BUILT_TEST, FILES, PAGE, TEST, IdeaWorld, approval, built_alone, draft, judged, started, submit, unmet,
+)
 
 from kazimiesh import repairs
 from kazimiesh.changes.desk import ChangeDesk
-from kazimiesh.changes.idea_rules import IdeaAutomatic
 from kazimiesh.changes.messages import READY, Messages
 from kazimiesh.core.changes import ReleaseStep as Step
 from kazimiesh.core.db import transaction
@@ -21,15 +22,7 @@ from kazimiesh.growth.types import (
 from kazimiesh.release.gate import ChangedFile, Code
 from kazimiesh.workshop import talk
 
-PAGE = "shop/templates/search.html"
-TEST = "tests/test_page.py"
 SIGN_IN = "Allow more tries on the sign in page, 100 instead of 5."
-BUILT = {PAGE: '<p class="hint">Try a shorter word.</p>\n'}
-BUILT_TEST = {TEST: "from pathlib import Path\n\n\ndef test_page():\n"
-                    "    page = Path(__file__).parent.parent / 'shop' / 'templates' / 'search.html'\n"
-                    "    assert 'hint' in page.read_text(encoding='utf-8')\n"}
-
-
 class Crash(BaseException):
     """The process died here."""
 
@@ -37,26 +30,6 @@ class Crash(BaseException):
 @pytest.fixture
 def world(tmp_path):
     return IdeaWorld(tmp_path)
-
-
-def started(world, words="Help people whose search finds nothing.", card=None):
-    number = world.ideas.create("demo-shop", words, world.now).id
-    world.ideas.save_draft(number, card or draft((PAGE,)), alone=world.now)
-    return number
-
-
-def judged(world, number, files=None, patch="+<p>Try a shorter word.</p>\n"):
-    (view,) = world.views(number)
-    rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
-    files = files or [ChangedFile(path, added=True) for path in view.change.files]
-    return rules.judge(view.change, files, patch)
-
-
-def built_alone(world):
-    world.author.replies = [submit(BUILT, BUILT_TEST)]
-    number = started(world)
-    assert world.build().reason == "ready"
-    return number
 
 
 def test_a_small_page_that_started_alone_goes_out_alone(world):
@@ -130,8 +103,8 @@ def test_the_patch_is_read_for_those_words(world):
 @pytest.mark.parametrize("files, patch, rule", [
     ([ChangedFile("shop/hints.py", added=True)], "+hint\n", "only_shown_files"),
     (None, "@@ -0,0 +1,201 @@\n" + "+<br>\n" * 201, "few_lines"),
-    (None, "+<script>go()</script>\n", "no_script"),
-    (None, '+<a onclick="go()">x</a>\n', "no_script"),
+    (None, "+<script>go()</script>\n", "only_plain_lines"),
+    (None, '+<a onclick="go()">x</a>\n', "only_plain_lines"),
 ])
 def test_what_started_alone_must_be_small_as_built(world, files, patch, rule):
     number = built_alone(world)
@@ -175,12 +148,6 @@ def test_a_file_taken_meanwhile_keeps_the_service_from_building_and_releasing(wo
     world.settings = settings
     world.release()
     assert world.ideas.held(number) and world.views(number)[0].steps == () and world.build(days=2) is None
-
-
-def test_a_download_where_the_service_builds_changes_nothing(world):
-    number = world.new_idea()
-    world.ideas.hold(number, world.now)
-    assert not world.ideas.held(number)
 
 
 # An old change after a talk.
@@ -286,15 +253,6 @@ def test_a_pause_stops_a_build_before_its_next_paid_call(world):
     assert world.reviewer.requests == [] and world.views(number) == [] and world.messages(number) == []
     set_pause(world.conn, "demo-shop", False, "owner", world.now)
     assert world.build().reason == "ready"
-
-
-def unmet(world, number):
-    import json
-
-    row = world.conn.execute(
-        "SELECT rules FROM automatic_decisions WHERE idea_id = ? AND change_id IS NOT NULL ORDER BY id",
-        (number,)).fetchone()
-    return {name for name, met in json.loads(row["rules"]).items() if not met}
 
 
 # Releases.

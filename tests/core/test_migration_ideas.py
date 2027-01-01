@@ -50,7 +50,7 @@ def everything(conn):
     for table in TABLES:
         found = conn.execute(f"SELECT * FROM {table} ORDER BY rowid")
         names = [column[0] for column in found.description]
-        rows[table] = [{name: value for name, value in zip(names, row) if not (name == "idea_id" and value is None)}
+        rows[table] = [{name: value for name, value in zip(names, row) if not (name in ("idea_id", "topics") and value is None)}
                        for row in found.fetchall()]
     return rows
 

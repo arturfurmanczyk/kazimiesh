@@ -44,6 +44,10 @@ class Messages:
             " ON CONFLICT (topic) DO NOTHING",
             (f"{topic} {event} {code or ''}", subject.id, event, code, utc_text(self._clock())))
 
+    def written(self, topic: str, event: str, code: str | None = None) -> bool:
+        return self._conn.execute(
+            "SELECT 1 FROM messages WHERE topic = ?", (f"{topic} {event} {code or ''}",)).fetchone() is not None
+
     def send(self, messenger: Messenger | None, panel_url: str) -> bool:
         """Send what waits, the oldest first; False when something could not be sent.
 

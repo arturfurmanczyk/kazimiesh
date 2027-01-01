@@ -25,6 +25,7 @@
 {% if change.code and change.code != "not_approved" %}<p class="notice" role="status">{{ t("code." ~ change.code) }}</p>{% endif %}
 {% if (change.rollback_asked and change.last_step != "rolled_back") or (change.answer == "reject" and change.under_way) %}<p class="notice" role="status">{{ t("change.rollback_asked") }}</p>{% endif %}
 {% if c.has_migration %}<p class="warning">{{ t("change.migration") }}</p>{% endif %}
+{% if asks and my_turn and c.topics %}<div class="warning"><p>{{ t("idea.topics") }}</p><ul>{% for topic in c.topics %}<li>{{ t("idea.topic." ~ topic) }}</li>{% endfor %}</ul></div>{% endif %}
 {% if sensitive %}<div class="warning"><p>{{ t("change.sensitive") }}</p><ul>{% for path in sensitive %}<li><code>{{ path }}</code></li>{% endfor %}</ul></div>{% endif %}
 
 <div class="cols">

@@ -179,7 +179,10 @@ class ScriptedReviewer:
         self._reason = self._SAYS[language]
 
     def turn(self, request: Request) -> Reply:
-        return use("verdict", {"approve": True, "reason": self._reason})
+        said = {"approve": True, "reason": self._reason}
+        if "topics" in request.tools[0]["input_schema"]["properties"]:
+            said["topics"] = ["none"]
+        return use("verdict", said)
 
 
 def _git(folder: Path, *words: str) -> str:

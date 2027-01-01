@@ -54,7 +54,7 @@ from kazimiesh.notify.telegram import Telegram
 from kazimiesh.release.connector import SshConnector
 from kazimiesh.release.repository import GitRepository
 from kazimiesh.releases import ReleasePart
-from kazimiesh.repairs import next_work, repair_next
+from kazimiesh.repairs import has_work, repair_next
 from kazimiesh.signals.collect import FetchError, fetch, ssh_command, ssh_options
 from kazimiesh.signals.own import CountErrors, OwnErrors
 from kazimiesh.signals.own import export as own_export
@@ -564,7 +564,7 @@ def is_due(conn: sqlite3.Connection, job: str, settings: Settings, now: datetime
     others are due when they are not done for their last slot. However many slots were missed, one run makes
     them up. A run that was killed or could not do its work is tried again after an hour."""
     if job == "repair":
-        return next_work(conn, settings, now) is not None
+        return has_work(conn, settings, now)
     if job == "idea":
         return next_idea(conn, settings, now) is not None
     tries = _tries(conn, job, settings, now)

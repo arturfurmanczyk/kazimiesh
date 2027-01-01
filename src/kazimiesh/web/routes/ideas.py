@@ -273,7 +273,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             unused=record.verdict == Verdict.NO_CHANGE and uses,
             before=share(record.before), after=share(record.after),
             others=other_releases(language, idea) if idea.status in (IdeaStatus.MEASURING, IdeaStatus.CLOSED) else [],
-            has_file=draft is not None and idea.status in _WITH_FILE,
+            has_file=draft is not None and (idea.status == IdeaStatus.TALKING
+                                            or idea.status == IdeaStatus.BUILDING and panel.ideas.held(idea.id)),
+            can_take_over=draft is not None and idea.status == IdeaStatus.BUILDING
+            and not panel.ideas.held(idea.id) and not (build and build.deployed),
             release_by="day" if app_settings and app_settings.release_by == "date" else "version",
             today=panel.clock().date().isoformat(), note_limit=NOTE_LIMIT, field_limit=_FIELD_LIMIT,
         )
@@ -296,9 +299,11 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         idea = find(idea_id)
         if idea.draft is None or idea.status not in _WITH_FILE:
             raise Refused(404, "idea.no_file")
+        # In building, the file is given only for what the service no longer builds: a GET changes
+        # nothing, so the owner says so with the button on the page.
+        if idea.status == IdeaStatus.BUILDING and not panel.ideas.held(idea.id):
+            return panel.redirect(f"/ideas/{idea.id}")
         order = render(idea, profile_of(idea), idea.draft.language, app=panel.projects.app(idea.app_id))
-        # Building switched on later must not build beside what is made from this file.
-        panel.ideas.hold(idea.id, panel.clock())
         if panel.config.demo:
             order = f"> {DEMO_MARK}\n\n{order}"
         return Response(order, media_type="text/markdown",
@@ -340,7 +345,8 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
             serves=texts["serves"], alternative=texts["alternative"] or text(written_in, "idea.do_nothing"),
             change=change, size=size, risk=risk, confidence=confidence,
             why_unsure=texts["why_unsure"], expected=expected, language=written_in,
-            files=draft.files if draft else (),
+            # Only a file that still stands in the text, so the owner can take one off and add none.
+            files=tuple(path for path in (draft.files if draft else ()) if _stands(path, texts["proposal"])),
         )
 
     @app.post("/ideas/{idea_id}/publish")
@@ -425,6 +431,19 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         except NotAllowed:
             return stale(request, idea.id)
         return done(session, idea, "idea.build.ordered")
+
+    @app.post("/ideas/{idea_id}/by-hand")
+    async def build_by_hand(request: Request, idea_id: str):
+        session, _, idea, answer = await changing(request, idea_id)
+        if answer:
+            return answer
+        if idea.draft is None or idea.status != IdeaStatus.BUILDING:
+            return stale(request, idea.id)
+        try:
+            panel.ideas.hold(idea.id, panel.clock())
+        except NotAllowed:
+            return page(request, panel.ideas.get(idea.id), 409, wrong="idea.take_back_first")
+        return done(session, idea, "idea.by_hand_done")
 
     @app.post("/ideas/{idea_id}/stage")
     async def set_stage(request: Request, idea_id: str):
@@ -514,6 +533,10 @@ def add(app: FastAPI, panel: Panel, show: Callable) -> None:
         except NotAllowed:
             return stale(request, idea.id)
         return done(session, idea, "idea.again_done")
+
+
+def _stands(path: str, written: str) -> bool:
+    return re.search(rf"(?<![\w./-]){re.escape(path)}(?![\w/-]|\.\w)", written) is not None
 
 
 def _recorded(idea: Idea) -> str:

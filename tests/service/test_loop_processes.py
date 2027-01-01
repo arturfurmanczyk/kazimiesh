@@ -8,14 +8,19 @@ import time
 from io import BytesIO
 
 import pytest
-from change_helpers import add_card, cards_of
+from change_helpers import add_card, cards_of, change
+from idea_helpers import draft
 from service_helpers import SETTINGS, clock, environment, start
 
 from kazimiesh import service
 from kazimiesh.changes.messages import Messages
 from kazimiesh.changes.store import SqliteChanges
-from kazimiesh.core.db import connect
+from kazimiesh.core.changes import Material, Subject
+from kazimiesh.core.db import connect, transaction, utc_text
+from kazimiesh.core.pauses import set_pause
 from kazimiesh.demo.loop import Shop
+from kazimiesh.growth.store import SqliteIdeas
+from kazimiesh.growth.types import IdeaDecision
 
 KEYS = ("DEPLOY_KEY", "HEALTH_KEY", "ROLLBACK_KEY", "PUSH_KEY")
 WORKSHOP = "    workshop: {enabled: true}\n"
@@ -187,3 +192,56 @@ def test_messages_are_sent_beside_the_jobs_until_they_arrive(tmp_path):
     assert arrived.wait(30)
     sender.stop()
     assert set(got) == {("failed", "https://panel.demo-shop.invalid/cards/1")} and len(got) == 3
+
+
+def _built_idea_world(tmp_path):
+    env = prepared(tmp_path, settings=WORKSHOP + RELEASE.format(remote="x"))
+    conn = connect(tmp_path / "kazimiesh.db")
+    settings = service.load_config(env).settings
+    return env, conn, settings, SqliteIdeas(conn, settings)
+
+
+def test_five_cut_off_builds_are_closed_by_the_scheduled_job(tmp_path):
+    env, conn, settings, ideas = _built_idea_world(tmp_path)
+    number = ideas.create("demo-shop", "Show example searches.", clock()).id
+    ideas.publish(number, draft(()))
+    ideas.decide(number, IdeaDecision.YES, clock())
+    with transaction(conn):
+        for _ in range(5):
+            conn.execute("INSERT INTO repairs (idea_id, order_id, started_at) VALUES (?, 0, ?)",
+                         (number, utc_text(clock())))
+    assert service.is_due(conn, "repair", settings, clock())
+    assert service.run_job("repair", env, clock) == service.OK
+    assert conn.execute("SELECT count(*) FROM repairs WHERE finished_at IS NULL").fetchone()[0] == 4
+    assert conn.execute("SELECT count(*) FROM messages WHERE event = 'not_built'").fetchone()[0] == 1
+    assert not service.is_due(conn, "repair", settings, clock())
+
+
+def test_a_build_that_ended_outdated_five_times_is_told_by_the_job_once(tmp_path):
+    env, conn, settings, ideas = _built_idea_world(tmp_path)
+    number = ideas.create("demo-shop", "Show example searches.", clock()).id
+    ideas.publish(number, draft(()))
+    ideas.decide(number, IdeaDecision.YES, clock())
+    with transaction(conn):
+        for _ in range(5):
+            conn.execute("INSERT INTO repairs (idea_id, order_id, started_at, finished_at, reason)"
+                         " VALUES (?, 0, ?, ?, 'ready')", (number, utc_text(clock()), utc_text(clock())))
+    SqliteChanges(conn).save(
+        change("b", card_id=None, idea_id=number), clock(), Material(tmp_path / "gone", "+x\n", "Fine."))
+    view = SqliteChanges(conn).of_subject(Subject("idea", number))[0]
+    SqliteChanges(conn).record_try(view, "stale", clock())
+    assert service.is_due(conn, "repair", settings, clock())
+    assert service.run_job("repair", env, clock) == service.OK
+    assert not service.is_due(conn, "repair", settings, clock())
+
+
+def test_a_small_idea_that_waited_for_the_end_of_a_pause_is_started_by_the_job(tmp_path):
+    env, conn, settings, ideas = _built_idea_world(tmp_path)
+    number = ideas.create("demo-shop", "Show example searches.", clock()).id
+    set_pause(conn, "demo-shop", True, "owner", clock())
+    ideas.save_draft(number, draft(("shop/templates/search.html",)), alone=clock())
+    assert not service.is_due(conn, "repair", settings, clock())
+    set_pause(conn, "demo-shop", False, "owner", clock())
+    assert service.is_due(conn, "repair", settings, clock())
+    assert service.run_job("repair", env, clock) == service.OK
+    assert ideas.get(number).status == "building"

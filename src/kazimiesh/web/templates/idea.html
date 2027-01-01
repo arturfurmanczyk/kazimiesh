@@ -6,6 +6,10 @@
 {% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
 {% macro drawn_from(value) %}<input type="hidden" name="shown" value="{{ value }}">{% endmacro %}
 {% macro decision(text, value, main=false) %}<form method="post" action="/ideas/{{ idea.id }}/decide">{{ token() }}{{ drawn_from(idea.status) }}{{ ui.button(text, "decision", value, main=main) }}</form>{% endmacro %}
+{% macro seen_topics(topics) %}
+<p>{{ t("idea.topics") }}</p>
+<ul>{% for topic in topics %}<li>{{ t("idea.topic." ~ topic) }}</li>{% endfor %}</ul>
+{% endmacro %}
 {% macro refusal(label, summary) %}
 <details{% if written and written.note is defined %} open{% endif %}>
   <summary>{{ summary }}</summary>
@@ -94,6 +98,7 @@
   {% if started_alone %}<p>{{ t("idea.build.alone") }}</p>{% endif %}
   <p><strong>{{ t("idea.build.now." ~ build.state) }}</strong></p>
   {% if build.why %}<p>{{ t("idea.why." ~ build.why) }}</p>{% endif %}
+  {% if build.state == "asks" and build.change.change.topics %}{{ seen_topics(build.change.change.topics) }}{% endif %}
   {% if build.change %}
   {% set address = "/ideas/" ~ idea.id ~ "/changes/" ~ build.change.change.commit %}
   <p>{{ ui.link_button(t("idea.build.look"), address, main=build.state == "asks") }}</p>
@@ -120,11 +125,20 @@
   {% endif %}
   {% if build.can_talk %}{{ decision(t("idea.talk"), "talk") }}{% endif %}
   {% if build.can_drop %}{{ refusal(t("idea.confirm_no"), t("idea.build.stop" if build.state in ("waiting", "working", "later", "ready", "going_out") else "idea.drop")) }}{% endif %}
-  {% if has_file and alone %}<p><small><a href="/ideas/{{ idea.id }}/brief.md">{{ t("idea.file_instead") }}</a></small></p>{% endif %}
 {% endcall %}
 {% endif %}
 
-{% if has_file and not alone %}
+{% if can_take_over %}
+{% call ui.sheet() %}
+  <details>
+    <summary>{{ t("idea.file_instead") }}</summary>
+    <p><small>{{ t("idea.by_hand_hint") }}</small></p>
+    <form method="post" action="/ideas/{{ idea.id }}/by-hand">{{ token() }}{{ ui.button(t("idea.by_hand")) }}</form>
+  </details>
+{% endcall %}
+{% endif %}
+
+{% if has_file %}
 {% call ui.sheet(t("idea.file")) %}
   <p>{{ t("idea.file_talk" if idea.status == "talking" else "idea.file_build") }}</p>
   {% if idea.status == "building" and not builds %}<p><small>{{ t("idea.no_workshop") }}</small></p>{% endif %}

@@ -7,7 +7,7 @@ releases are switched on as well; elsewhere its owner builds it with a file.
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -248,35 +248,54 @@ def repair_next(
 def _still_built(conn: sqlite3.Connection, settings: Settings, idea_id: int, order: int) -> bool:
     """Whether the build that was started for this order is still what the owner wants."""
     idea = SqliteIdeas(conn, settings).get(idea_id)
-    return awaits_build(idea) and SqliteChanges(conn).last_again(Subject("idea", idea_id)) == order
+    store = SqliteChanges(conn)
+    return awaits_build(idea) and not store.held(idea_id) and store.last_again(Subject("idea", idea_id)) == order
 
 
 def _settle(conn: sqlite3.Connection, settings: Settings, clock: Callable[[], datetime]) -> None:
     """Close what killed runs of ideas left, and tell the owner when no more will be tried. The caller
     holds the lock, so an unfinished run is a dead one."""
+    messages = Messages(conn, clock)
+    for idea_id, run, reason in _left_over(conn, settings, clock):
+        if reason != "ready":
+            messages.write(f"repair {run['id']}", Subject("idea", idea_id), NOT_BUILT)
+        if run["finished_at"] is None:
+            with transaction(conn):
+                conn.execute("UPDATE repairs SET finished_at = ?, reason = ? WHERE id = ?",
+                             (utc_text(clock()), reason, run["id"]))
+
+
+def _left_over(
+    conn: sqlite3.Connection, settings: Settings, clock: Callable[[], datetime],
+) -> Iterator[tuple[int, sqlite3.Row, str]]:
+    """Give what `_settle` still has to do: the idea, its last run and how that run ended. Nothing that
+    is done is given again, or the job would stay due for ever."""
     store, messages = SqliteChanges(conn), Messages(conn, clock)
     for idea in SqliteIdeas(conn, settings).list(status=IdeaStatus.BUILDING):
         subject = Subject("idea", idea.id)
         runs = runs_since_order(conn, subject)
-        if not runs or not awaits_build(idea):
+        if not runs or not awaits_build(idea) or store.held(idea.id):
             continue
         last, newest = runs[-1], next(iter(store.of_subject(subject)), None)
         if last["finished_at"] is not None:
             # Every try ended outdated: nothing failed at the time, so nothing was said then.
-            if last["reason"] == "ready" and given_up(runs) and newest is not None and newest.outdated:
-                messages.write(f"repair {last['id']}", subject, NOT_BUILT)
-            continue
-        if (newest is not None and newest.change.releasable and not newest.over
-                and newest.saved_at >= read_utc(last["started_at"])):
-            reason = "ready"  # saved, and killed before it was noted: not to be paid for again
+            if (last["reason"] == "ready" and given_up(runs) and newest is not None and newest.outdated
+                    and not messages.written(f"repair {last['id']}", NOT_BUILT)):
+                yield idea.id, last, "outdated"
+        elif (newest is not None and newest.change.releasable and not newest.over
+                and newest.saved_at >= read_utc(last["started_at"]) and newest.material.path.exists()):
+            yield idea.id, last, "ready"  # saved, and killed before it was noted: not to be paid for again
         elif given_up(runs):
-            reason = "interrupted"
-            messages.write(f"repair {last['id']}", subject, NOT_BUILT)
-        else:
-            continue
-        with transaction(conn):
-            conn.execute("UPDATE repairs SET finished_at = ?, reason = ? WHERE id = ?",
-                         (utc_text(clock()), reason, last["id"]))
+            yield idea.id, last, "interrupted"
+
+
+def has_work(conn: sqlite3.Connection, settings: Settings, now: datetime) -> bool:
+    """Whether `repair_next` would do anything: build, or put right what a pause or a killed run left."""
+    if not any(app.workshop.enabled for app in settings.apps):
+        return False
+    return (next_work(conn, settings, now) is not None
+            or next(_left_over(conn, settings, lambda: now), None) is not None
+            or bool(SqliteIdeas(conn, settings).waiting_for_a_pause_to_end()))
 
 
 def _note_progress(conn: sqlite3.Connection, run_id: int, attempts: int, rejections: int) -> None:

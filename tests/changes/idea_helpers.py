@@ -6,11 +6,13 @@ from automation_helpers import World
 
 from kazimiesh.core.changes import Subject
 from kazimiesh.core.settings import WorkshopSettings
+from kazimiesh.changes.idea_rules import IdeaAutomatic
 from kazimiesh.core.types import Confidence, Risk
 from kazimiesh.demo.loop import LocalRunner
 from kazimiesh.demo.model import use
 from kazimiesh.growth.store import SqliteIdeas
 from kazimiesh.growth.types import ChangeKind, IdeaDecision, IdeaDraft, Size
+from kazimiesh.release.gate import ChangedFile
 from kazimiesh.repairs import repair_next
 
 HINT = 'def hint(found):\n    return "" if found else "Try a shorter word."\n'
@@ -36,8 +38,9 @@ def submit(files=FILES, tests=TESTS):
     return use("submit_change", {"edits": [], "files": listed(files), "tests": listed(tests)})
 
 
-def approval(approve=True):
-    return use("verdict", {"approve": approve, "reason": "It does what the card proposes."})
+def approval(approve=True, topics=("none",)):
+    said = {"approve": approve, "reason": "It does what the card proposes.", "topics": list(topics)}
+    return use("verdict", said)
 
 
 class Scripted:
@@ -53,7 +56,13 @@ class Scripted:
         reply = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
         if isinstance(reply, BaseException):
             raise reply
-        return reply() if callable(reply) else reply
+        reply = reply() if callable(reply) else reply
+        # The reviewer of cards is not asked about topics, and one script serves both.
+        asked = request.tools[0]["input_schema"]["properties"]
+        if reply.calls and reply.calls[0].name == "verdict" and "topics" not in asked:
+            given = {key: value for key, value in reply.calls[0].input.items() if key != "topics"}
+            return use("verdict", given)
+        return reply
 
 
 class IdeaWorld(World):
@@ -103,3 +112,40 @@ class IdeaWorld(World):
     def without_releases(self):
         self.set_app(release=replace(self.app.release, enabled=False),
                      workshop=WorkshopSettings(enabled=True, command=self.app.workshop.command))
+
+
+PAGE = "shop/templates/search.html"
+TEST = "tests/test_page.py"
+BUILT = {PAGE: '<p class="hint">Try a shorter word.</p>\n'}
+BUILT_TEST = {TEST: "from pathlib import Path\n\n\ndef test_page():\n"
+                    "    page = Path(__file__).parent.parent / 'shop' / 'templates' / 'search.html'\n"
+                    "    assert 'hint' in page.read_text(encoding='utf-8')\n"}
+
+
+def started(world, words="Help people whose search finds nothing.", card=None):
+    number = world.ideas.create("demo-shop", words, world.now).id
+    world.ideas.save_draft(number, card or draft((PAGE,)), alone=world.now)
+    return number
+
+
+def judged(world, number, files=None, patch="+<p>Try a shorter word.</p>\n"):
+    (view,) = world.views(number)
+    rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
+    files = files or [ChangedFile(path, added=True) for path in view.change.files]
+    return rules.judge(view.change, files, patch)
+
+
+def built_alone(world):
+    world.author.replies = [submit(BUILT, BUILT_TEST)]
+    number = started(world)
+    assert world.build().reason == "ready"
+    return number
+
+
+def unmet(world, number):
+    import json
+
+    row = world.conn.execute(
+        "SELECT rules FROM automatic_decisions WHERE idea_id = ? AND change_id IS NOT NULL ORDER BY id",
+        (number,)).fetchone()
+    return set() if row is None else {name for name, met in json.loads(row["rules"]).items() if not met}

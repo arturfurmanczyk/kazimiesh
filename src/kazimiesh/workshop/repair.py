@@ -121,6 +121,7 @@ class _Run:
     tests_passed: bool = False
     review_passed: bool = False
     review: str = ""  # the words of the reviewer
+    topics: tuple[str, ...] | None = None  # what it says a change of an idea touches
     stages: int = field(default=0)
     left_out: bool = False  # the tests ran without some file, for it is a secret
     rejections: int = 0
@@ -218,7 +219,7 @@ class Workshop:
             idea_id=run.job.subject.id if run.job.subject.kind == "idea" else None, app_id=run.app.id, base_commit=run.copy.base, commit=run.commit,
             files=files, tests_passed=run.tests_passed, review_passed=run.review_passed,
             author_model=self._author.name, reviewer_model=self._reviewer.name,
-            has_migration=migration,
+            has_migration=migration, topics=run.topics,
             risk=Risk.HIGH if sensitive or migration else _risk(run, files),
         )
         material = Material(run.copy.path, run.copy.diff(run.commit), run.review)
@@ -312,7 +313,7 @@ class Workshop:
         except Refused as error:
             return _refused(str(error), _EDIT_HELP if str(error).startswith("edit_") else "Nothing was written.")
         run.copy.reset()
-        run.commit, run.tests_passed, run.review_passed, run.review = None, False, False, ""
+        run.commit, run.tests_passed, run.review_passed, run.review, run.topics = None, False, False, "", None
         if any(holds_private_key(place.read_bytes()) for place in map(run.copy.path.joinpath, files) if place.is_file()):
             return _refused("hidden_path", "Nothing was written.")
         new_tests = tuple(tests)
@@ -415,12 +416,17 @@ class Workshop:
         diff = run.copy.diff(run.commit)
         if len(diff.encode("utf-8")) > MAX_DIFF_BYTES:
             return _refused("diff_too_large", "Change less.")
-        system = talk.REVIEWER if run.job.subject.kind == "card" else talk.REVIEWER_IDEA
+        idea = run.job.subject.kind == "idea"
+        system, verdict = (talk.REVIEWER_IDEA, talk.VERDICT_IDEA) if idea else (talk.REVIEWER, talk.VERDICT)
         reviewer = talk.Talk(
-            self._reviewer, self._budget, run.job, run.now, system, (talk.VERDICT,),
+            self._reviewer, self._budget, run.job, run.now, system, (verdict,),
             f"{run.job.text}\n\nThe diff:\n{talk.quote(diff)}", _REVIEWER_TOKENS,
         )
-        approved, why = talk.yes(self._ask(run, reviewer))
+        reply = self._ask(run, reviewer)
+        if idea:
+            approved, why, run.topics = talk.idea_yes(reply)
+        else:
+            approved, why = talk.yes(reply)
         run.review = why
         if not approved:
             run.rejections += 1

@@ -102,6 +102,7 @@ class SqliteChanges:
             change.app_id, change.commit, change.base_commit, change.card_id, change.idea_id, json.dumps(change.files),
             change.tests_passed, change.review_passed, change.author_model, change.reviewer_model,
             change.has_migration, change.risk, str(material.path), material.diff, material.review,
+            None if change.topics is None else json.dumps(change.topics),
         )
         with transaction(self._conn):
             row = self._subject_row(subject)
@@ -117,8 +118,8 @@ class SqliteChanges:
                 raise NotAllowed(f"a change of this {subject.kind} is going out")
             self._conn.execute(
                 "INSERT INTO changes (app_id, commit_id, base_commit, card_id, idea_id, files, tests_passed,"
-                " review_passed, author_model, reviewer_model, has_migration, risk, path, diff, review,"
-                " saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " review_passed, author_model, reviewer_model, has_migration, risk, path, diff, review, topics,"
+                " saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (*values, utc_text(now)),
             )
 
@@ -232,6 +233,10 @@ class SqliteChanges:
             view = self.view(app_id, commit)
             if view is None:
                 raise ValueError("this change is not known")
+            # An idea may have gone to a talk, or to the owner's own hands, without any no.
+            subject = view.change.subject
+            if not view.steps and subject.kind == "idea" and not self._takes_change(subject):
+                raise NotAllowed("this idea is not built")
             # Asked again under the lock: the owner may have said no since the release was judged.
             if ((not view.steps or step == ReleaseStep.DEPLOYED)
                     and (self.rejected(app_id, commit) or not view.newest)):
@@ -285,15 +290,24 @@ class SqliteChanges:
         self._conn.execute(f"INSERT INTO orders ({subject.kind}_id, change_id, kind, ordered_at) VALUES (?, ?, ?, ?)",
                            (subject.id, change_id, order, utc_text(now)))
 
+    def held(self, idea_id: int) -> bool:
+        """The owner builds it from the file, and has not asked the service to since. It must not be
+        built by both."""
+        row = self._conn.execute(
+            "SELECT result FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL"
+            " AND json_extract(rules, '$.after_pause') IS NULL AND json_extract(rules, '$.taken_back') IS NULL"
+            " ORDER BY id DESC LIMIT 1", (idea_id,)).fetchone()
+        return row is not None and row[0] == "asked"
+
     def _subject_row(self, subject: Subject) -> sqlite3.Row | None:
         return self._conn.execute(f"SELECT * FROM {subject.kind}s WHERE id = ?", (subject.id,)).fetchone()
 
     def _takes_change(self, subject: Subject) -> bool:
-        """Whether the card or idea waits for its change, and none was released by hand."""
+        """Whether the card or idea waits for its change from the service, and none was released by hand."""
         row = self._subject_row(subject)
         wanted = "in_repair" if subject.kind == "card" else "building"
         return (row is not None and row["status"] == wanted and row["release_version"] is None
-                and row["release_day"] is None)
+                and row["release_day"] is None and not (subject.kind == "idea" and self.held(subject.id)))
 
     def _refused(self, subject: Subject) -> bool:
         return subject.kind == "idea" and self._subject_row(subject)["status"] == "rejected"
@@ -332,5 +346,6 @@ def _change(row: sqlite3.Row) -> ReadyChange:
         card_id=row["card_id"], idea_id=row["idea_id"], app_id=row["app_id"], base_commit=row["base_commit"], commit=row["commit_id"],
         files=tuple(json.loads(row["files"])), tests_passed=bool(row["tests_passed"]),
         review_passed=bool(row["review_passed"]), author_model=row["author_model"],
+        topics=None if row["topics"] is None else tuple(json.loads(row["topics"])),
         reviewer_model=row["reviewer_model"], has_migration=bool(row["has_migration"]), risk=Risk(row["risk"]),
     )

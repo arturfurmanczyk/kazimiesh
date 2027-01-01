@@ -107,7 +107,7 @@ def draft_next(settings: Settings, conn: sqlite3.Connection, model: Model, clock
         draft = draft_idea(idea, app, profile, offered, reader, paid, Budget.of(conn, settings, idea=idea), now,
                            language=settings.language)
         # A pause stops the build, so nothing is started that would only lie there.
-        builds = app.workshop.enabled and app.release.enabled and not app.own and not is_paused(conn, app.id)
+        builds = app.workshop.enabled and app.release.enabled and not app.own
         _keep(idea.id, lambda: ideas.save_draft(idea.id, draft, alone=clock() if builds else None))
         _log.info("idea drafted: idea %d, app %s", idea.id, idea.app_id)
     except BudgetReached as error:

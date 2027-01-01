@@ -163,7 +163,7 @@
   "idea.yes_hint_auto": "Kazimiesh zbuduje to sam, przetestuje, da do sprawdzenia i wdroży. Zapyta Cię wcześniej, jeśli zmiana będzie poważna.",
   "idea.no_workshop": "Ta aplikacja nie ma jeszcze warsztatu, więc Kazimiesh nie zbuduje tu niczego sam.",
   "idea.few_entries": "Za mało danych, żeby to zmierzyć: przez ostatnie 28 dni tylko {count} wejść. Kazimiesh zapyta Cię, czy pomogło.",
-  "idea.file_instead": "Wolisz to zrobić osobiście? Pobierz plik dla Claude Code",
+  "idea.file_instead": "Wolisz to zrobić osobiście?",
   "idea.release_by_hand": "Zbudowane inaczej? Zapisz wydanie",
   "idea.take_back_first": "Zmiana jest już wdrożona. Żeby porzucić pomysł, najpierw ją cofnij.",
   "idea.build.title": "Budowa",
@@ -216,5 +216,18 @@
   "idea.unsaved": "Tego nie zapisałem",
   "idea.unsaved_hint": "Pomysł poszedł w międzyczasie dalej. Skopiuj stąd to, czego potrzebujesz.",
   "idea.release_under_way": "Wdrażanie tej zmiany jeszcze się nie skończyło. Spróbuj za kilka minut.",
-  "idea.why.outdated": "Aplikacja za każdym razem się zmieniała i przygotowana zmiana już do niej nie pasowała."
+  "idea.why.outdated": "Aplikacja za każdym razem się zmieniała i przygotowana zmiana już do niej nie pasowała.",
+  "idea.topics": "Dlaczego pytam: recenzent mówi, że zmiana dotyka",
+  "idea.topic.money": "ceny, koszty lub płatności",
+  "idea.topic.sign_in": "logowanie",
+  "idea.topic.permissions": "kto co może",
+  "idea.topic.personal_data": "dane osobowe",
+  "idea.topic.consent": "zgody",
+  "idea.topic.legal": "teksty lub obowiązki prawne",
+  "idea.topic.stored_data": "zapisane dane",
+  "idea.topic.sends_data_out": "wysyłanie danych poza aplikację",
+  "idea.topic.unclear": "coś, czego recenzent nie nazwał jasno",
+  "idea.by_hand": "Zbuduję to we własnym zakresie",
+  "idea.by_hand_hint": "Kazimiesh przestanie budować ten pomysł, a Ty dostaniesz plik dla Claude Code.",
+  "idea.by_hand_done": "Kazimiesh zostawia ten pomysł Tobie. Plik jest niżej."
 }

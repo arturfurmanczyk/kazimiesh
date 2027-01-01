@@ -171,14 +171,16 @@ def test_a_small_idea_that_the_rules_started_counts_as_a_yes(world):
         world.conn.execute("DELETE FROM idea_decisions")
     (view,) = world.views(number)
     rules = IdeaAutomatic(world.conn, world.app, lambda: world.now, number)
-    assert rules.judge(view.change, files, "+hint\n") == Code.NOT_APPROVED
+    patch = ("diff --git a/shop/page.html b/shop/page.html\n--- a/shop/page.html\n+++ b/shop/page.html\n"
+             "@@ -0,0 +1 @@\n+hint\n")
+    assert rules.judge(view.change, files, patch) == Code.NOT_APPROVED
     with transaction(world.conn):
         world.conn.execute("DROP TRIGGER automatic_decisions_no_delete")
         world.conn.execute("DELETE FROM automatic_decisions")
         world.conn.execute(
             "INSERT INTO automatic_decisions (app_id, idea_id, result, rules, engine_version, decided_at)"
             " VALUES ('demo-shop', ?, 'passed', '{\"small_idea\": true}', 'v', '2026-01-05T12:00:00Z')", (number,))
-    assert rules.judge(view.change, files, "+hint\n") is None
+    assert rules.judge(view.change, files, patch) is None
 
 
 def test_taking_it_back_clears_the_day_and_nothing_is_built_unasked(world):

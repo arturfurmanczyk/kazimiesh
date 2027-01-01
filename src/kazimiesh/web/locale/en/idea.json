@@ -163,7 +163,7 @@
   "idea.yes_hint_auto": "Kazimiesh builds it itself, tests it, has it reviewed and releases it. It asks you first when the change is a serious one.",
   "idea.no_workshop": "This application has no workshop yet, so Kazimiesh cannot build here by itself.",
   "idea.few_entries": "Too little data to measure: only {count} entries in the last 28 days. Kazimiesh will ask you whether it helped.",
-  "idea.file_instead": "Would rather do it yourself? Download the file for Claude Code",
+  "idea.file_instead": "Would rather do it yourself?",
   "idea.release_by_hand": "Built another way? Record the release",
   "idea.take_back_first": "The change is already out. To drop the idea, take the change back first.",
   "idea.build.title": "Building",
@@ -216,5 +216,18 @@
   "idea.unsaved": "What you typed was not saved",
   "idea.unsaved_hint": "The idea moved on in the meantime. Copy what you need from here.",
   "idea.release_under_way": "The change is out but the release is not finished yet. Try again in a few minutes.",
-  "idea.why.outdated": "The application changed each time, so the prepared change no longer fitted."
+  "idea.why.outdated": "The application changed each time, so the prepared change no longer fitted.",
+  "idea.topics": "Why you are asked: the reviewer says the change touches",
+  "idea.topic.money": "prices, costs or payments",
+  "idea.topic.sign_in": "signing in",
+  "idea.topic.permissions": "who may do what",
+  "idea.topic.personal_data": "personal data",
+  "idea.topic.consent": "consent",
+  "idea.topic.legal": "legal texts or duties",
+  "idea.topic.stored_data": "stored data",
+  "idea.topic.sends_data_out": "data sent outside the application",
+  "idea.topic.unclear": "something the reviewer did not name clearly",
+  "idea.by_hand": "I will build it myself",
+  "idea.by_hand_hint": "Kazimiesh stops building this idea, and you get the file for Claude Code.",
+  "idea.by_hand_done": "Kazimiesh leaves this idea to you. The file is below."
 }

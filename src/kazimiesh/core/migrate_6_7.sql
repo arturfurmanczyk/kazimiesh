@@ -21,6 +21,7 @@ CREATE TABLE changes (
     path TEXT NOT NULL, -- the clone that holds the commit
     diff TEXT NOT NULL,
     review TEXT NOT NULL,
+    topics TEXT, -- JSON; of a change of an idea, what the reviewer says it touches
     saved_at TEXT NOT NULL CHECK (saved_at GLOB '????-??-??T??:??:??*Z' AND datetime(saved_at) IS NOT NULL),
     UNIQUE (app_id, commit_id),
     CHECK ((card_id IS NULL) <> (idea_id IS NULL))

@@ -126,13 +126,19 @@ class SqliteIdeas:
 
     def start_after_pause(self, now: datetime) -> None:
         """Start the small ideas that met a pause, unless the owner has touched them since."""
-        for idea in self.list(status=IdeaStatus.OPEN):
+        for found in self.waiting_for_a_pause_to_end():
             with transaction(self._conn):
-                idea = self._idea(idea.id)
-                if (idea.status == IdeaStatus.OPEN and self._after_pause(idea.id)
-                        and self.record(idea.id).decision is None and not is_paused(self._conn, idea.app_id)
-                        and self._may_start(idea, idea.draft)):
-                    self._start_alone(idea.id, now)
+                if self._ends_its_pause(self._idea(found.id)):
+                    self._start_alone(found.id, now)
+
+    def waiting_for_a_pause_to_end(self) -> list[Idea]:
+        """Give the ideas that are to start now."""
+        return [idea for idea in self.list(status=IdeaStatus.OPEN) if self._ends_its_pause(idea)]
+
+    def _ends_its_pause(self, idea: Idea) -> bool:
+        return (idea.status == IdeaStatus.OPEN and self._after_pause(idea.id)
+                and self.record(idea.id).decision is None and not is_paused(self._conn, idea.app_id)
+                and self._may_start(idea, idea.draft))
 
     def _may_start(self, idea: Idea, card: IdeaDraft) -> bool:
         return (self.builds(idea.app_id) and starts_alone(card)
@@ -192,21 +198,16 @@ class SqliteIdeas:
             " AND json_extract(rules, '$.small_idea')", (idea_id,)).fetchone() is not None
 
     def held(self, idea_id: int) -> bool:
-        """The owner was given a file for it while the service did not build, and has not asked it to
-        since. It must not be built by both."""
-        row = self._conn.execute(
-            "SELECT result FROM automatic_decisions WHERE idea_id = ? AND change_id IS NULL"
-            " AND json_extract(rules, '$.after_pause') IS NULL AND json_extract(rules, '$.taken_back') IS NULL"
-            " ORDER BY id DESC LIMIT 1", (idea_id,)).fetchone()
-        return row is not None and row[0] == "asked"
+        return SqliteChanges(self._conn).held(idea_id)
 
     def hold(self, idea_id: int, now: datetime) -> None:
-        """The file for an idea in building was downloaded where the service does not build it."""
+        """The owner builds an idea in building from its file: the service stops its own build. Raises
+        NotAllowed for what is released already."""
         with transaction(self._conn):
             idea = self._idea(idea_id)
-            if idea.status == IdeaStatus.BUILDING and not self.builds(idea.app_id) and not self.held(idea_id):
+            if idea.status == IdeaStatus.BUILDING and not self.held(idea_id):
+                SqliteChanges(self._conn).refuse(Subject("idea", idea_id), now)
                 self._mark(idea, "asked", {"built_by_hand": True}, now)
-                SqliteChanges(self._conn).drop_pending(Subject("idea", idea_id), now)
 
     def unhold(self, idea_id: int, now: datetime) -> None:
         """The owner asks the service to build what was given as a file. Within a transaction of the caller."""

@@ -72,6 +72,8 @@ class ReadyChange:
     risk: Risk = Risk.HIGH  # of the card, raised by code for sensitive files; only low goes out unasked
 
     idea_id: int | None = None
+    # What the reviewer of an idea says the change touches; None: nobody asked, as for a card.
+    topics: tuple[str, ...] | None = None
 
     @property
     def subject(self) -> Subject:

@@ -7,6 +7,7 @@ from idea_helpers import IdeaWorld, draft
 
 from kazimiesh.changes.messages import Messages
 from kazimiesh.core.db import transaction
+from kazimiesh.core.pauses import set_pause
 from kazimiesh.core.types import NotAllowed, Risk
 from kazimiesh.demo.model import ScriptedWriter
 from kazimiesh.growth.jobs import draft_next
@@ -106,3 +107,22 @@ def test_talking_over_a_build_stops_its_change_and_a_new_yes_starts_afresh(world
     world.ideas.set_stage(number, Stage.BUILD, now=world.now)
     done = world.build()
     assert done is not None and done.idea_id == number
+
+
+def test_a_small_idea_drafted_while_paused_starts_when_the_pause_ends(world):
+    (world.shop.code / "shop" / "search.html").write_text("<p>Nothing found.</p>\n", encoding="utf-8")
+    number = world.ideas.create("demo-shop", "Say it.", world.now).id
+    writer = ScriptedWriter({"": SAID})
+
+    class Pausing:
+        name = writer.name
+
+        def turn(self, request):
+            set_pause(world.conn, "demo-shop", True, "owner", world.now)
+            return writer.turn(request)
+
+    draft_next(world.settings, world.conn, Pausing(), lambda: world.now)
+    assert world.idea(number).status == IdeaStatus.OPEN
+    set_pause(world.conn, "demo-shop", False, "owner", world.now)
+    world.build()
+    assert world.idea(number).status == IdeaStatus.BUILDING
