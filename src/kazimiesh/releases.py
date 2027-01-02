@@ -7,7 +7,7 @@ switched on.
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -46,8 +46,13 @@ class ReleasePart:
         connector_of: Callable[[AppSettings], Connector],
         locks: Path,
         clock: Callable[[], datetime],
+        *,
+        without_keys: Collection[str] = (),
     ) -> None:
-        """`repository_of` gets the application and the workshop's clone that holds the change."""
+        """`repository_of` gets the application and the workshop's clone that holds the change.
+        For an application in `without_keys` neither of the two is ever asked."""
+        self._without_keys = frozenset(without_keys)
+        self._reported: set[str] = set()
         self._settings = settings
         self._conn = conn
         self._repository_of = repository_of
@@ -70,8 +75,11 @@ class ReleasePart:
                 continue
             # Switched off, nothing is deployed: what is on its way is stopped or taken back.
             new = (self._release_new,) if app.release.enabled else ()
-            for step in (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._tell_ideas,
-                         self._automate):
+            steps = (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._tell_ideas,
+                     self._automate)
+            if app.id in self._without_keys:  # only what needs neither the server nor the repository
+                steps = (self._report_held_up, self._ask, self._tell_cards, self._tell_ideas)
+            for step in steps:
                 if stopping():
                     return
                 try:
@@ -81,6 +89,18 @@ class ReleasePart:
                     _log.error("releases failed: app %s, %s", app.id, type(error).__name__)
                     if not isinstance(error, NotAllowed):  # the owner said no; the next pass acts on it
                         self._tell_stuck(app)
+
+    def _report_held_up(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """What was begun or ordered waits for the keys; whoever runs this must not miss that."""
+        unfinished = self._store.unfinished(app.id)
+        if not unfinished and not any(view.rollback_asked for view in self._changes(app)):
+            self._reported.discard(app.id)
+            return
+        if app.id not in self._reported:  # once, not with every pass
+            self._reported.add(app.id)
+            _log.error("releases held up: app %s has unfinished work and no usable keys", app.id)
+        if unfinished:
+            self._tell_stuck(app)
 
     def _tell_stuck(self, app: AppSettings) -> None:
         """An unfinished release holds up all others and may be a sick version, so it is not silent."""

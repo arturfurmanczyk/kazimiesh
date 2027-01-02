@@ -35,11 +35,15 @@ services:
       KAZIMIESH_ROLLBACK_KEY_FILE: /run/secrets/rollback_key
       KAZIMIESH_PUSH_KEY_FILE: /run/secrets/push_key
       KAZIMIESH_KNOWN_HOSTS_FILE: /run/secrets/known_hosts
+      KAZIMIESH_RELEASE_KEYS_DIR: /run/release-keys
     secrets: [deploy_key, health_key, rollback_key, push_key, known_hosts]
     volumes:
       - data:/data
       - release:/release
       - ${KAZIMIESH_CONFIG_DIR:-./config}:/config:ro
+      # A folder of four keys for each application with releases. While it is empty, the single files above
+      # serve the only application. Where one of those is missing, Docker makes a folder in its place: leave empty files.
+      - ${KAZIMIESH_SECRETS_DIR:-./secrets}/release_keys:/run/release-keys:ro
 
 volumes:
   release:

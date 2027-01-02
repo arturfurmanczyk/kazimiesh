@@ -79,6 +79,17 @@ def test_only_the_tester_reaches_docker_and_it_holds_nothing_else():
     assert "secrets" not in loop["services"]["service"]
 
 
+def test_only_the_release_part_sees_the_release_keys_of_each_application():
+    main, loop = (yaml.safe_load(read(name)) for name in ("compose.yaml", "compose.loop.yaml"))
+    releases = loop["services"]["releases"]
+    folder = releases["environment"]["KAZIMIESH_RELEASE_KEYS_DIR"]
+    assert f"${{KAZIMIESH_SECRETS_DIR:-./secrets}}/release_keys:{folder}:ro" in releases["volumes"]
+    for name in ("compose.yaml", "compose.tester.yaml"):
+        assert "release_keys" not in read(name)
+    # A mount of all secrets would give this container the keys of the others.
+    assert not any(volume.startswith("${KAZIMIESH_SECRETS_DIR:-./secrets}:") for volume in releases["volumes"])
+
+
 def test_git_is_in_the_images_that_need_it():
     dockerfile = read("Dockerfile")
     assert "FROM with-git AS test" in dockerfile and "FROM with-git AS runtime" in dockerfile

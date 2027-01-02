@@ -250,11 +250,18 @@ def notifier(env: Mapping[str, str]) -> Telegram | None:
 def ssh_files(env: Mapping[str, str], *names: str) -> Iterator[tuple[Path, ...]]:
     """Give the keys and known_hosts. A key is copied so that only this user may read it:
     ssh refuses other keys, and a mounted secret keeps the rights it has on the host."""
-    keys = {name: secret(env, name) for name in names or ("SSH_KEY",)}
+    keys = {name.lower(): secret(env, name) for name in names or ("SSH_KEY",)}
+    with _key_copies(env, keys) as (copies, known_hosts):
+        yield (*copies.values(), known_hosts)
+
+
+@contextmanager
+def _key_copies(env: Mapping[str, str], keys: Mapping[str, str]) -> Iterator[tuple[dict[str, Path], Path]]:
+    """The same for keys that are read already: the copies by their names, and known_hosts."""
     secret(env, "KNOWN_HOSTS")
     with tempfile.TemporaryDirectory(prefix="kazimiesh-") as folder:
-        copies = [_private(Path(folder) / name.lower(), key) for name, key in keys.items()]
-        yield (*copies, Path(env["KAZIMIESH_KNOWN_HOSTS_FILE"]).absolute())
+        copies = {name: _private(Path(folder) / name, key) for name, key in keys.items()}
+        yield copies, Path(env["KAZIMIESH_KNOWN_HOSTS_FILE"]).absolute()
 
 
 def _private(path: Path, key: str) -> Path:
@@ -467,6 +474,62 @@ def _run_idea(config: Config, env: Mapping[str, str], clock: Callable[[], dateti
 _RELEASE_KEYS = ("DEPLOY_KEY", "HEALTH_KEY", "ROLLBACK_KEY", "PUSH_KEY")
 
 
+def _release_keys(env: Mapping[str, str], apps: list[AppSettings]) -> dict[str, dict[str, str]]:
+    """Read the four keys of each application, by its id and the name of the key.
+
+    An application has them in a folder of its own, or else in the four single files, which can serve
+    only one. One whose keys are incomplete is left out and logged, so that the others go on."""
+    folder = env.get("KAZIMIESH_RELEASE_KEYS_DIR")
+    own = {app.id for app in apps if folder and _there(Path(folder) / app.id)}
+    single = [app.id for app in apps if app.id not in own]
+    if len(single) > 1:
+        raise ConfigError(f"KAZIMIESH_RELEASE_KEYS_DIR: no folder of their own for the applications "
+                          f"{', '.join(single)}; the single key files serve only one")
+    found = {}
+    for app in apps:
+        try:
+            if app.id in own:
+                keys = {name: _app_key(Path(folder), app.id, name.lower()) for name in _RELEASE_KEYS}
+            else:
+                keys = {name: secret(env, name) for name in _RELEASE_KEYS}
+        except ConfigError as error:
+            if not own:  # the single files alone: there is nothing else to go on with
+                raise
+            _log.warning("releases stopped: app %s, %s", app.id, error)
+            continue
+        keys = {name: key.replace("\r\n", "\n") for name, key in keys.items()}  # as it reaches ssh
+        if len(set(keys.values())) != len(keys):
+            raise ConfigError(f"app {app.id}: the keys for deploy, health, rollback and push must be "
+                              "four different ones")
+        for other, theirs in found.items():
+            if set(keys.values()) & set(theirs.values()):
+                raise ConfigError(f"the applications {other} and {app.id} share a release key; each needs its own")
+        found[app.id] = keys
+    return found
+
+
+def _there(path: Path) -> bool:
+    try:
+        path.stat()
+    except FileNotFoundError:
+        return False
+    except OSError:  # taken for absent, it would hand the application the single files
+        raise ConfigError("KAZIMIESH_RELEASE_KEYS_DIR: the folder cannot be read") from None
+    return True
+
+
+def _app_key(folder: Path, app_id: str, name: str) -> str:
+    try:
+        key = (folder / app_id / name).read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        raise ConfigError(f"{app_id}/{name} is missing") from None
+    except (OSError, UnicodeDecodeError):
+        raise ConfigError(f"{app_id}/{name} cannot be read") from None
+    if not key:
+        raise ConfigError(f"{app_id}/{name} is empty")
+    return key
+
+
 def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping: threading.Event,
                  *, tick_s: float = _RELEASES_S) -> int:
     """The release part: a process of its own, the only one that holds the keys to production.
@@ -476,31 +539,32 @@ def run_releases(env: Mapping[str, str], clock: Callable[[], datetime], stopping
     errors = _count_errors(config, clock)
     if not any(app.release.remote for app in config.settings.apps):
         raise ConfigError("release: no application has a remote")
-    values = [secret(env, name) for name in _RELEASE_KEYS]
-    if len(set(values)) != len(values):
-        raise ConfigError("the keys for deploy, health, rollback and push must be four different ones")
+    apps = [app for app in config.settings.apps if app.release.remote and not app.own]
+    keys = _release_keys(env, apps)
+    without_keys = frozenset(app.id for app in apps if app.id not in keys)
     home = Path(env.get("KAZIMIESH_RELEASE_DIR") or "/release").absolute()
     try:
         (home / "locks").mkdir(parents=True, exist_ok=True)
     except OSError:
         raise ConfigError("KAZIMIESH_RELEASE_DIR: the folder cannot be written") from None
-    with ssh_files(env, *_RELEASE_KEYS) as files:
-        deploy, health, rollback, push, known_hosts = files
-        keys = {ConnectorCommand.DEPLOY: deploy, ConnectorCommand.HEALTH: health, ConnectorCommand.ROLLBACK: rollback}
-        ssh = shlex.join(ssh_options(push, known_hosts))  # git adds the address
-
+    copied = {f"{app_id}.{name.lower()}": key for app_id, own in keys.items() for name, key in own.items()}
+    with _key_copies(env, copied) as (copies, known_hosts):
         def repository_of(app: AppSettings, clone: Path) -> GitRepository:
+            ssh = shlex.join(ssh_options(copies[f"{app.id}.push_key"], known_hosts))  # git adds the address
             return GitRepository.create(home / f"{app.id}.git", remote=app.release.remote, workshop=clone,
                                         branch=app.release.branch, ssh=ssh)
 
         def connector_of(app: AppSettings) -> SshConnector:
-            return SshConnector(app.release.server or app.source, keys, known_hosts)
+            commands = (ConnectorCommand.DEPLOY, ConnectorCommand.HEALTH, ConnectorCommand.ROLLBACK)
+            return SshConnector(app.release.server or app.source,
+                                {command: copies[f"{app.id}.{command}_key"] for command in commands}, known_hosts)
 
         try:
             with releasing_lock(config.database), _noted(errors, "releases"):
                 conn = connect(config.database)
                 try:
-                    part = ReleasePart(config.settings, conn, repository_of, connector_of, home / "locks", clock)
+                    part = ReleasePart(config.settings, conn, repository_of, connector_of, home / "locks", clock,
+                                       without_keys=without_keys)
                     while not stopping.is_set():
                         part.run(stopping.is_set)
                         stopping.wait(tick_s)
