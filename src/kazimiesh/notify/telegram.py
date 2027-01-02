@@ -64,6 +64,18 @@ _EVENTS = {
         "en": "A released change made things worse. Decide whether to take it back.",
         "pl": "Wdrożona zmiana pogorszyła sytuację. Zdecyduj, czy ją cofnąć.",
     },
+    "keys_missing": {
+        "en": "A finished change cannot go out: the release keys of this application are missing or incomplete.",
+        "pl": "Gotowa zmiana nie może zostać wdrożona: brakuje kluczy wdrożeniowych tej aplikacji lub są niepełne.",
+    },
+    "keys_missing_rollback": {
+        "en": "Taking a change back waits: the release keys of this application are missing or incomplete.",
+        "pl": "Cofnięcie zmiany czeka: brakuje kluczy wdrożeniowych tej aplikacji lub są niepełne.",
+    },
+    "keys_missing_worse": {
+        "en": "A released change made things worse. It cannot be taken back until the release keys of this application are complete.",
+        "pl": "Wdrożona zmiana pogorszyła sytuację. Nie da się jej cofnąć, dopóki klucze wdrożeniowe tej aplikacji nie będą kompletne.",
+    },
     "card_passed": {
         "en": "The rules approved a small fix without asking you. The workshop writes it now.",
         "pl": "Reguły zatwierdziły drobną poprawkę bez pytania. Warsztat teraz ją pisze.",

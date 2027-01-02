@@ -180,9 +180,12 @@ def test_every_application_gets_its_own_keys(tmp_path, monkeypatch):
     assert keys_in_use(monkeypatch, env) == {"demo-shop": expected("demo-shop"), "other-app": expected("other-app")}
 
 
-def test_one_application_without_a_folder_keeps_the_single_files(tmp_path, monkeypatch):
+def test_one_application_without_a_folder_keeps_the_single_files(tmp_path, monkeypatch, caplog):
+    caplog.set_level(logging.INFO)
     env = two_apps(tmp_path, own=("other-app",))
     assert keys_in_use(monkeypatch, env) == {"demo-shop": SINGLE, "other-app": expected("other-app")}
+    (line,) = [record.getMessage() for record in caplog.records if "single key files" in record.getMessage()]
+    assert "demo-shop" in line and "other-app" not in line
 
 
 @pytest.mark.parametrize("folder", ["empty", "absent", "unset"])
@@ -195,11 +198,26 @@ def test_an_installation_with_the_single_files_needs_no_change(tmp_path, monkeyp
     assert keys_in_use(monkeypatch, env) == {"demo-shop": SINGLE}
 
 
-def test_the_single_files_serve_only_one_application(tmp_path):
+def errors_of(caplog):
+    return [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_the_single_files_serve_only_one_application(tmp_path, monkeypatch, caplog):
     env = two_apps(tmp_path)
-    with pytest.raises(service.ConfigError, match="demo-shop, other-app") as error:
-        service.run_releases(env, clock, threading.Event())
-    assert "marker" not in str(error.value)
+    assert keys_in_use(monkeypatch, env) == {}
+    (line,) = errors_of(caplog)
+    assert "demo-shop, other-app" in line and "KAZIMIESH_RELEASE_KEYS_DIR" in line and "marker" not in caplog.text
+
+
+def test_applications_with_a_folder_go_on_beside_those_without_keys(tmp_path, monkeypatch, caplog):
+    env = two_apps(tmp_path)
+    third = OTHER.format().replace("other-app", "third-app").replace("Other app", "Third app")
+    with (tmp_path / "settings.yaml").open("a", encoding="utf-8") as file:
+        file.write(third)
+    own_keys(tmp_path, "third-app")
+    assert keys_in_use(monkeypatch, env) == {"third-app": expected("third-app")}
+    (line,) = errors_of(caplog)
+    assert "demo-shop, other-app" in line and "third-app" not in line
 
 
 @pytest.mark.parametrize("taken", ["marker-demo-shop-push_key", "marker-demo-shop-deploy_key"])
@@ -270,6 +288,8 @@ def test_unfinished_work_of_an_application_without_keys_is_an_error(tmp_path, ca
     part.run()
     (error,) = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
     assert "demo-shop" in error and "keys" in error
+    told = [row[0] for row in conn.execute("SELECT event FROM messages ORDER BY id")]
+    assert told == ["keys_missing_rollback" if work == "a change to take back" else "waiting"]
     view = store.of_card(card.id)[0]
     assert view.steps[-1][0] == steps[-1] and view.rollback_asked == (work == "a change to take back")
 

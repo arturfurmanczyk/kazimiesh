@@ -14,6 +14,7 @@ from kazimiesh.core.types import CardStatus, NotAllowed, Risk
 from kazimiesh.demo.loop import COMMAND, Shop
 from kazimiesh.nightly import night
 from kazimiesh.release.connector import Health, NotNow
+from kazimiesh.releases import ReleasePart
 
 
 class Crash(BaseException):
@@ -474,3 +475,77 @@ def test_its_own_change_that_an_older_version_merged_is_taken_back(world, monkey
     world.release()
     monkeypatch.setattr("kazimiesh.releases.is_own_code", lambda folder: True)
     assert world.release(minutes=1)[-1] == Step.ROLLED_BACK and world.server.running == world.base
+
+
+def without_keys(world, **passed):
+    """Two passes of a release part that has no keys for the application: neither may reach for them."""
+    world.now += timedelta(**passed)
+
+    def nothing(*given):
+        raise AssertionError("no key, no way to the server or the repository")
+
+    part = ReleasePart(world.settings, world.conn, nothing, nothing, world.shop.folder, lambda: world.now,
+                       without_keys={"demo-shop"})
+    part.run()
+    part.run()
+    return [event for event, _ in world.told()]
+
+
+def released_and_worse(tmp_path, level):
+    world = World(tmp_path, level=level)
+    world.repair()
+    world.approve()
+    world.release()
+    judged_worse(world)
+    return world, [event for event, _ in world.told()]
+
+
+def test_without_keys_worse_numbers_are_still_proposed_once(tmp_path, caplog):
+    world, before = released_and_worse(tmp_path, 1)
+    assert without_keys(world, days=16) == [*before, "rollback_proposed"]
+    assert world.release(minutes=5)[-1] == Step.HEALTHY
+    assert [event for event, _ in world.told()] == [*before, "rollback_proposed"]
+    assert "releases failed" not in caplog.text
+
+
+def test_without_keys_an_automatic_take_back_is_told_and_waits_for_them(tmp_path, caplog):
+    world, before = released_and_worse(tmp_path, 3)
+    assert without_keys(world, days=16) == [*before, "keys_missing_worse"]
+    assert world.view.steps[-1][0] == Step.HEALTHY and "releases failed" not in caplog.text
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
+    assert [event for event, _ in world.told()] == [*before, "keys_missing_worse", "rolled_back"]
+
+
+def test_without_keys_an_ordered_take_back_is_told_once(world, caplog):
+    world.repair()
+    world.approve()
+    world.release()
+    world.store.ask_rollback("demo-shop", world.view.change.commit, world.now)
+    before = [event for event, _ in world.told()]
+    assert without_keys(world, minutes=1) == [*before, "keys_missing_rollback"]
+    assert "releases failed" not in caplog.text
+    assert world.release(minutes=5)[-1] == Step.ROLLED_BACK
+    assert [event for event, _ in world.told()].count("keys_missing_rollback") == 1
+
+
+def test_without_keys_an_approved_change_is_told_to_wait(world, caplog):
+    world.repair()
+    assert without_keys(world) == ["change_ready"]  # the owner is asked first, as always
+    world.approve()
+    assert without_keys(world, minutes=1) == ["change_ready", "keys_missing"]
+    assert world.view.steps == () and "releases failed" not in caplog.text
+    assert world.release(minutes=5)[-1] == Step.HEALTHY
+    assert [event for event, _ in world.told()].count("keys_missing") == 1
+
+
+def test_without_keys_a_change_that_the_rules_would_release_is_told_to_wait(tmp_path):
+    world = World(tmp_path, level=3)
+    world.repair()
+    assert without_keys(world) == ["keys_missing"]
+
+
+def test_without_keys_nothing_waits_for_them_where_releases_are_off(world):
+    world.repair()
+    world.approve()
+    world.set_app(release=replace(world.settings.apps[0].release, enabled=False))
+    assert "keys_missing" not in without_keys(world)

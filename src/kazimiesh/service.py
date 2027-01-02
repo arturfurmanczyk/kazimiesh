@@ -478,15 +478,18 @@ def _release_keys(env: Mapping[str, str], apps: list[AppSettings]) -> dict[str, 
     """Read the four keys of each application, by its id and the name of the key.
 
     An application has them in a folder of its own, or else in the four single files, which can serve
-    only one. One whose keys are incomplete is left out and logged, so that the others go on."""
+    only one. One without usable keys is left out and logged, so that the others go on."""
     folder = env.get("KAZIMIESH_RELEASE_KEYS_DIR")
     own = {app.id for app in apps if folder and _there(Path(folder) / app.id)}
     single = [app.id for app in apps if app.id not in own]
-    if len(single) > 1:
-        raise ConfigError(f"KAZIMIESH_RELEASE_KEYS_DIR: no folder of their own for the applications "
-                          f"{', '.join(single)}; the single key files serve only one")
+    unclear = single if len(single) > 1 else []  # nobody can say whose the single files are
+    if unclear:
+        _log.error("releases stopped: apps %s have no folder of keys, and the single key files serve only one "
+                   "application; give each a folder with its id in KAZIMIESH_RELEASE_KEYS_DIR", ", ".join(unclear))
     found = {}
     for app in apps:
+        if app.id in unclear:
+            continue
         try:
             if app.id in own:
                 keys = {name: _app_key(Path(folder), app.id, name.lower()) for name in _RELEASE_KEYS}
@@ -505,6 +508,8 @@ def _release_keys(env: Mapping[str, str], apps: list[AppSettings]) -> dict[str, 
             if set(keys.values()) & set(theirs.values()):
                 raise ConfigError(f"the applications {other} and {app.id} share a release key; each needs its own")
         found[app.id] = keys
+        if app.id not in own:
+            _log.info("releases: app %s uses the single key files", app.id)
     return found
 
 

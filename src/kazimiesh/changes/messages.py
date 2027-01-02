@@ -18,6 +18,10 @@ AUTOMATION_OFF = "automation_off"
 NOT_BUILT = "not_built"  # an idea
 TOO_DEAR = "too_dear"  # an idea that costs more than the limits allow
 IDEA_STARTED = "idea_started"  # a small one, by the fixed rules, without the owner
+# The application has no usable release keys, and something waits for them.
+KEYS_MISSING = "keys_missing"  # a finished change
+KEYS_MISSING_ROLLBACK = "keys_missing_rollback"  # the owner's order to take one back
+KEYS_MISSING_WORSE = "keys_missing_worse"  # an automatic take-back
 
 
 class Messenger(Protocol):

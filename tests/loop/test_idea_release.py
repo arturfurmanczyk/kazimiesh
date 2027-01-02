@@ -218,6 +218,19 @@ def test_a_change_that_made_things_worse_is_only_proposed_to_be_taken_back(world
     assert world.idea_steps(number) == OUT and world.messages(number) == ["released", "rollback_proposed"]
 
 
+def test_without_keys_a_built_idea_is_told_to_wait_once(world):
+    number = world.built()
+
+    def nothing(*given):
+        raise AssertionError("no key, no way to the server or the repository")
+
+    part = ReleasePart(world.settings, world.conn, nothing, nothing, world.shop.folder, lambda: world.now,
+                       without_keys={"demo-shop"})
+    part.run()
+    part.run()
+    assert world.messages(number) == ["keys_missing"] and world.idea_steps(number) == []
+
+
 def merging(monkeypatch, act):
     """Run `act` just after main has moved."""
     merge = GitRepository.merge

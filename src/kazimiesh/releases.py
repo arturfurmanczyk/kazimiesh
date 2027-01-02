@@ -7,7 +7,7 @@ switched on.
 
 import logging
 import sqlite3
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,7 +15,15 @@ from pathlib import Path
 from kazimiesh.cards.store import SqliteCards
 from kazimiesh.changes.automation import Automation
 from kazimiesh.changes.idea_rules import IdeaAutomatic
-from kazimiesh.changes.messages import READY, ROLLBACK_PROPOSED, ChangeOwner, Messages
+from kazimiesh.changes.messages import (
+    KEYS_MISSING,
+    KEYS_MISSING_ROLLBACK,
+    KEYS_MISSING_WORSE,
+    READY,
+    ROLLBACK_PROPOSED,
+    ChangeOwner,
+    Messages,
+)
 from kazimiesh.changes.store import ChangeView, Order, SqliteChanges
 from kazimiesh.core.changes import UNFINISHED, ReleaseStep, Subject
 from kazimiesh.core.db import transaction
@@ -78,7 +86,8 @@ class ReleasePart:
             steps = (self._finish, self._take_back, self._judge, *new, self._ask, self._tell_cards, self._tell_ideas,
                      self._automate)
             if app.id in self._without_keys:  # only what needs neither the server nor the repository
-                steps = (self._report_held_up, self._ask, self._tell_cards, self._tell_ideas)
+                steps = (self._report_held_up, self._judge_without_keys, self._tell_waiting, self._ask,
+                         self._tell_cards, self._tell_ideas)
             for step in steps:
                 if stopping():
                     return
@@ -93,7 +102,8 @@ class ReleasePart:
     def _report_held_up(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         """What was begun or ordered waits for the keys; whoever runs this must not miss that."""
         unfinished = self._store.unfinished(app.id)
-        if not unfinished and not any(view.rollback_asked for view in self._changes(app)):
+        ordered = [view for view in self._changes(app) if view.rollback_asked]
+        if not unfinished and not ordered:
             self._reported.discard(app.id)
             return
         if app.id not in self._reported:  # once, not with every pass
@@ -101,6 +111,22 @@ class ReleasePart:
             _log.error("releases held up: app %s has unfinished work and no usable keys", app.id)
         if unfinished:
             self._tell_stuck(app)
+        for view in ordered:
+            self._messages.write(f"change {view.id}", view.change.subject, KEYS_MISSING_ROLLBACK)
+
+    def _tell_waiting(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Tell once of each finished change that `_release_new` would take up if there were keys."""
+        if not app.release.enabled:
+            return
+        cards = [view for view in self._store.newest_of_cards(app.id)
+                 if self._card_open(view, self._cards.get(view.change.card_id))
+                 and (view.answer == Order.APPROVE or (view.answer is None and app.autonomy == 3))]
+        ideas = [view for view in self._store.newest_of_ideas(app.id)
+                 if view.decidable and not view.steps and view.answer != Order.REJECT
+                 and self._to_release(self._idea_of(view))]
+        for view in (*cards, *ideas):
+            if not is_own_code(view.material.path):
+                self._messages.write(f"change {view.id}", view.change.subject, KEYS_MISSING)
 
     def _tell_stuck(self, app: AppSettings) -> None:
         """An unfinished release holds up all others and may be a sick version, so it is not silent."""
@@ -140,6 +166,25 @@ class ReleasePart:
 
     def _judge(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
         """Act once on the verdict "worse" of a released change."""
+        for view, card in self._made_worse(app):
+            result = self._try(app, view, lambda releases: releases.judged(view.change.commit, Verdict.WORSE))
+            if result.code == Code.ROLLBACK_PROPOSED:
+                self._messages.write(f"change {view.id}", card.id, ROLLBACK_PROPOSED)
+        self._propose_taking_back(app)
+
+    def _judge_without_keys(self, app: AppSettings, stopping: Callable[[], bool]) -> None:
+        """Only the part of `_judge` that informs the owner."""
+        for view, card in self._made_worse(app):
+            if app.autonomy == 3 and app.release.enabled:
+                # Nothing is recorded, so that `_judge` takes it back once the keys are there.
+                self._messages.write(f"change {view.id}", card.id, KEYS_MISSING_WORSE)
+            else:  # the same as `_judge` leaves behind, so that it does not propose it again
+                self._messages.write(f"change {view.id}", card.id, ROLLBACK_PROPOSED)
+                self._store.record_try(view, Code.ROLLBACK_PROPOSED, self._clock())
+        self._propose_taking_back(app)
+
+    def _made_worse(self, app: AppSettings) -> Iterator[tuple[ChangeView, Card]]:
+        """The released changes of cards that were measured as worse and not acted on yet."""
         for view in self._store.newest_of_cards(app.id):
             if view.last_step != ReleaseStep.HEALTHY or view.rollback_asked or (
                     view.code is not None and view.code not in _AGAIN):
@@ -149,10 +194,7 @@ class ReleasePart:
             if (card.status != CardStatus.CLOSED or result is None or result.verdict != Verdict.WORSE
                     or card.release_day != _released_on(view)):
                 continue
-            result = self._try(app, view, lambda releases: releases.judged(view.change.commit, Verdict.WORSE))
-            if result.code == Code.ROLLBACK_PROPOSED:
-                self._messages.write(f"change {view.id}", card.id, ROLLBACK_PROPOSED)
-        self._propose_taking_back(app)
+            yield view, card
 
     def _propose_taking_back(self, app: AppSettings) -> None:
         """Of an idea that made things worse. It is never taken back without the owner's word."""
@@ -174,8 +216,7 @@ class ReleasePart:
             if is_own_code(view.material.path):  # whatever the settings call it
                 self._store.record_try(view, Code.OWN_CODE, self._clock())
                 continue
-            if (not view.decidable or view.steps or card.status != CardStatus.IN_REPAIR or card.release_day
-                    or card.release_version):
+            if not self._card_open(view, card):
                 continue
             if view.answer is None and view.code == Code.NOT_APPROVED:
                 # Again, for the process may have died before it was written. It is sent once.
@@ -232,9 +273,13 @@ class ReleasePart:
             return  # `_release_new` finds out whether the owner is needed
         for view in self._store.newest_of_cards(app.id):
             card = self._cards.get(view.change.card_id)
-            if (view.decidable and not view.steps and view.answer is None and card.status == CardStatus.IN_REPAIR
-                    and not card.release_day and not card.release_version):
+            if view.answer is None and self._card_open(view, card):
                 self._messages.write(f"change {view.id}", card.id, READY)
+
+    def _card_open(self, view: ChangeView, card: Card) -> bool:
+        """Whether the change of a card can still go out, and nothing was done with it yet."""
+        return (view.decidable and not view.steps and card.status == CardStatus.IN_REPAIR
+                and not card.release_day and not card.release_version)
 
     def _ask_about_ideas(self, app: AppSettings) -> None:
         for view in self._store.newest_of_ideas(app.id):
